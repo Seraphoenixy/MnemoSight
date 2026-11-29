@@ -1,0 +1,21 @@
+{
+  "name": "@mnemosight/magpie",
+  "version": "0.1.0",
+  "type": "module",
+  "main": "./dist/index.js",
+  "files": [
+    "dist",
+    "page",
+    "README.md"
+  ],
+  "magpie": {
+    "page": {
+      "title": "MnemoSight",
+      "file": "page/index.html"
+    },
+    "permissions": [],
+    "options": {
+      "port": 18888
+    }
+  }
+}

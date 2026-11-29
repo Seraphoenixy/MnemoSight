@@ -1,0 +1,202 @@
+name: Private Multi-Platform Build & Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      create_release:
+        description: "Create/update GitHub Release (requires tag or release_tag)"
+        type: boolean
+        default: false
+      release_tag:
+        description: "Release tag name when running via workflow_dispatch (e.g. v1.2.3-private.1)"
+        type: string
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  build-python-packages:
+    name: Build Python Packages
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+      - name: Build all workspace Python packages
+        run: uv build --all-packages --out-dir dist/python
+      - uses: actions/upload-artifact@v6
+        with:
+          name: release-python-packages
+          path: dist/python/*
+          if-no-files-found: error
+
+  build-python-executables:
+    name: Build Python Executables (${{ matrix.platform }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            platform: linux-x64
+          - os: windows-latest
+            platform: win32-x64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+      - name: Install workspace packages and build executables
+        run: |
+          uv sync --package mnemosight-api --package mnemosight-embed --no-dev
+          uv run --with pyinstaller python scripts/release/build-python-exe.py --output-dir dist/python-exe
+      - uses: actions/upload-artifact@v6
+        with:
+          name: intermediate-python-exe-${{ matrix.platform }}
+          path: dist/python-exe/*
+          if-no-files-found: error
+
+  build-sync-server:
+    name: Build Sync Server
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: hindsight-sync-server/go.mod
+          cache: false
+      - name: Build linux-x64 and linux-arm64 packages
+        run: |
+          bash scripts/linux-sync/build.sh amd64 dist/sync
+          bash scripts/linux-sync/build.sh arm64 dist/sync
+      - name: Build raw sync binaries for portable bundles
+        working-directory: hindsight-sync-server
+        run: |
+          mkdir -p ../dist/sync-bin/linux-x64 ../dist/sync-bin/win32-x64
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "-s -w" -o ../dist/sync-bin/linux-x64/hindsight-sync-server .
+          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-s -w" -o ../dist/sync-bin/win32-x64/hindsight-sync-server.exe .
+      - uses: actions/upload-artifact@v6
+        with:
+          name: release-linux-sync-packages
+          path: dist/sync/hindsight-sync-server-linux-*.tar.gz
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v6
+        with:
+          name: intermediate-sync-bin
+          path: dist/sync-bin/*
+          if-no-files-found: error
+
+  build-portable-bundle:
+    name: Build Portable Bundle (${{ matrix.platform }})
+    needs:
+      - build-python-executables
+      - build-sync-server
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            platform: linux-x64
+            is_primary: true
+          - os: windows-latest
+            platform: win32-x64
+            is_primary: false
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+      - name: Download Python executables for ${{ matrix.platform }}
+        uses: actions/download-artifact@v5
+        with:
+          name: intermediate-python-exe-${{ matrix.platform }}
+          path: dist/python-exe
+      - name: Download Sync Server binary
+        uses: actions/download-artifact@v5
+        with:
+          name: intermediate-sync-bin
+          path: dist/sync-bin
+      - name: Install root workspace dependencies
+        run: npm ci
+      - name: Build client, Control Plane, and Coding Agents
+        run: |
+          npm run build -w @mnemosight/client
+          npm run build -w @mnemosight/control-plane
+      - name: Build Coding Agents
+        working-directory: hindsight-integrations/coding-agents
+        run: |
+          npm ci
+          npm run prepublishOnly
+      - name: Assemble minimal-dependency portable bundle
+        shell: bash
+        run: |
+          SYNC_BIN="dist/sync-bin/${{ matrix.platform }}/hindsight-sync-server"
+          if [ "${{ runner.os }}" = "Windows" ]; then
+            SYNC_BIN="${SYNC_BIN}.exe"
+          fi
+          node scripts/release/package-bundle.mjs \
+            --platform "${{ matrix.platform }}" \
+            --python-exe-dir dist/python-exe \
+            --sync-bin "$SYNC_BIN" \
+            --out-dir dist/release \
+            --archive
+      - name: Pack npm packages (primary)
+        if: matrix.is_primary
+        run: |
+          mkdir -p dist/node
+          npm pack -w @mnemosight/client --pack-destination dist/node
+          (cd hindsight-integrations/coding-agents && npm pack --pack-destination ../../dist/node)
+          npm pack ./hindsight-integrations/magpie --pack-destination dist/node
+      - uses: actions/upload-artifact@v6
+        with:
+          name: release-portable-${{ matrix.platform }}
+          path: dist/release/mnemosight-${{ matrix.platform }}.*
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v6
+        if: matrix.is_primary
+        with:
+          name: release-node-packages
+          path: dist/node/*.tgz
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub Release
+    needs:
+      - build-python-packages
+      - build-sync-server
+      - build-portable-bundle
+    if: >-
+      startsWith(github.ref, 'refs/tags/v') ||
+      (github.event_name == 'workflow_dispatch' && inputs.create_release && inputs.release_tag != '')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Download release artifacts
+        uses: actions/download-artifact@v5
+        with:
+          pattern: release-*
+          path: release-assets
+          merge-multiple: true
+      - name: Generate SHA256SUMS.txt
+        working-directory: release-assets
+        run: sha256sum * > SHA256SUMS.txt
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG_NAME: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || inputs.release_tag }}
+        run: |
+          if gh release view "$TAG_NAME" >/dev/null 2>&1; then
+            gh release upload "$TAG_NAME" release-assets/* --clobber
+          else
+            gh release create "$TAG_NAME" release-assets/* \
+              --target "${{ github.sha }}" \
+              --title "$TAG_NAME" \
+              --generate-notes
+          fi

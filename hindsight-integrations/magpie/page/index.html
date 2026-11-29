@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>MnemoSight</title>
+    <link rel="stylesheet" href="styles.css" />
+    <script src="_magpie/bridge.js"></script>
+    <script src="boot.js" defer></script>
+  </head>
+  <body>
+    <main>
+      <header class="page-header">
+        <div class="brand">
+          <div class="brand-row">
+            <h1>MnemoSight</h1>
+          </div>
+          <p class="brand-sub">管理界面进程、本地记忆服务与 LLM 接入</p>
+        </div>
+        <div class="header-actions">
+          <nav class="tabs" aria-label="插件页面">
+            <a class="tab active" href="index.html">服务管理</a>
+            <a class="tab" href="injection.html">宿主注入</a>
+          </nav>
+          <button id="refresh" type="button">刷新状态</button>
+        </div>
+      </header>
+
+      <div class="grid-2">
+        <section class="card">
+          <div class="card-header">
+            <h2>管理界面</h2>
+            <strong id="running" class="pill">正在读取…</strong>
+          </div>
+          <dl class="meta-grid">
+            <div class="meta-item">
+              <dt>Profile</dt>
+              <dd id="profile">—</dd>
+            </div>
+            <div class="meta-item">
+              <dt>端口</dt>
+              <dd id="port">—</dd>
+            </div>
+            <div class="meta-item span-2">
+              <dt>管理地址</dt>
+              <dd><code id="address">—</code></dd>
+            </div>
+            <div class="meta-item">
+              <dt>最近检查</dt>
+              <dd id="checked">—</dd>
+            </div>
+            <div class="meta-item">
+              <dt>记忆服务状态</dt>
+              <dd id="daemon">—</dd>
+            </div>
+          </dl>
+          <div class="actions">
+            <button id="open" class="btn-primary" type="button" disabled>打开管理界面</button>
+            <button id="start" type="button" disabled>启动</button>
+            <button id="restart" type="button" disabled>重启</button>
+            <button id="stop" class="btn-danger" type="button" disabled>停止</button>
+          </div>
+          <p class="note">
+            管理界面独立运行，Magpie 退出或重载后仍保持运行；完整功能在系统浏览器中打开。
+          </p>
+        </section>
+
+        <section class="card">
+          <div class="card-header">
+            <h2>记忆服务</h2>
+            <strong id="daemonStatus" class="pill">正在读取…</strong>
+          </div>
+          <dl class="meta-grid">
+            <div class="meta-item">
+              <dt>服务类型</dt>
+              <dd>本地守护进程</dd>
+            </div>
+            <div class="meta-item">
+              <dt>默认端口</dt>
+              <dd><code>8888</code></dd>
+            </div>
+            <div class="meta-item span-2">
+              <dt>运行说明</dt>
+              <dd>提供语义检索、事实提取与记忆库接口，冷启动约需 30 秒。</dd>
+            </div>
+          </dl>
+          <div class="actions">
+            <button id="daemonStart" class="btn-primary" type="button" disabled>启动服务</button>
+            <button id="daemonRestart" type="button" disabled>重启服务</button>
+            <button id="daemonStop" class="btn-danger" type="button" disabled>停止服务</button>
+          </div>
+          <p class="note">用于独立启停本地 Hindsight 记忆服务；切换 LLM 模型后需重启服务生效。</p>
+        </section>
+      </div>
+
+      <section class="card">
+        <div class="card-header">
+          <h2>LLM 接入</h2>
+          <strong id="llmStatus" class="pill">正在检测…</strong>
+        </div>
+        <dl class="meta-grid meta-3">
+          <div class="meta-item">
+            <dt>Magpie 模型</dt>
+            <dd id="llmHost">—</dd>
+          </div>
+          <div class="meta-item">
+            <dt>Hindsight 模型</dt>
+            <dd id="llmConfigured">—</dd>
+          </div>
+          <div class="meta-item">
+            <dt>接入方式</dt>
+            <dd id="llmMode">—</dd>
+          </div>
+        </dl>
+        <div class="control-bar">
+          <label for="llmModel">使用模型</label>
+          <select id="llmModel" disabled>
+            <option value="">跟随 Magpie 当前模型</option>
+          </select>
+          <button id="syncLlm" class="btn-primary" type="button" disabled>同步并应用</button>
+        </div>
+        <p class="note" id="llmNote">
+          自动使用 Magpie 已经连接的模型。Hindsight 的 LLM 若被手动改过，不会被自动覆盖。
+        </p>
+      </section>
+
+      <div class="status-bar">
+        <p id="status" role="status">正在连接 Magpie…</p>
+      </div>
+    </main>
+  </body>
+</html>
