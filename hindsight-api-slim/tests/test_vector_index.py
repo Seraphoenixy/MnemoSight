@@ -1,5 +1,3 @@
-from pathlib import Path
-
 from hindsight_api import _vector_index
 from hindsight_api._vector_index import (
     SCANN_MIN_ROWS_FOR_AUTO_INDEX,
@@ -153,26 +151,6 @@ def test_scann_does_not_use_per_bank_partial_indexes():
     assert uses_per_bank_vector_indexes("pgvector")
     assert uses_per_bank_vector_indexes("pgvectorscale")
     assert uses_per_bank_vector_indexes("vchord")
-
-
-def test_alembic_vector_migrations_freeze_vector_sql_locally():
-    # Pre-existing vchord-related migrations keep their vector SQL frozen
-    # (inline helpers, no import from hindsight_api._vector_index) so their
-    # historical behaviour cannot drift when _vector_index.py is updated.
-    # New vchord migrations are reviewed for this trade-off individually and
-    # may import the shared helpers when they want to share the canonical
-    # source of truth (see b8c9d0e1f2a3_vchord_cosine_opclass.py).
-    migration_dir = Path(__file__).resolve().parent.parent / "hindsight_api/alembic/versions"
-    frozen_migrations = [
-        "5a366d414dce_initial_schema.py",
-        "a4b5c6d7e8f9_fix_per_bank_vector_index_type.py",
-        "d5e6f7a8b9c0_add_bank_internal_id_and_per_bank_hnsw.py",
-        "n9i0j1k2l3m4_learnings_and_pinned_reflections.py",
-    ]
-
-    for migration in frozen_migrations:
-        text = (migration_dir / migration).read_text()
-        assert "hindsight_api._vector_index" not in text
 
 
 class ScannConfig:

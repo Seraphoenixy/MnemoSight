@@ -202,6 +202,19 @@ export interface ProjectScope {
   name: string;
 }
 
+/**
+ * Normalize a workspace name into a readable project scope ID.
+ * Keeps Unicode characters (such as Chinese workspace names) intact while
+ * percent-escaping `:`, `,`, `%`, `/`, `\`, and whitespace so document-id
+ * separators and tag syntax remain unambiguous.
+ */
+function normalizeProjectScopeId(name: string): string {
+  return name
+    .normalize("NFC")
+    .toLowerCase()
+    .replace(/[%,:/\\\s]/g, (ch) => encodeURIComponent(ch));
+}
+
 /** Same-named workspaces share an identity across machines; users own name uniqueness. */
 export function resolveProjectScope(directory: string, sessionRoot?: string): ProjectScope {
   const originalRoot =
@@ -212,9 +225,7 @@ export function resolveProjectScope(directory: string, sessionRoot?: string): Pr
   const root = project.status === "resolved" ? project.root : originalRoot || directory;
   const name = dirName(root);
   return {
-    // Keep the full Unicode name; encoding protects the ':' document-id separator
-    // and tag syntax without merging distinct names or depending on a local path.
-    id: encodeURIComponent(name.normalize("NFC").toLowerCase()),
+    id: normalizeProjectScopeId(name),
     name,
   };
 }

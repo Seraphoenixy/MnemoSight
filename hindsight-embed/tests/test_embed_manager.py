@@ -195,7 +195,7 @@ def test_start_timeout_kills_daemon_group_that_ignores_terminate(monkeypatch):
 
 def test_start_timeout_kills_daemon_on_windows(monkeypatch):
     process = _running_process()
-    monkeypatch.setattr("hindsight_embed.daemon_embed_manager.platform.system", lambda: "Windows")
+    monkeypatch.setattr("hindsight_embed.daemon_embed_manager.sys.platform", "win32")
 
     _terminate_startup_process(process)
 

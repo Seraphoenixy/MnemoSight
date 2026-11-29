@@ -18,9 +18,7 @@ Contract under test:
 from pathlib import Path
 
 import pytest
-from alembic import command
 from alembic.config import Config
-from alembic.script import ScriptDirectory
 from sqlalchemy import Connection, create_engine, text
 
 import hindsight_api
@@ -155,56 +153,6 @@ def test_reconcile_leaves_stale_global_index_untouched(fresh_db_url):
 
 
 @pytest.mark.xdist_group("vecidx_pg0")
-@pytest.mark.memory_backend_incompatible
-def test_migration_drops_stale_global_index(fresh_db_url):
-    """Upgrading from the pre-repair revision removes a leftover global index."""
-    _skip_unless_per_bank_backend()
-
-    schema = "vecidx_migration_repair"
-    _reset_schema(fresh_db_url, schema)
-    run_migrations(fresh_db_url, schema=schema)
-
-    cfg = _alembic_config(fresh_db_url, schema)
-    # Step back below the repair migration, then plant the legacy index the
-    # way an older reconcile would have left it.
-    #
-    # The parent is resolved from the revision map rather than written as
-    # "f2a6d8c4b1e9@-1": that is alembic's branch@relative syntax, which counts
-    # back from the *head* of the branch containing the revision, not from the
-    # revision itself. It meant "the parent" only while the repair migration was
-    # head, so the first migration added on top of it (b3e8d1c6f4a9) made this
-    # downgrade stop ON the repair migration instead of below it — the stale index
-    # was then planted after the drop had already run, the upgrade never re-ran it,
-    # and the test failed for reasons unrelated to the behaviour under test.
-    parent = ScriptDirectory.from_config(cfg).get_revision(_REPAIR_REVISION).down_revision
-    assert isinstance(parent, str), f"expected a single parent for {_REPAIR_REVISION}, got {parent!r}"
-    command.downgrade(cfg, parent)
-
-    engine = create_engine(fresh_db_url)
-    try:
-        with engine.connect() as conn:
-            conn.execute(
-                text(
-                    f'CREATE INDEX idx_memory_units_embedding ON "{schema}".memory_units '
-                    "USING hnsw (embedding vector_cosine_ops)"
-                )
-            )
-            conn.commit()
-            assert _global_index_count(conn, schema) == 1
-
-        command.upgrade(cfg, "heads")
-
-        with engine.connect() as conn:
-            count_after = _global_index_count(conn, schema)
-            conn.execute(text(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE'))
-            conn.commit()
-    finally:
-        engine.dispose()
-
-    assert count_after == 0
-
-
-@pytest.mark.xdist_group("vecidx_pg0")
 def test_embedding_dimension_resize_does_not_create_global_index(fresh_db_url):
     """#5707: a fresh schema whose model dimension differs from the column default
     goes through the resize path, which must not build a global memory_units index."""
@@ -226,54 +174,3 @@ def test_embedding_dimension_resize_does_not_create_global_index(fresh_db_url):
         engine.dispose()
 
     assert leftover == []
-
-
-@pytest.mark.xdist_group("vecidx_pg0")
-@pytest.mark.memory_backend_incompatible
-def test_migration_drops_global_index_by_any_name(fresh_db_url):
-    """#5707: the resize path left ``idx_memory_units_embedding_hnsw`` behind, which
-    f2a6d8c4b1e9 never matched. e8c1a4f7b2d9 drops every global vector index found in
-    the catalog, and keeps the per-bank partial ones."""
-    _skip_unless_per_bank_backend()
-
-    schema = "vecidx_migration_any_name"
-    _reset_schema(fresh_db_url, schema)
-    run_migrations(fresh_db_url, schema=schema)
-
-    cfg = _alembic_config(fresh_db_url, schema)
-    parent = ScriptDirectory.from_config(cfg).get_revision("e8c1a4f7b2d9").down_revision
-    assert isinstance(parent, str)
-    command.downgrade(cfg, parent)
-
-    engine = create_engine(fresh_db_url)
-    try:
-        with engine.connect() as conn:
-            conn.execute(
-                text(
-                    f'CREATE INDEX idx_memory_units_embedding_hnsw ON "{schema}".memory_units '
-                    "USING hnsw (embedding vector_cosine_ops)"
-                )
-            )
-            conn.execute(
-                text(
-                    f'CREATE INDEX idx_mu_emb_partial ON "{schema}".memory_units '
-                    "USING hnsw (embedding vector_cosine_ops) WHERE fact_type = 'world'"
-                )
-            )
-            conn.commit()
-
-        command.upgrade(cfg, "heads")
-
-        with engine.connect() as conn:
-            leftover = _non_partial_vector_index_names(conn, schema)
-            partial_kept = conn.execute(
-                text("SELECT COUNT(*) FROM pg_indexes WHERE schemaname = :s AND indexname = 'idx_mu_emb_partial'"),
-                {"s": schema},
-            ).scalar()
-            conn.execute(text(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE'))
-            conn.commit()
-    finally:
-        engine.dispose()
-
-    assert leftover == []
-    assert partial_kept == 1

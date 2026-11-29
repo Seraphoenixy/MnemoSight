@@ -11876,10 +11876,13 @@ class MemoryEngine(MemoryEngineInterface):
             if not request.quiet:
                 logger.info("\n" + "\n".join(log_buffer))
 
-            if memory_facts and self._pool is not None and hasattr(get_memories(), "record_recall_hits"):
-                recalled_ids = [str(f.id) for f in memory_facts if getattr(f, "id", None)]
-                if recalled_ids:
-                    asyncio.create_task(self._record_recall_hits_quietly(request.bank_id, recalled_ids))
+            if memory_facts and self._pool is not None:
+                from .memories import get_memories
+
+                if hasattr(get_memories(), "record_recall_hits"):
+                    recalled_ids = [str(f.id) for f in memory_facts if getattr(f, "id", None)]
+                    if recalled_ids:
+                        asyncio.create_task(self._record_recall_hits_quietly(request.bank_id, recalled_ids))
 
             return RecallResultModel(
                 results=memory_facts,

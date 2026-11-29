@@ -19,8 +19,7 @@ permissions:
   contents: write
 
 jobs:
-  build-python-packages:
-    name: Build Python Packages
+  release-python-npm-packages:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -28,41 +27,31 @@ jobs:
         with:
           enable-cache: true
       - name: Build all workspace Python packages
-        run: uv build --all-packages --out-dir dist/python
-      - uses: actions/upload-artifact@v6
+        run: uv build --all-packages --out-dir dist/packages
+      - uses: actions/setup-node@v4
         with:
-          name: release-python-packages
-          path: dist/python/*
-          if-no-files-found: error
-
-  build-python-executables:
-    name: Build Python Executables (${{ matrix.platform }})
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: ubuntu-latest
-            platform: linux-x64
-          - os: windows-latest
-            platform: win32-x64
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@v5
-      - uses: astral-sh/setup-uv@v7
-        with:
-          enable-cache: true
-      - name: Install workspace packages and build executables
+          node-version: "22"
+          cache: npm
+      - name: Build and pack the client
         run: |
-          uv sync --package mnemosight-api --package mnemosight-embed --no-dev
-          uv run --with pyinstaller python scripts/release/build-python-exe.py --output-dir dist/python-exe
+          npm ci
+          npm run build -w @mnemosight/client
+          npm pack -w @mnemosight/client --pack-destination dist/packages
+      - name: Build Coding Agents and Magpie, and pack Coding Agents
+        working-directory: hindsight-integrations/coding-agents
+        run: |
+          npm ci
+          npm run prepublishOnly
+          npm pack --pack-destination ../../dist/packages
+      - name: Pack Magpie
+        run: npm pack ./hindsight-integrations/magpie --pack-destination dist/packages
       - uses: actions/upload-artifact@v6
         with:
-          name: intermediate-python-exe-${{ matrix.platform }}
-          path: dist/python-exe/*
+          name: release-python-npm-packages
+          path: dist/packages/*
           if-no-files-found: error
 
-  build-sync-server:
-    name: Build Sync Server
+  release-linux-sync-packages:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -74,58 +63,61 @@ jobs:
         run: |
           bash scripts/linux-sync/build.sh amd64 dist/sync
           bash scripts/linux-sync/build.sh arm64 dist/sync
-      - name: Build raw sync binaries for portable bundles
-        working-directory: hindsight-sync-server
-        run: |
-          mkdir -p ../dist/sync-bin/linux-x64 ../dist/sync-bin/win32-x64
-          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "-s -w" -o ../dist/sync-bin/linux-x64/hindsight-sync-server .
-          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-s -w" -o ../dist/sync-bin/win32-x64/hindsight-sync-server.exe .
       - uses: actions/upload-artifact@v6
         with:
           name: release-linux-sync-packages
           path: dist/sync/hindsight-sync-server-linux-*.tar.gz
           if-no-files-found: error
-      - uses: actions/upload-artifact@v6
-        with:
-          name: intermediate-sync-bin
-          path: dist/sync-bin/*
-          if-no-files-found: error
 
-  build-portable-bundle:
-    name: Build Portable Bundle (${{ matrix.platform }})
-    needs:
-      - build-python-executables
-      - build-sync-server
+  release-portable:
+    name: release-portable-${{ matrix.platform }}
     strategy:
       fail-fast: false
       matrix:
         include:
           - os: ubuntu-latest
             platform: linux-x64
-            is_primary: true
+            goos: linux
+            sync_bin: hindsight-sync-server
           - os: windows-latest
             platform: win32-x64
-            is_primary: false
+            goos: windows
+            sync_bin: hindsight-sync-server.exe
     runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      npm_config_script_shell: bash
     steps:
       - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+      - name: Build Python executables
+        run: |
+          uv sync --package mnemosight-api --package mnemosight-embed --no-dev
+          uv run --with pyinstaller python scripts/release/build-python-exe.py --output-dir dist/python-exe
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: hindsight-sync-server/go.mod
+          cache: false
+      - name: Build Sync Server binary
+        working-directory: hindsight-sync-server
+        env:
+          CGO_ENABLED: "0"
+          GOOS: ${{ matrix.goos }}
+          GOARCH: amd64
+        run: |
+          mkdir -p ../dist/sync-bin
+          go build -trimpath -ldflags "-s -w" -o "../dist/sync-bin/${{ matrix.sync_bin }}" .
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
           cache: npm
-      - name: Download Python executables for ${{ matrix.platform }}
-        uses: actions/download-artifact@v5
-        with:
-          name: intermediate-python-exe-${{ matrix.platform }}
-          path: dist/python-exe
-      - name: Download Sync Server binary
-        uses: actions/download-artifact@v5
-        with:
-          name: intermediate-sync-bin
-          path: dist/sync-bin
       - name: Install root workspace dependencies
         run: npm ci
-      - name: Build client, Control Plane, and Coding Agents
+      - name: Build client and Control Plane
         run: |
           npm run build -w @mnemosight/client
           npm run build -w @mnemosight/control-plane
@@ -135,43 +127,25 @@ jobs:
           npm ci
           npm run prepublishOnly
       - name: Assemble minimal-dependency portable bundle
-        shell: bash
         run: |
-          SYNC_BIN="dist/sync-bin/${{ matrix.platform }}/hindsight-sync-server"
-          if [ "${{ runner.os }}" = "Windows" ]; then
-            SYNC_BIN="${SYNC_BIN}.exe"
-          fi
           node scripts/release/package-bundle.mjs \
             --platform "${{ matrix.platform }}" \
             --python-exe-dir dist/python-exe \
-            --sync-bin "$SYNC_BIN" \
+            --sync-bin "dist/sync-bin/${{ matrix.sync_bin }}" \
             --out-dir dist/release \
             --archive
-      - name: Pack npm packages (primary)
-        if: matrix.is_primary
-        run: |
-          mkdir -p dist/node
-          npm pack -w @mnemosight/client --pack-destination dist/node
-          (cd hindsight-integrations/coding-agents && npm pack --pack-destination ../../dist/node)
-          npm pack ./hindsight-integrations/magpie --pack-destination dist/node
       - uses: actions/upload-artifact@v6
         with:
           name: release-portable-${{ matrix.platform }}
           path: dist/release/mnemosight-${{ matrix.platform }}.*
           if-no-files-found: error
-      - uses: actions/upload-artifact@v6
-        if: matrix.is_primary
-        with:
-          name: release-node-packages
-          path: dist/node/*.tgz
-          if-no-files-found: error
 
   release:
     name: Publish GitHub Release
     needs:
-      - build-python-packages
-      - build-sync-server
-      - build-portable-bundle
+      - release-python-npm-packages
+      - release-linux-sync-packages
+      - release-portable
     if: >-
       startsWith(github.ref, 'refs/tags/v') ||
       (github.event_name == 'workflow_dispatch' && inputs.create_release && inputs.release_tag != '')

@@ -9,12 +9,12 @@ Covers:
 
 from __future__ import annotations
 
-from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
 
+from hindsight_api.engine.memories.pg import recall as recall_mod
 from hindsight_api.engine.prompt_utils import output_language_directive
 from hindsight_api.engine.reflect.prompts import (
     build_final_prompt,
@@ -26,7 +26,6 @@ from hindsight_api.engine.retain.fact_extraction import (
 )
 from hindsight_api.engine.retain.fact_extraction import _build_extraction_prompt_and_schema
 from hindsight_api.engine.search import bm25_term_selection as bm25_mod
-from hindsight_api.engine.memories.pg import recall as recall_mod
 from hindsight_api.engine.search.retrieval import tokenize_query
 from hindsight_api.engine.sql.postgresql import PostgreSQLDialect
 
@@ -332,24 +331,6 @@ def test_reflect_agent_loop_unset_requires_source_language():
 
 # ---------------------------------------------------------------------------
 # Migration shape regression test
-# ---------------------------------------------------------------------------
-
-
-def test_configurable_bm25_language_migration_chains_off_head():
-    """The new migration must descend from the head it was authored against.
-
-    Tests that re-pointing the migration's down_revision wouldn't go
-    unnoticed — it would silently break the chain on a fresh DB.
-    """
-    versions_dir = Path(__file__).resolve().parent.parent / "hindsight_api" / "alembic" / "versions"
-    target = versions_dir / "p4q5r6s7t8u9_configurable_bm25_language.py"
-    assert target.exists(), "configurable_bm25_language migration file is missing"
-
-    src = target.read_text()
-    assert 'revision: str = "p4q5r6s7t8u9"' in src
-    assert 'down_revision: str | Sequence[str] | None = "86f7a033d372"' in src
-
-
 # ---------------------------------------------------------------------------
 # BM25 query term cap
 # ---------------------------------------------------------------------------

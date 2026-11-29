@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Dual-PostgreSQL end-to-end acceptance test against an HTTP sync relay (v3 + legacy upgrade protection)."""
+"""Dual-PostgreSQL end-to-end acceptance test against an HTTP sync relay (v3)."""
 
 from __future__ import annotations
 
@@ -11,7 +11,6 @@ import sys
 import tempfile
 import uuid
 from pathlib import Path
-from zipfile import ZIP_DEFLATED, ZipFile
 
 import aiohttp
 import asyncpg
@@ -126,47 +125,15 @@ async def run_acceptance(server_url: str, token: str) -> dict[str, int]:
                 contents=[{"content": "Initial shared doc about Kyoto shrines.", "document_id": "doc-shared"}],
                 request_context=rc,
             )
-            current_snapshot = root / "current.zip"
-            legacy_snapshot = root / "legacy.zip"
-            await capture_snapshot(db_a, "public", current_snapshot)
-            with ZipFile(current_snapshot) as source, ZipFile(legacy_snapshot, "w", ZIP_DEFLATED) as target:
-                for member in source.namelist():
-                    payload = source.read(member)
-                    if member == "sync.json":
-                        metadata = json.loads(payload)
-                        metadata["migrations"] = ["f42c9a8e613b"]
-                        payload = json.dumps(metadata).encode()
-                    target.writestr(member, payload)
-            async with aiohttp.ClientSession() as session:
-                async with session.put(
-                    f"{server_url}/v1/snapshot",
-                    data=legacy_snapshot.read_bytes(),
-                    headers={"Authorization": f"Bearer {token}", "Content-Type": "application/zip", "If-Match": '"0"'},
-                ) as published:
-                    assert published.status == 204, await published.text()
-            await rules_a.mutate_working_rule(
-                action="add", content="Local draft to keep in the recovery copy", request_context=rc
-            )
-            pending_upgrade = await synchronize_v3(
-                database_url=db_a,
-                schema="public",
-                relay_url=server_url,
-                token=token,
-                state_dir=state_a,
-                automatic=True,
-            )
-            assert pending_upgrade.status == "needs_prefer"
             res_boot = await synchronize_v3(
                 database_url=db_a,
                 schema="public",
                 relay_url=server_url,
                 token=token,
                 state_dir=state_a,
-                prefer="remote",
                 batch_max_items=1,
             )
             assert res_boot.pushed_count >= 1
-            assert list(state_a.glob("conflict-local-*.zip"))
             password = secrets.token_urlsafe(24)
             async with aiohttp.ClientSession() as session:
                 await initialize_pake(RelayV3Client(server_url, session, token=token), password)

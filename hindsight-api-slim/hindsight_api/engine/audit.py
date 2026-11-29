@@ -34,6 +34,8 @@ _DRAIN_TIMEOUT_SECONDS = 5.0
 DESTRUCTIVE_ACTIONS: frozenset[str] = frozenset(
     {
         "delete_bank",
+        "delete_memory",
+        "clear_invalidated_memories",
         "clear_memories",
         "delete_document",
         "delete_mental_model",

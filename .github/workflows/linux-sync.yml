@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
   push:
     branches:
-      - private
+      - main
     paths:
       - 'hindsight-sync-server/**'
       - 'scripts/linux-sync/**'
@@ -16,7 +16,7 @@ on:
       - '.github/workflows/linux-sync.yml'
   pull_request:
     branches:
-      - private
+      - main
     paths:
       - 'hindsight-sync-server/**'
       - 'scripts/linux-sync/**'
@@ -48,7 +48,7 @@ jobs:
           bash scripts/linux-sync/build.sh arm64
       - uses: astral-sh/setup-uv@v7
       - name: Install client test dependencies
-        run: uv sync --frozen --package hindsight-api-slim --no-dev --extra embedded-db
+        run: uv sync --frozen --package mnemosight-api --no-dev --extra embedded-db
       - name: Test the unpacked Linux binary with two PostgreSQL clients
         env:
           HINDSIGHT_API_LLM_PROVIDER: mock

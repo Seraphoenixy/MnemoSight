@@ -4,10 +4,10 @@ on:
   workflow_dispatch:
   push:
     branches:
-      - private
+      - main
   pull_request:
     branches:
-      - private
+      - main
 
 concurrency:
   group: private-ci-${{ github.ref }}
@@ -26,7 +26,7 @@ jobs:
         with:
           enable-cache: true
       - name: Sync Python workspace
-        run: uv sync --frozen --package hindsight-api-slim --package hindsight-embed
+        run: uv sync --frozen --package mnemosight-api --package mnemosight-embed
       - name: Ruff check & format (hindsight-api-slim)
         working-directory: hindsight-api-slim
         run: |
@@ -49,8 +49,8 @@ jobs:
       - uses: astral-sh/setup-uv@v7
         with:
           enable-cache: true
-      - name: Sync hindsight-api-slim
-        run: uv sync --frozen --package hindsight-api-slim --extra embedded-db
+      - name: Sync mnemosight-api
+        run: uv sync --frozen --package mnemosight-api --extra embedded-db
       - name: Run targeted API regression tests
         working-directory: hindsight-api-slim
         env:
@@ -74,11 +74,13 @@ jobs:
       - uses: astral-sh/setup-uv@v7
         with:
           enable-cache: true
-      - name: Sync hindsight-embed
-        run: uv sync --frozen --package hindsight-embed
+      - name: Sync mnemosight-embed
+        run: uv sync --frozen --package mnemosight-embed --package mnemosight-api --extra embedded-db
       - name: Run hindsight-embed tests
         working-directory: hindsight-embed
-        run: uv run pytest tests/ -q
+        env:
+          HINDSIGHT_API_LLM_API_KEY: test-key
+        run: uv run --no-sync pytest tests/ -q
 
   node-build-and-check:
     name: Node Build & Check

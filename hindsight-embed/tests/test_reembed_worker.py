@@ -15,6 +15,8 @@ from hindsight_embed.ops import reembed_worker
 async def test_worker_reads_pg0_uri_and_refreshes_profile_config(tmp_path, monkeypatch, uri):
     import asyncpg
     import pg0
+
+    monkeypatch.setenv("HINDSIGHT_API_LLM_API_KEY", "test-key")
     from hindsight_api.admin import reembed
     from hindsight_api.config import clear_config_cache, get_config
     from hindsight_api.engine import embeddings as embeddings_module

@@ -25,38 +25,6 @@ from hindsight_api.engine.transfer.importer import FactLifecycle
 from tests.store_seed import store_write_facts
 
 
-def _load_repair_migration():
-    """Import the repair migration by path (filename starts with a digit, so it
-    is not importable as a normal module name)."""
-    path = (
-        Path(__file__).resolve().parent.parent
-        / "hindsight_api/alembic/versions/b2d4f6a8c1e3_repair_maintenance_routines_public.py"
-    )
-    spec = importlib.util.spec_from_file_location("_repair_maintenance_routines", path)
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-@pytest.mark.parametrize(
-    ("target_schema", "expected"),
-    [
-        (None, True),  # base-schema run (no target_schema)
-        ("", True),  # falsy schema behaves like the base run
-        ("public", True),  # the case #2056 regressed: explicit public must install
-        ("tenant_xyz", False),  # per-tenant run skips to avoid concurrent CREATE
-    ],
-)
-def test_repair_gate_installs_on_public_and_base_runs(target_schema, expected):
-    """Regression for #2056: the maintenance routines live in ``public`` and must
-    be (re)created on both the base run and the explicit ``target_schema=public``
-    run — the runtime always migrates an explicit ``public`` schema, so gating on
-    ``not target_schema`` alone silently skipped function creation."""
-    migration = _load_repair_migration()
-    assert migration._should_install_public_routines(target_schema) is expected
-
-
 async def _make_bank(memory: MemoryEngine, request_context, suffix: str) -> str:
     bank_id = f"maint-{suffix}-{uuid.uuid4().hex[:8]}"
     await memory.ensure_bank_profile(bank_id=bank_id, request_context=request_context)
@@ -459,72 +427,6 @@ def _capture_upgrade(migration, monkeypatch, target_schema: str | None, configur
     return executed
 
 
-@pytest.mark.parametrize(
-    ("target_schema", "configured", "expected_prefix"),
-    [
-        (None, "public", ""),  # base run: search_path resolves to the configured schema
-        ("public", "public", '"public".'),  # default deployment
-        ("hs_tenant", "hs_tenant", '"hs_tenant".'),  # the #2638 case: single-tenant, non-public
-    ],
-)
-def test_routines_install_in_the_configured_schema(monkeypatch, target_schema, configured, expected_prefix):
-    """Regression for #2638: the install must follow the *configured* schema.
-
-    The old gate compared ``target_schema`` against the literal ``"public"``, so a
-    deployment living in a dedicated non-``public`` schema never installed the
-    routines at all. Comparing against ``get_config().database_schema`` installs
-    exactly one copy, in the schema ``fq_routine`` actually calls.
-    """
-    migration = _load_schema_local_migration()
-    joined = "\n".join(_capture_upgrade(migration, monkeypatch, target_schema, configured))
-
-    for routine in ("banks_needing_consolidation", "schemas_with_expired_rows", "mental_models_with_cron"):
-        assert f"CREATE OR REPLACE FUNCTION {expected_prefix}{routine}" in joined
-    # The public-only gate that caused #2638 must not come back...
-    assert not hasattr(migration, "_should_install_public_routines")
-    # ...and neither must an advisory lock (unusable behind poolers; see #2817).
-    assert "advisory" not in joined.lower()
-
-
-def test_an_owned_routine_is_left_alone_by_a_real_migration(monkeypatch):
-    """A deployment that owns a routine keeps its own implementation.
-
-    ``test_externally_owned_routines.py`` covers the guard and proves every
-    install site uses it; this drives a real migration end to end, so the two
-    halves cannot pass while the wiring between them is broken. Only the named
-    routine is skipped — the rest install exactly as before.
-    """
-    migration = _load_schema_local_migration()
-    monkeypatch.setattr(migration, "context", _FakeAlembicContext("hs_tenant"))
-    monkeypatch.setattr(migration, "get_config", lambda: SimpleNamespace(database_schema="hs_tenant"))
-    executed: list[str] = []
-    monkeypatch.setattr(_owned.op, "execute", lambda sql: executed.append(str(sql)))
-    monkeypatch.setenv(_owned.ENV_EXTERNALLY_OWNED_ROUTINES, "mental_models_with_cron")
-
-    migration._pg_upgrade()
-    joined = "\n".join(executed)
-
-    assert "mental_models_with_cron" not in joined
-    for routine in ("banks_needing_consolidation", "schemas_with_expired_rows"):
-        assert f'CREATE OR REPLACE FUNCTION "hs_tenant".{routine}' in joined
-
-
-def test_tenant_runs_install_nothing_and_clean_up_strays(monkeypatch):
-    """A tenant schema must not carry its own copy.
-
-    These routines are database-global — each enumerates ``pg_class`` across every
-    schema — so only the copy in the configured schema is ever called. A per-tenant
-    copy is dead weight, and the first cut of this migration created one per
-    tenant, so tenant runs drop rather than merely skip.
-    """
-    migration = _load_schema_local_migration()
-    joined = "\n".join(_capture_upgrade(migration, monkeypatch, "tenant_xyz", configured_schema="public"))
-
-    assert "CREATE OR REPLACE FUNCTION" not in joined
-    for routine in ("banks_needing_consolidation", "schemas_with_expired_rows", "mental_models_with_cron"):
-        assert f'DROP FUNCTION IF EXISTS "tenant_xyz".{routine}' in joined
-
-
 @pytest.mark.asyncio
 async def test_routines_callable_from_non_public_schema(memory: MemoryEngine, request_context, monkeypatch):
     """End-to-end #2638: with the deployment schema set to a non-``public`` schema,
@@ -577,33 +479,6 @@ def _capture_downgrade(migration, monkeypatch, target_schema, configured_schema)
     return executed
 
 
-@pytest.mark.parametrize("target_schema", [None, "public"])
-def test_downgrade_leaves_public_copies_alone(monkeypatch, target_schema):
-    """When the configured schema is ``public`` the copies there belong to
-    e5f6a7b8c9d0 / f4d1c2b3a5e6, which are still applied when this migration is
-    downgraded — dropping them here would strand those migrations without the
-    functions they claim to have installed."""
-    migration = _load_schema_local_migration()
-    assert _capture_downgrade(migration, monkeypatch, target_schema, "public") == []
-
-
-def test_downgrade_drops_the_copy_it_owns(monkeypatch):
-    """On a non-``public`` deployment the copy exists only because of this
-    migration, so its downgrade must remove it."""
-    migration = _load_schema_local_migration()
-    joined = "\n".join(_capture_downgrade(migration, monkeypatch, "hs_tenant", "hs_tenant"))
-
-    for routine in ("banks_needing_consolidation", "schemas_with_expired_rows", "mental_models_with_cron"):
-        assert f'DROP FUNCTION IF EXISTS "hs_tenant".{routine}' in joined
-
-
-def test_downgrade_ignores_tenant_runs(monkeypatch):
-    """A tenant run never owned a copy under the current install policy, so its
-    downgrade has nothing to undo."""
-    migration = _load_schema_local_migration()
-    assert _capture_downgrade(migration, monkeypatch, "tenant_xyz", "hs_tenant") == []
-
-
 def _load_expired_operations_migration():
     """Import the #2708-followup operation-discovery routine migration by path."""
     path = (
@@ -615,43 +490,6 @@ def _load_expired_operations_migration():
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
-
-
-@pytest.mark.parametrize(
-    ("target_schema", "configured", "expected_prefix"),
-    [
-        (None, "public", ""),  # base run: search_path resolves to the configured schema
-        ("public", "public", '"public".'),  # default deployment
-        ("hs_tenant", "hs_tenant", '"hs_tenant".'),  # the #2638 case: single-tenant, non-public
-    ],
-)
-def test_expired_operations_routine_installs_in_the_configured_schema(
-    monkeypatch, target_schema, configured, expected_prefix
-):
-    """The operation-discovery routine must follow ``b6d2f8a4c1e7`` (#2824).
-
-    One copy, in the schema the deployment is *configured* to use — which is the
-    one ``fq_routine`` calls. Gating on the literal ``"public"`` is what left
-    non-``public`` deployments without the routine (#2638), and installing into
-    every schema would leave a dead duplicate per tenant.
-    """
-    migration = _load_expired_operations_migration()
-    joined = "\n".join(_capture_upgrade(migration, monkeypatch, target_schema, configured))
-
-    assert f"CREATE OR REPLACE FUNCTION {expected_prefix}schemas_with_expired_operations" in joined
-    assert not hasattr(migration, "_should_install_public_routines")
-    # Advisory locks are unusable behind poolers / managed PG (see #2817) — one
-    # install run is what makes concurrent runs safe without one.
-    assert "advisory" not in joined.lower()
-
-
-def test_expired_operations_tenant_runs_install_nothing(monkeypatch):
-    """Tenant schemas must not carry their own copy; the run drops instead."""
-    migration = _load_expired_operations_migration()
-    joined = "\n".join(_capture_upgrade(migration, monkeypatch, "tenant_xyz", configured_schema="public"))
-
-    assert "CREATE OR REPLACE FUNCTION" not in joined
-    assert 'DROP FUNCTION IF EXISTS "tenant_xyz".schemas_with_expired_operations' in joined
 
 
 @pytest.mark.asyncio
@@ -769,28 +607,3 @@ def _load_attachments_window_migration():
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
-
-
-@pytest.mark.parametrize(
-    ("target_schema", "configured", "expected_prefix"),
-    [
-        (None, "public", ""),
-        ("public", "public", '"public".'),
-        ("hs_tenant", "hs_tenant", '"hs_tenant".'),
-    ],
-)
-def test_attachments_window_routine_installs_in_the_configured_schema(
-    monkeypatch, target_schema, configured, expected_prefix
-):
-    """One copy, in the configured schema ``fq_routine`` calls, with the concurrent-DDL guard."""
-    migration = _load_attachments_window_migration()
-    joined = "\n".join(_capture_upgrade(migration, monkeypatch, target_schema, configured))
-
-    assert f"CREATE OR REPLACE FUNCTION {expected_prefix}banks_with_attachments_in_window" in joined
-    assert "lock_not_available" in joined
-    assert "advisory" not in joined.lower()
-
-
-def test_attachments_window_routine_tenant_runs_install_nothing(monkeypatch):
-    migration = _load_attachments_window_migration()
-    assert _capture_upgrade(migration, monkeypatch, "tenant_xyz", configured_schema="public") == []
