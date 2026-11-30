@@ -246,6 +246,12 @@ def _default_idle_timeout() -> float:
         return 300.0
 
 
+@dataclass(frozen=True)
+class _Launch:
+    process: subprocess.Popen[bytes]
+    url: str
+
+
 @dataclass
 class ManagedLlamaServer:
     """Manages a single loopback ``llama-server`` subprocess with idle auto-shutdown."""
@@ -261,6 +267,7 @@ class ManagedLlamaServer:
     idle_timeout: float | None = None
 
     _lock: threading.Lock = field(default_factory=threading.Lock, init=False, repr=False)
+    _process_lock: threading.Lock = field(default_factory=threading.Lock, init=False, repr=False)
     _proc: subprocess.Popen[bytes] | None = field(default=None, init=False, repr=False)
     _base_url: str | None = field(default=None, init=False, repr=False)
     _last_activity: float = field(default_factory=time.monotonic, init=False, repr=False)
@@ -326,7 +333,8 @@ class ManagedLlamaServer:
         return self._base_url
 
     def is_running(self) -> bool:
-        return self._proc is not None and self._proc.poll() is None
+        process = self._proc
+        return process is not None and process.poll() is None
 
     async def _healthy_async(self, url: str) -> bool:
         try:
@@ -339,20 +347,40 @@ class ManagedLlamaServer:
 
     async def ensure_started_async(self) -> str:
         """Ensure runtime + GGUF exist and ``llama-server`` is healthy; return base_url."""
-        if self.is_running() and self._base_url and await self._healthy_async(self._base_url):
+        url = self._base_url
+        if url and self.is_running() and await self._healthy_async(url):
             with self._lock:
                 self._last_activity = time.monotonic()
             self._schedule_idle_check()
-            return self._base_url
+            return url
 
         await ensure_llama_binaries_async()
         server_exe = get_server_exe()
         gguf_path, preset = await ensure_gguf_file_async(self.model_path or self.model)
 
-        with self._lock:
-            if self.is_running() and self._base_url:
-                return self._base_url
+        launch = await asyncio.to_thread(self._launch, server_exe, gguf_path, preset)
+        deadline = time.monotonic() + self.startup_timeout
+        while time.monotonic() < deadline:
+            if (rc := launch.process.poll()) is not None:
+                await asyncio.to_thread(self._stop_process, launch.process)
+                raise RuntimeError(f"llama-server exited prematurely with code {rc} (model={gguf_path.name})")
+            if await self._healthy_async(launch.url):
+                logger.info("[llama-server] Ready on %s", launch.url)
+                with self._lock:
+                    self._last_activity = time.monotonic()
+                self._schedule_idle_check()
+                return launch.url
+            await asyncio.sleep(0.5)
 
+        await asyncio.to_thread(self._stop_process, launch.process)
+        raise TimeoutError(f"llama-server did not become healthy within {self.startup_timeout}s")
+
+    def _launch(self, server_exe: Path, gguf_path: Path, preset: GGUFPreset | None) -> _Launch:
+        # Port/GPU probes and process creation can block. Only worker threads
+        # take the process lock so concurrent callers cannot stall the API loop.
+        with self._process_lock:
+            if self._proc is not None and self._proc.poll() is None and self._base_url:
+                return _Launch(self._proc, self._base_url)
             port = self.port if self.port is not None else _find_free_port(_DEFAULT_PORTS[self.mode])
             url = f"http://127.0.0.1:{port}"
 
@@ -400,50 +428,42 @@ class ManagedLlamaServer:
 
             flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
             cwd = str(get_bin_dir()) if get_bin_dir().is_dir() else str(server_exe.parent)
-            self._proc = subprocess.Popen(
+            process = subprocess.Popen(
                 cmd,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.STDOUT,
                 cwd=cwd,
                 creationflags=flags,
             )
-            self._base_url = url
-
-        deadline = time.monotonic() + self.startup_timeout
-        while time.monotonic() < deadline:
-            if self._proc is not None and self._proc.poll() is not None:
-                rc = self._proc.returncode
-                self._proc = None
-                self._base_url = None
-                raise RuntimeError(f"llama-server exited prematurely with code {rc} (model={gguf_path.name})")
-            if await self._healthy_async(url):
-                logger.info("[llama-server] Ready on %s", url)
-                with self._lock:
-                    self._last_activity = time.monotonic()
-                self._schedule_idle_check()
-                return url
-            await asyncio.sleep(0.5)
-
-        self.stop()
-        raise TimeoutError(f"llama-server did not become healthy within {self.startup_timeout}s")
+            with self._lock:
+                self._base_url = url
+                self._proc = process
+            return _Launch(process, url)
 
     def stop(self) -> None:
-        with self._lock:
-            if self._idle_timer is not None:
-                self._idle_timer.cancel()
-                self._idle_timer = None
-            if self._proc is not None:
+        self._stop_process()
+
+    def _stop_process(self, expected: subprocess.Popen[bytes] | None = None) -> None:
+        with self._process_lock:
+            with self._lock:
+                process = self._proc
+                # A failed startup waiter must not stop a replacement instance.
+                if expected is not None and process is not expected:
+                    return
+                if self._idle_timer is not None:
+                    self._idle_timer.cancel()
+                    self._idle_timer = None
+                self._proc = None
+                self._base_url = None
+            if process is not None and process.poll() is None:
                 try:
-                    self._proc.terminate()
-                    self._proc.wait(timeout=5)
+                    process.terminate()
+                    process.wait(timeout=5)
                 except (OSError, subprocess.TimeoutExpired):
                     try:
-                        self._proc.kill()
+                        process.kill()
                     except OSError:
                         pass
-                finally:
-                    self._proc = None
-                    self._base_url = None
 
 
 _REGISTRY_LOCK = threading.Lock()

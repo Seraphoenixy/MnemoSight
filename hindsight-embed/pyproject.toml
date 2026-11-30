@@ -66,6 +66,9 @@ indent-style = "space"
 
 [tool.ty.environment]
 python-version = "3.11"
+# The API's setuptools editable install uses an import finder that ty does not
+# inspect; point type resolution at the workspace source directly.
+extra-paths = ["../hindsight-api-slim"]
 
 [tool.ty.rules]
 # Disable noisy rules while keeping important ones

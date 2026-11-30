@@ -11,7 +11,7 @@
 import { spawn } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Config } from "./config";
 import { daemonEnv } from "./daemon";
@@ -39,6 +39,16 @@ function resolveRepoRootFromStaged(): string | undefined {
  */
 export async function resolveEmbedCommand(cfg: Config): Promise<[string, ...string[]]> {
   if (!cfg.embedPackagePath) {
+    const configuredRoot = process.env.MNEMOSIGHT_PORTABLE_ROOT?.trim();
+    // Both bundled entries live in <bundle>/<package>/dist. A separately
+    // installed plugin can point to the same runtime explicitly.
+    const bundleRoot = configuredRoot || fileURLToPath(new URL("../../", import.meta.url));
+    if (configuredRoot || existsSync(join(bundleRoot, "RELEASE-MANIFEST.json"))) {
+      const name = process.platform === "win32" ? "mnemosight-python.exe" : "mnemosight-python";
+      const embed = resolve(bundleRoot, "bin", "mnemosight-python", name);
+      if (!existsSync(embed)) throw new Error(`Portable MnemoSight Embed is missing: ${embed}`);
+      return [embed, "embed"];
+    }
     const exeName = process.platform === "win32" ? "hindsight-embed.exe" : "hindsight-embed";
     const binDir = process.platform === "win32" ? "Scripts" : "bin";
     const repoRoot = resolveRepoRootFromStaged();

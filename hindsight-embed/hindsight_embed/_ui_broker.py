@@ -17,6 +17,8 @@ import time
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
+from ._frozen import FROZEN_EMBED_MODE, INTERNAL_UI_BROKER
+
 
 @dataclass
 class UiLaunch:
@@ -81,7 +83,12 @@ def launch_independent_process(spec: UiLaunch) -> int | None:
     python = Path(sys.executable)
     pythonw = python.with_name("pythonw.exe")
     executable = str(pythonw if pythonw.exists() else python)
-    command = subprocess.list2cmdline([executable, "-m", "hindsight_embed._ui_broker", str(payload_path)])
+    if getattr(sys, "frozen", False):
+        # The frozen CLI is an executable, not a Python interpreter.
+        helper = [sys.executable, FROZEN_EMBED_MODE, INTERNAL_UI_BROKER]
+    else:
+        helper = [executable, "-m", "hindsight_embed._ui_broker"]
+    command = subprocess.list2cmdline([*helper, str(payload_path)])
     powershell = str(
         Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32/WindowsPowerShell/v1.0/powershell.exe"
     )

@@ -28,7 +28,7 @@ jobs:
           enable-cache: true
       - name: Build all workspace Python packages
         run: uv build --all-packages --out-dir dist/packages
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: "22"
           cache: npm
@@ -96,8 +96,8 @@ jobs:
           enable-cache: true
       - name: Build Python executables
         run: |
-          uv sync --package mnemosight-api --package mnemosight-embed --no-dev
-          uv run --with pyinstaller python scripts/release/build-python-exe.py --output-dir dist/python-exe
+          uv sync --locked --package mnemosight-api --package mnemosight-embed --no-dev --extra embedded-db
+          uv run --no-sync --with pyinstaller python scripts/release/build-python-exe.py --output-dir dist/python-exe --clean
       - uses: actions/setup-go@v6
         with:
           go-version-file: hindsight-sync-server/go.mod
@@ -111,7 +111,7 @@ jobs:
         run: |
           mkdir -p ../dist/sync-bin
           go build -trimpath -ldflags "-s -w" -o "../dist/sync-bin/${{ matrix.sync_bin }}" .
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: "22"
           cache: npm
@@ -134,6 +134,10 @@ jobs:
             --sync-bin "dist/sync-bin/${{ matrix.sync_bin }}" \
             --out-dir dist/release \
             --archive
+      - name: Smoke test shared Python runtime
+        run: node scripts/release/smoke-python-runtime.mjs "${{ matrix.platform }}"
+      - name: Smoke test Magpie from the portable archive
+        run: node scripts/release/smoke-magpie.mjs "${{ matrix.platform }}"
       - uses: actions/upload-artifact@v6
         with:
           name: release-portable-${{ matrix.platform }}

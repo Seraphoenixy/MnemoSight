@@ -1,5 +1,6 @@
 """Dream orchestrator: coordinates scanning, LLM adjudication, proposal storage, and optional auto-apply."""
 
+import asyncio
 import json
 import logging
 import uuid
@@ -115,7 +116,9 @@ async def run_dream_job(
         # 1. Compact: merge duplicates & supersede obsolete entries
         if DreamMode.COMPACT.value in active_modes:
             compact_cap = max(4, max_llm_calls // max(1, len(active_modes)))
-            redundant = scanner.scan_redundant_clusters(units, max_clusters=compact_cap)
+            # Pairwise vector comparisons can delay HTTP requests when the
+            # worker shares the API's event loop.
+            redundant = await asyncio.to_thread(scanner.scan_redundant_clusters, units, max_clusters=compact_cap)
             stats.redundant_clusters = len(redundant)
             for cluster in redundant:
                 if adjudicator.budget_exhausted():
@@ -193,7 +196,9 @@ async def run_dream_job(
         # 4. Promote Skills: recurring procedural experiences -> SKILL.md
         if DreamMode.PROMOTE_SKILLS.value in active_modes and not adjudicator.budget_exhausted():
             skill_cap = max(3, max_llm_calls // max(1, len(active_modes)))
-            proc_clusters = scanner.scan_procedural_clusters(units, skills, max_clusters=skill_cap)
+            proc_clusters = await asyncio.to_thread(
+                scanner.scan_procedural_clusters, units, skills, max_clusters=skill_cap
+            )
             stats.procedural_clusters = len(proc_clusters)
             for cluster in proc_clusters:
                 if adjudicator.budget_exhausted():

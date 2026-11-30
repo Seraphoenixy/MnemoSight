@@ -159,7 +159,7 @@ async function _ensureControlPlaneStartedImpl(
     ];
 
     await execFileAsync(cmd, args, {
-      env: daemonEnv(cfg),
+      env: { ...process.env, ...daemonEnv(cfg) },
       timeout: CONTROL_START_TIMEOUT_MS,
       windowsHide: true,
     });
@@ -200,7 +200,7 @@ export async function stopControlPlane(
   const args = [...baseArgs, "ui", "stop", "--profile", cfg.daemonProfile];
   if (opts.port !== undefined) args.push("--port", String(opts.port));
   await execFileAsync(cmd, args, {
-    env: daemonEnv(cfg),
+    env: { ...process.env, ...daemonEnv(cfg) },
     timeout: CONTROL_STOP_TIMEOUT_MS,
     windowsHide: true,
   });

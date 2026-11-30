@@ -60,6 +60,31 @@ def _cosine(a: list[float], b: list[float]) -> float:
     return sum(x * y for x, y in zip(a, b))
 
 
+def _scan_candidate_pairs(
+    candidates: list[ScannedUnit],
+    *,
+    threshold: float,
+    split_by_observation: bool,
+) -> tuple[list[tuple[int, int, float]], list[set[str]]]:
+    """Compute same-bucket cosine candidates outside the interpreter loop."""
+    from ._pairwise import candidate_pairs
+
+    embeddings: list[list[float]] = []
+    for unit in candidates:
+        assert unit.embedding is not None
+        embeddings.append(unit.embedding)
+    groups = (
+        [int(unit.fact_type == "observation") for unit in candidates] if split_by_observation else [1] * len(candidates)
+    )
+    left, right, similarities = candidate_pairs(
+        embeddings,
+        groups,
+        threshold=threshold,
+    )
+    pairs = [(int(i), int(j), float(similarity)) for i, j, similarity in zip(left, right, similarities)]
+    return pairs, [set(unit.entity_names) for unit in candidates]
+
+
 async def load_bank_units(memories_store: Any, conn, bank_id: str, limit: int = 800) -> list[ScannedUnit]:
     """Load active memory units for a bank via the memories store."""
     rows = await memories_store.load_dream_units(conn=conn, bank_id=bank_id, limit=limit)
@@ -183,22 +208,15 @@ class DreamScanner:
             if ra != rb:
                 parent[rb] = ra
 
-        ent_sets = [set(u.entity_names) for u in candidates]
-        for i in range(n):
-            ui = candidates[i]
-            ei = ui.embedding
-            assert ei is not None
-            for j in range(i + 1, n):
-                uj = candidates[j]
-                # Keep observations clustered with observations, or raw facts with raw facts
-                if (ui.fact_type == "observation") != (uj.fact_type == "observation"):
-                    continue
-                ej = uj.embedding
-                assert ej is not None
-                sim = _cosine(ei, ej)
-                shared = len(ent_sets[i] & ent_sets[j]) if ent_sets[i] and ent_sets[j] else 0
-                if sim >= min_sim or (shared >= 2 and sim >= entity_bridge_sim):
-                    union(i, j)
+        pairs, ent_sets = _scan_candidate_pairs(
+            candidates,
+            threshold=min(min_sim, entity_bridge_sim),
+            split_by_observation=True,
+        )
+        for i, j, similarity in pairs:
+            shared = len(ent_sets[i] & ent_sets[j]) if ent_sets[i] and ent_sets[j] else 0
+            if similarity >= min_sim or (shared >= 2 and similarity >= entity_bridge_sim):
+                union(i, j)
 
         groups: dict[int, list[ScannedUnit]] = defaultdict(list)
         for idx, unit in enumerate(candidates):
@@ -310,17 +328,15 @@ class DreamScanner:
                 if ra != rb:
                     parent[rb] = ra
 
-            ent_sets = [set(u.entity_names) for u in remaining]
-            for i in range(m):
-                ei = remaining[i].embedding
-                assert ei is not None
-                for j in range(i + 1, m):
-                    ej = remaining[j].embedding
-                    assert ej is not None
-                    sim = _cosine(ei, ej)
-                    shared = len(ent_sets[i] & ent_sets[j]) if ent_sets[i] and ent_sets[j] else 0
-                    if sim >= min_sim or (shared >= 1 and sim >= 0.62):
-                        union(i, j)
+            pairs, ent_sets = _scan_candidate_pairs(
+                remaining,
+                threshold=min(min_sim, 0.62),
+                split_by_observation=False,
+            )
+            for i, j, similarity in pairs:
+                shared = len(ent_sets[i] & ent_sets[j]) if ent_sets[i] and ent_sets[j] else 0
+                if similarity >= min_sim or (shared >= 1 and similarity >= 0.62):
+                    union(i, j)
 
             groups: dict[int, list[ScannedUnit]] = defaultdict(list)
             for idx, unit in enumerate(remaining):

@@ -6670,11 +6670,10 @@ class MemoryEngine(MemoryEngineInterface):
                 if self._pg0_config is not None:
                     kwargs["config"] = self._pg0_config
                 pg0 = EmbeddedPostgres(**kwargs)
-                # Check if pg0 is already running before we start it
-                was_already_running = await pg0.is_running()
-                self.db_url = await pg0.ensure_running()
+                state = await pg0.ensure_running_state()
+                self.db_url = state.uri
                 # Only track pg0 (to stop later) if WE started it
-                if not was_already_running:
+                if not state.already_running:
                     self._pg0 = pg0
 
         async def init_embeddings():

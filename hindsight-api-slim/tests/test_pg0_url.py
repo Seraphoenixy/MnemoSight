@@ -7,7 +7,7 @@ import pytest
 
 from hindsight_api import MemoryEngine
 from hindsight_api.engine.task_backend import SyncTaskBackend
-from hindsight_api.pg0 import EmbeddedPostgres, Pg0Url, parse_pg0_url
+from hindsight_api.pg0 import EmbeddedPostgres, Pg0RunState, Pg0Url, parse_pg0_url
 
 
 class _StopInitialization(Exception):
@@ -141,8 +141,9 @@ async def test_memory_engine_forwards_pg0_url_fields(db_url: str, expected_extra
     """The primary server startup must honor the same URL contract as the parser."""
     with patch("hindsight_api.engine.memory_engine.EmbeddedPostgres") as embedded_postgres:
         pg0 = embedded_postgres.return_value
-        pg0.is_running = AsyncMock(return_value=True)
-        pg0.ensure_running = AsyncMock(return_value="postgresql://resolved")
+        pg0.ensure_running_state = AsyncMock(
+            return_value=Pg0RunState(uri="postgresql://resolved", already_running=True)
+        )
 
         engine = MemoryEngine(
             db_url=db_url,
@@ -162,6 +163,81 @@ async def test_memory_engine_forwards_pg0_url_fields(db_url: str, expected_extra
             await engine.initialize()
 
     embedded_postgres.assert_called_once_with(name="mydb", port=5544, **expected_extra)
+    pg0.ensure_running_state.assert_awaited_once()
+    pg0.is_running.assert_not_called()
+
+
+async def test_ensure_running_state_probes_once_and_reuses_its_cache() -> None:
+    pg0 = EmbeddedPostgres(name="cached")
+    fake = MagicMock()
+    fake.info.return_value = SimpleNamespace(
+        running=True,
+        uri="postgresql://u:p@localhost:5432/db",
+        data_dir="/home/u/.pg0/instances/cached/data",
+    )
+    pg0._pg0 = fake
+
+    first = await pg0.ensure_running_state()
+    second = await pg0.ensure_running_state()
+
+    assert first == Pg0RunState(uri="postgresql://u:p@localhost:5432/db", already_running=True)
+    assert second == first
+    assert await pg0.is_running() is True
+    assert await pg0.get_uri() == first.uri
+    fake.info.assert_called_once()
+
+
+async def test_ensure_running_state_starts_after_one_probe_and_caches_ownership() -> None:
+    pg0 = EmbeddedPostgres(name="new")
+    fake = MagicMock()
+    fake.info.return_value = SimpleNamespace(running=False, data_dir=None)
+    fake.start.return_value = SimpleNamespace(
+        running=True,
+        uri="postgresql://u:p@localhost:5432/db",
+        data_dir="/home/u/.pg0/instances/new/data",
+    )
+    pg0._pg0 = fake
+
+    assert await pg0.is_running() is False
+    first = await pg0.ensure_running_state()
+    second = await pg0.ensure_running_state()
+
+    assert first == Pg0RunState(uri="postgresql://u:p@localhost:5432/db", already_running=False)
+    assert second == first
+    fake.info.assert_called_once()
+    fake.start.assert_called_once()
+
+
+async def test_stop_invalidates_cached_pg0_state() -> None:
+    pg0 = EmbeddedPostgres(name="stopped")
+    info = SimpleNamespace(
+        running=True,
+        uri="postgresql://u:p@localhost:5432/db",
+        data_dir="/home/u/.pg0/instances/stopped/data",
+    )
+    fake = MagicMock()
+    fake.info.return_value = info
+    pg0._pg0 = fake
+
+    await pg0.ensure_running_state()
+    await pg0.stop()
+    await pg0.get_uri()
+
+    fake.stop.assert_called_once()
+    assert fake.info.call_count == 2
+
+
+async def test_probe_error_invalidates_cached_pg0_state() -> None:
+    pg0 = EmbeddedPostgres(name="error")
+    fake = MagicMock()
+    fake.info.side_effect = [SimpleNamespace(running=False, uri=None, data_dir="/d"), RuntimeError("pg0 info failed")]
+    pg0._pg0 = fake
+
+    await pg0._probe()
+    assert pg0._cached_info is not None
+    with pytest.raises(RuntimeError, match="pg0 info failed"):
+        await pg0._probe()
+    assert pg0._cached_info is None
 
 
 async def test_start_without_a_uri_fails_with_a_clear_error() -> None:

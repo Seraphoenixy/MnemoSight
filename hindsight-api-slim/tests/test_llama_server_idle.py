@@ -3,11 +3,69 @@
 from __future__ import annotations
 
 import asyncio
-from unittest.mock import MagicMock
+import threading
+from pathlib import Path
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from hindsight_api.engine import llama_server
 from hindsight_api.engine.llama_server import ManagedLlamaServer
+
+
+@pytest.mark.asyncio
+async def test_cold_start_keeps_loop_responsive_and_shares_process(monkeypatch: pytest.MonkeyPatch) -> None:
+    srv = ManagedLlamaServer(mode="embedding", model="qwen3-0.6b", idle_timeout=0)
+    probe_entered = threading.Event()
+    release_probe = threading.Event()
+    both_health_checks_entered = asyncio.Event()
+    ready = asyncio.Event()
+    health_checks = 0
+
+    def slow_port_probe(_preferred: int) -> int:
+        probe_entered.set()
+        if not release_probe.wait(timeout=5):
+            raise TimeoutError("Port probe prevented the event loop from making progress")
+        return 8905
+
+    async def check_health(_url: str) -> bool:
+        nonlocal health_checks
+        health_checks += 1
+        if health_checks == 2:
+            both_health_checks_entered.set()
+        await ready.wait()
+        return True
+
+    monkeypatch.setattr(llama_server, "ensure_llama_binaries_async", AsyncMock())
+    monkeypatch.setattr(llama_server, "get_server_exe", lambda: Path("llama-server"))
+    monkeypatch.setattr(llama_server, "ensure_gguf_file_async", AsyncMock(return_value=(Path("model.gguf"), None)))
+    monkeypatch.setattr(llama_server, "_find_free_port", slow_port_probe)
+    monkeypatch.setattr(llama_server, "_resolve_gpu_layers", lambda *_: 0)
+    process = MagicMock()
+    process.poll.return_value = None
+    popen = MagicMock(return_value=process)
+    monkeypatch.setattr(llama_server.subprocess, "Popen", popen)
+    monkeypatch.setattr(srv, "_healthy_async", check_health)
+
+    first = asyncio.create_task(srv.ensure_started_async())
+    second = asyncio.create_task(srv.ensure_started_async())
+    try:
+        assert await asyncio.to_thread(probe_entered.wait, 3)
+        assert not first.done()
+        assert not second.done()
+        popen.assert_not_called()
+        release_probe.set()
+        await asyncio.wait_for(both_health_checks_entered.wait(), timeout=3)
+        assert not first.done()
+        assert not second.done()
+        ready.set()
+        assert await asyncio.wait_for(asyncio.gather(first, second), timeout=3) == ["http://127.0.0.1:8905"] * 2
+        popen.assert_called_once()
+    finally:
+        release_probe.set()
+        ready.set()
+        await asyncio.gather(first, second, return_exceptions=True)
+        srv.stop()
 
 
 @pytest.mark.asyncio

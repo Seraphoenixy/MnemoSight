@@ -46,6 +46,15 @@ logger = logging.getLogger(__name__)
 console = Console(stderr=True)
 
 
+def _portable_root() -> Path | None:
+    """Recognize the release layout relative to the frozen Embed executable."""
+    if not getattr(sys, "frozen", False):
+        return None
+    executable = Path(sys.executable).resolve()
+    root = executable.parent.parent.parent
+    return root if (root / "RELEASE-MANIFEST.json").is_file() else None
+
+
 def _parse_float_env(name: str, default: float) -> float:
     """Parse a float environment variable, falling back on invalid values."""
     try:
@@ -144,7 +153,7 @@ LOOPBACK_HOSTS = ("127.0.0.1", "::1")
 # Before signalling a PID we require its command line to identify it as one of
 # ours. Selecting the victim purely by "who holds the port" killed unrelated
 # services that happened to be on the same port (issue #3520).
-DAEMON_PROCESS_MARKERS = ("hindsight-api", "hindsight_api")
+DAEMON_PROCESS_MARKERS = ("hindsight-api", "hindsight_api", "mnemosight-api")
 # The control plane runs as `npx @vectorize-io/hindsight-control-plane` (or
 # `node .../hindsight-control-plane/bin/cli.js` in the monorepo), but Next.js
 # rewrites argv to "next-server (vX.Y.Z)" once it is serving, so the package
@@ -591,6 +600,10 @@ class DaemonEmbedManager(EmbedManager):
 
     def _find_api_command(self, api_version: str, env: Mapping[str, str] | None = None) -> list[str]:
         """Find the command to run hindsight-api (api_version used only for the uvx fallback)."""
+        if root := _portable_root():
+            binary = "mnemosight-python.exe" if sys.platform == "win32" else "mnemosight-python"
+            return [str(root / "bin" / "mnemosight-python" / binary), "api"]
+
         # Check if we're in development mode
         dev_command = self._dev_api_command()
         if dev_command is not None:
@@ -1540,6 +1553,10 @@ class DaemonEmbedManager(EmbedManager):
         """Find the command to run the control plane UI (cp_version used only for the npx fallback)."""
         import shutil
 
+        if root := _portable_root():
+            node = "node.exe" if sys.platform == "win32" else "node"
+            return [str(root / "runtime" / "node" / node), str(root / "control-plane" / "bin" / "cli.js")]
+
         # Check if we're in development mode (monorepo)
         dev_cp_path = Path(__file__).parent.parent.parent / "hindsight-control-plane"
         cli_js = dev_cp_path / "bin" / "cli.js"
@@ -1684,7 +1701,20 @@ class DaemonEmbedManager(EmbedManager):
         # and without the GUI launcher's PATH. Keep ops on this exact interpreter
         # rather than asking Node to rediscover an installed CLI shim.
         if not env.get("HINDSIGHT_CP_EMBED_COMMAND", "").strip():
-            env["HINDSIGHT_CP_EMBED_COMMAND"] = f'"{sys.executable}" -m hindsight_embed.cli'
+            embed_command = f'"{sys.executable}"'
+            if getattr(sys, "frozen", False):
+                embed_command += " embed"
+            else:
+                embed_command += " -m hindsight_embed.cli"
+            env["HINDSIGHT_CP_EMBED_COMMAND"] = embed_command
+
+        # PyInstaller prepends its shared libraries on Linux. Node is an
+        # independent runtime and must load libraries from its own environment.
+        if sys.platform == "linux" and getattr(sys, "frozen", False):
+            if original := env.get("LD_LIBRARY_PATH_ORIG"):
+                env["LD_LIBRARY_PATH"] = original
+            else:
+                env.pop("LD_LIBRARY_PATH", None)
 
         # Create log directory
         ui_log.parent.mkdir(parents=True, exist_ok=True)
@@ -1809,8 +1839,14 @@ class DaemonEmbedManager(EmbedManager):
         if recorded is not None:
             targets.add(recorded)
 
+        markers = UI_PROCESS_MARKERS
+        if root := _portable_root():
+            # Windows reports the original argv, with this bundle's renamed
+            # control-plane directory instead of hindsight-control-plane.
+            server = root / "control-plane" / "standalone" / "server.js"
+            markers += (str(server).lower(),)
         for port in targets:
-            pid = self._owned_pid_on_port(port, UI_PROCESS_MARKERS, "control plane UI")
+            pid = self._owned_pid_on_port(port, markers, "control plane UI")
             if pid is not None:
                 logger.debug(f"Found UI PID {pid} on port {port}")
                 self._kill_process(pid)

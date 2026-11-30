@@ -418,14 +418,9 @@ def main():
     # Check for uvloop/winloop availability
     loop_impl = "asyncio"
     if sys.platform == "win32":
-        try:
-            import winloop
-
-            winloop.install()  # Patches asyncio globally — uvicorn uses "asyncio" but gets winloop
-            loop_impl = "asyncio"  # Tell uvicorn "asyncio" — it's now winloop underneath
-            print("winloop installed as asyncio event loop policy (Windows uvloop port)")
-        except ImportError:
-            print("winloop not installed, using default asyncio event loop")
+        # Uvicorn's explicit asyncio factory bypasses the global policy and
+        # creates a Proactor loop, which can close its listener on WinError 64.
+        loop_impl = "winloop:new_event_loop"
     else:
         try:
             import uvloop  # noqa: F401

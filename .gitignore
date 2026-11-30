@@ -1,10 +1,13 @@
 # Python-generated files
 __pycache__/
 *.py[oc]
+*.pyd
+*.so
 build/
 dist/
 wheels/
 *.egg-info
+/hindsight-api-slim/hindsight_api/engine/dream/_pairwise_c.c
 # Release builds stage the canonical root license in each package context.
 /hindsight-clients/python/LICENSE
 /hindsight-api-slim/LICENSE

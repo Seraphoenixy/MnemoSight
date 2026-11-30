@@ -430,6 +430,30 @@ _TYPO_FIXED = (
 )
 
 
+async def test_request_delta_operations_clarifies_block_ids_on_section_replacement():
+    malformed = (
+        '{"operations": [{"op": "replace_section_blocks", "section_id": "prefs", '
+        '"blocks": ["Uses spaces."], "block_ids": ["b1a2b3c4d"]}]}'
+    )
+    corrected = (
+        '{"operations": [{"op": "replace_block", "section_id": "prefs", '
+        '"text": "Uses spaces.", "block_id": "b1a2b3c4d"}]}'
+    )
+    llm = _ScriptedLLM(malformed, corrected)
+
+    op_list = await request_delta_operations(
+        llm, system_prompt="sys", user_prompt="usr", scope="test", document=_DOC_TWO_BLOCKS
+    )
+
+    assert len(llm.calls) == 2
+    correction = llm.calls[1][-1]["content"]
+    assert "omit block_ids and give the complete replacement in blocks" in correction
+    assert "use one replace_block or remove_block per block" in correction
+    outcome = apply_operations(_DOC_TWO_BLOCKS, op_list.operations)
+    assert not outcome.skipped
+    assert [block.text for block in outcome.document.sections[0].blocks] == ["Uses spaces.", "Likes Go."]
+
+
 async def test_request_delta_operations_asks_again_when_one_block_id_is_mistyped():
     """#4829: one mistyped block id among good ops used to be dropped silently, keeping
     the stale block under a clean refresh. It now gets the one retry, which quotes the

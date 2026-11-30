@@ -3,6 +3,12 @@
 Build with npm run build in ../coding-agents.
 Install with: `magpie plugin add <repo-root>/hindsight-integrations/magpie`
 
+For a release build, extract the portable archive and register its `magpie`
+directory with `magpie plugin add <portable-root>/magpie`. Keep that directory
+alongside `bin`, `runtime`, and `control-plane`. If installing the separate
+Magpie npm package, set `MNEMOSIGHT_PORTABLE_ROOT` to the absolute path of the
+matching extracted bundle in the environment that launches Magpie.
+
 Open Plugins → Hindsight. The page shows the management UI's live health, profile,
 port, URL, backend health and last check. It refreshes every three seconds.
 Start, stop and restart control the management UI through hindsight-embed.

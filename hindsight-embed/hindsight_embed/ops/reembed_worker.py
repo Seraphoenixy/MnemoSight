@@ -155,10 +155,10 @@ async def _run_reembed_async(profile: str, status_path: Path) -> None:
                 pass
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--profile", default="")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     status_path = reembed_status_path(args.profile)
     asyncio.run(_run_reembed_async(args.profile, status_path))
     return 0

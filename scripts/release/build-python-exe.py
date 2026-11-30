@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build minimal-dependency PyInstaller executables for mnemosight-api and mnemosight-embed."""
+"""Build the shared PyInstaller dispatcher for the API and Embed commands."""
 
 from __future__ import annotations
 
@@ -13,107 +13,35 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def _run_pyinstaller(
-    *,
-    name: str,
-    entry_script: Path,
-    dist_dir: Path,
-    work_dir: Path,
-    extra_args: list[str],
-) -> None:
+def verify_accelerator() -> None:
+    """Fail the release when the native Dream scanner was not compiled."""
+    code = (
+        "from hindsight_api.engine.dream._pairwise import ACCELERATOR_BACKEND; "
+        "print(ACCELERATOR_BACKEND); "
+        "raise SystemExit(0 if ACCELERATOR_BACKEND == 'cython' else 1)"
+    )
+    env = os.environ.copy()
+    env["HINDSIGHT_API_LLM_PROVIDER"] = "openai"
+    env["HINDSIGHT_API_LLM_API_KEY"] = "build-only"
+    subprocess.run([sys.executable, "-c", code], check=True, cwd=str(ROOT), env=env)
+
+
+def build_core(dist_dir: Path, work_dir: Path, *, clean: bool) -> None:
+    spec = ROOT / "scripts" / "release" / "mnemosight-python.spec"
     cmd = [
         sys.executable,
         "-m",
         "PyInstaller",
         "--noconfirm",
-        "--clean",
-        "--onedir",
-        "--name",
-        name,
+        *(["--clean"] if clean else []),
         "--distpath",
         str(dist_dir),
         "--workpath",
-        str(work_dir / name),
-        "--specpath",
-        str(work_dir / "spec"),
-        *extra_args,
-        str(entry_script),
+        str(work_dir / "mnemosight-python"),
+        str(spec),
     ]
     print(f"[build-python-exe] running: {' '.join(cmd)}", flush=True)
     subprocess.run(cmd, check=True, cwd=str(ROOT))
-
-
-def build_api(dist_dir: Path, work_dir: Path) -> None:
-    entry = work_dir / "entry_api.py"
-    entry.parent.mkdir(parents=True, exist_ok=True)
-    entry.write_text(
-        "from hindsight_api.main import main\n\nif __name__ == '__main__':\n    main()\n",
-        encoding="utf-8",
-    )
-
-    api_pkg = ROOT / "hindsight-api-slim" / "hindsight_api"
-    extra = [
-        "--paths",
-        str(ROOT / "hindsight-api-slim"),
-        "--add-data",
-        f"{api_pkg / 'alembic'}{os.pathsep}hindsight_api/alembic",
-        "--collect-data",
-        "hindsight_api",
-        "--collect-data",
-        "text2date",
-        "--collect-all",
-        "pg0",
-        "--hidden-import",
-        "uvicorn.logging",
-        "--hidden-import",
-        "uvicorn.loops.auto",
-        "--hidden-import",
-        "uvicorn.protocols.http.auto",
-        "--hidden-import",
-        "uvicorn.protocols.websockets.auto",
-        "--hidden-import",
-        "uvicorn.lifespan.on",
-        "--hidden-import",
-        "asyncpg",
-        "--hidden-import",
-        "pgvector",
-        "--hidden-import",
-        "pgvector.asyncpg",
-        "--hidden-import",
-        "psycopg2",
-        "--hidden-import",
-        "sqlalchemy.dialects.postgresql",
-    ]
-    _run_pyinstaller(
-        name="mnemosight-api",
-        entry_script=entry,
-        dist_dir=dist_dir,
-        work_dir=work_dir,
-        extra_args=extra,
-    )
-
-
-def build_embed(dist_dir: Path, work_dir: Path) -> None:
-    entry = work_dir / "entry_embed.py"
-    entry.parent.mkdir(parents=True, exist_ok=True)
-    entry.write_text(
-        "from hindsight_embed.cli import main\n\nif __name__ == '__main__':\n    main()\n",
-        encoding="utf-8",
-    )
-
-    extra = [
-        "--paths",
-        str(ROOT / "hindsight-embed"),
-        "--collect-data",
-        "hindsight_embed",
-    ]
-    _run_pyinstaller(
-        name="mnemosight-embed",
-        entry_script=entry,
-        dist_dir=dist_dir,
-        work_dir=work_dir,
-        extra_args=extra,
-    )
 
 
 def main() -> int:
@@ -122,13 +50,12 @@ def main() -> int:
         "--output-dir",
         type=Path,
         default=ROOT / "dist" / "python-exe",
-        help="Output directory for PyInstaller --onedir bundles",
+        help="Output directory for the shared PyInstaller --onedir runtime",
     )
     parser.add_argument(
-        "--target",
-        choices=("all", "api", "embed"),
-        default="all",
-        help="Which executable target to build",
+        "--clean",
+        action="store_true",
+        help="Discard PyInstaller caches and analysis. Release builds should pass this flag.",
     )
     args = parser.parse_args()
 
@@ -137,16 +64,19 @@ def main() -> int:
     out_dir.mkdir(parents=True, exist_ok=True)
     work_dir.mkdir(parents=True, exist_ok=True)
 
-    if args.target in ("all", "api"):
-        if (out_dir / "mnemosight-api").exists():
-            shutil.rmtree(out_dir / "mnemosight-api")
-        build_api(out_dir, work_dir)
-    if args.target in ("all", "embed"):
-        if (out_dir / "mnemosight-embed").exists():
-            shutil.rmtree(out_dir / "mnemosight-embed")
-        build_embed(out_dir, work_dir)
+    core_dir = out_dir / "mnemosight-python"
+    if core_dir.exists():
+        shutil.rmtree(core_dir)
+    # Remove outputs from the previous split-runtime layout so packaging cannot
+    # accidentally copy an old API or Embed bundle alongside the shared one.
+    for legacy_name in ("mnemosight-api", "mnemosight-embed"):
+        legacy_dir = out_dir / legacy_name
+        if legacy_dir.exists():
+            shutil.rmtree(legacy_dir)
 
-    print(f"[build-python-exe] built artifacts in {out_dir}")
+    verify_accelerator()
+    build_core(out_dir, work_dir, clean=args.clean)
+    print(f"[build-python-exe] built shared artifacts in {core_dir}")
     return 0
 
 

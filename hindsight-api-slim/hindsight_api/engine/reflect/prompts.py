@@ -1356,8 +1356,12 @@ ALLOWED OPERATIONS (each line shows the JSON shape)
   when the block lands, and it takes ``text``, never ``blocks``.
   ❌ ``{"op": "append_block", "section_id": "members", "block_id": null, "text": "- Carol"}``
   ✅ ``{"op": "append_block", "section_id": "members", "text": "- Carol"}``
-  ❌ ``{"op": "replace_section_blocks", "section_id": "members", "blocks": ["- Carol"], "blocks_note": "merged"}``
-  ✅ ``{"op": "replace_section_blocks", "section_id": "members", "blocks": ["- Carol"]}``
+  ``replace_section_blocks`` replaces the whole section. Provide its complete new
+  content in ``blocks``, including any blocks you want to keep. To edit or remove
+  only selected blocks, use one ``replace_block`` or ``remove_block`` per block.
+  ❌ To edit only Carol's block: ``{"op": "replace_section_blocks", "section_id": "members", "blocks": ["- Carol: maintainer"], "block_ids": ["b3f9a1c27"]}``
+  ✅ To edit only Carol's block: ``{"op": "replace_block", "section_id": "members", "block_id": "b3f9a1c27", "text": "- Carol: maintainer"}``
+  ✅ To replace the whole section and keep Dan: ``{"op": "replace_section_blocks", "section_id": "members", "blocks": ["- Carol: maintainer", "- Dan"]}``
 - ``after_section_id`` is the id of a section in CURRENT DOCUMENT (``null`` to add
   at the end). ``new_id`` is always ``null``: the new section's id is made from its
   heading. A section this reply adds has no id yet: to place a new section after
@@ -1722,6 +1726,9 @@ ALLOWED OPERATIONS (each line shows the JSON shape)
 Each operation carries EXACTLY the keys shown on its line — no others. Do not add
 a key of your own, and do not emit a key with ``null`` to stand in for one the
 operation does not take.
+``replace_section_blocks`` takes no ``block_ids``. Its ``blocks`` must contain the
+complete replacement, including any surviving blocks. For changes to selected
+blocks, use one ``replace_block`` or ``remove_block`` per block, with one ``block_id``.
 ❌ ``{"op": "remove_block", "section_id": "s", "block_id": "b1", "reason": "retracted"}``
 ✅ ``{"op": "remove_block", "section_id": "s", "block_id": "b1"}``
 

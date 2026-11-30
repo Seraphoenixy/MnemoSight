@@ -16,6 +16,14 @@ DEFAULT_PASSWORD = "hindsight"
 DEFAULT_DATABASE = "hindsight"
 
 
+@dataclass(frozen=True)
+class Pg0RunState:
+    """Result of ensuring that an embedded PostgreSQL instance is running."""
+
+    uri: str
+    already_running: bool
+
+
 class EmbeddedPostgres:
     """Manages an embedded PostgreSQL server instance using pg0-embedded."""
 
@@ -40,6 +48,8 @@ class EmbeddedPostgres:
         # easy to exhaust under that fan-out.
         self.config = config
         self._pg0: Pg0 | None = None
+        self._cached_info: InstanceInfo | None = None
+        self._owns_instance = False
 
     def _get_pg0(self) -> Pg0:
         if self._pg0 is None:
@@ -67,34 +77,65 @@ class EmbeddedPostgres:
             self._pg0 = Pg0(**kwargs)
         return self._pg0
 
-    async def start(self, max_retries: int = 5, retry_delay: float = 4.0) -> str:
-        """Start the PostgreSQL server with retry logic."""
+    def _cached_run_state(self) -> Pg0RunState | None:
+        info = self._cached_info
+        if info is None or not info.running or not info.uri:
+            return None
+        return Pg0RunState(uri=info.uri, already_running=not self._owns_instance)
+
+    def _invalidate_cache(self) -> None:
+        self._cached_info = None
+        self._owns_instance = False
+
+    async def _probe(self) -> InstanceInfo:
+        """Query pg0 once and cache the resulting instance state."""
+        pg0 = self._get_pg0()
+        loop = asyncio.get_running_loop()
+        try:
+            info = await loop.run_in_executor(None, pg0.info)
+        except Exception:
+            self._invalidate_cache()
+            raise
+        self._cached_info = info
+        return info
+
+    def _remember(self, info: InstanceInfo, *, owns_instance: bool | None = None) -> None:
+        self._cached_info = info
+        if owns_instance is not None:
+            self._owns_instance = owns_instance
+
+    async def _start(
+        self,
+        *,
+        max_retries: int,
+        retry_delay: float,
+        initial_info: InstanceInfo | None,
+        probe_if_missing: bool,
+    ) -> Pg0RunState:
+        """Start once and return the ownership and URI observed by that operation."""
         port_info = f"port={self.port}" if self.port else "port=auto"
         logger.info(f"Starting embedded PostgreSQL (name={self.name}, {port_info})...")
 
         pg0 = self._get_pg0()
-        loop = asyncio.get_event_loop()
-        # pg0 has no data dir for an instance that does not exist yet, and start()
-        # creates it. Say so loudly: a profile whose DATABASE_URL went missing lands
-        # here, and before this warning nothing told the user their memories were
-        # now going into a new, empty database (#6485). The check only feeds that
-        # warning, so a failing one must never stop the start.
-        try:
-            info = await loop.run_in_executor(None, pg0.info)
-            is_new = info.data_dir is None
-        except Exception:
-            logger.debug("Could not check whether pg0 instance %s exists", self.name, exc_info=True)
-            is_new = False
+        loop = asyncio.get_running_loop()
+        if initial_info is None and probe_if_missing:
+            try:
+                initial_info = await self._probe()
+            except Exception:
+                logger.debug("Could not check whether pg0 instance %s exists", self.name, exc_info=True)
+
+        # The pre-start data directory is the only signal that distinguishes a
+        # newly created, empty instance from an existing stopped one.
+        is_new = initial_info is not None and getattr(initial_info, "data_dir", object()) is None
         last_error = None
 
         for attempt in range(1, max_retries + 1):
             try:
                 info = await loop.run_in_executor(None, pg0.start)
-                # Get URI from pg0 (includes auto-assigned port). A start that
-                # reports no URI did not give us a server; retry it like any failure.
                 uri = info.uri
                 if not uri:
                     raise RuntimeError("pg0 reported a start but returned no connection URI")
+                self._remember(info, owns_instance=True)
                 logger.info(f"PostgreSQL started: {uri}")
                 if is_new:
                     logger.warning(
@@ -102,22 +143,23 @@ class EmbeddedPostgres:
                         "an existing database, set HINDSIGHT_API_DATABASE_URL (or "
                         "HINDSIGHT_EMBED_API_DATABASE_URL for hindsight-embed) and restart."
                     )
-                return uri
+                return Pg0RunState(uri=uri, already_running=False)
             except Exception as e:
+                self._invalidate_cache()
                 last_error = str(e)
-                # The API and the worker of one deployment share an instance, and each starts it: the
-                # second one used to fail all five attempts on "Instance already running" and exit
-                # (seen 2026-11-06 on the worker, 2026-11-09 on the API). Running means started: use it.
-                # A failing status check falls through to the normal retry.
+                # The API and the worker of one deployment share an instance, and each starts it:
+                # the second one used to fail all five attempts on "Instance already running" and exit.
+                # Running means started: use it. A failing status check falls through to the normal retry.
                 if "already running" in last_error.lower():
                     try:
-                        running = await loop.run_in_executor(None, pg0.info)
+                        running = await self._probe()
                     except Exception:
                         logger.debug("Could not check pg0 instance %s status", self.name, exc_info=True)
                         running = None
                     if running is not None and running.running and running.uri:
+                        self._remember(running, owns_instance=False)
                         logger.info(f"PostgreSQL already running: {running.uri}")
-                        return running.uri
+                        return Pg0RunState(uri=running.uri, already_running=True)
                 if attempt < max_retries:
                     delay = retry_delay * (2 ** (attempt - 1))
                     logger.debug(f"pg0 start attempt {attempt}/{max_retries} failed: {last_error}")
@@ -129,6 +171,16 @@ class EmbeddedPostgres:
         raise RuntimeError(
             f"Failed to start embedded PostgreSQL after {max_retries} attempts. Last error: {last_error}"
         )
+
+    async def start(self, max_retries: int = 5, retry_delay: float = 4.0) -> str:
+        """Start the PostgreSQL server with retry logic."""
+        state = await self._start(
+            max_retries=max_retries,
+            retry_delay=retry_delay,
+            initial_info=None,
+            probe_if_missing=True,
+        )
+        return state.uri
 
     async def stop(self) -> None:
         """Stop the PostgreSQL server."""
@@ -142,6 +194,7 @@ class EmbeddedPostgres:
         Exit cleanup must therefore call pg0 directly instead of creating a new
         event loop whose executor can no longer accept work.
         """
+        self._invalidate_cache()
         pg0 = self._get_pg0()
         logger.info(f"Stopping embedded PostgreSQL (name: {self.name})...")
 
@@ -155,26 +208,61 @@ class EmbeddedPostgres:
 
     async def get_uri(self) -> str:
         """Get the connection URI for the PostgreSQL server."""
-        pg0 = self._get_pg0()
-        loop = asyncio.get_event_loop()
-        info = await loop.run_in_executor(None, pg0.info)
+        cached = self._cached_run_state()
+        if cached is not None:
+            return cached.uri
+        if self._cached_info is not None and not self._cached_info.running:
+            raise RuntimeError(f"pg0 instance '{self.name}' is not running")
+        info = await self._probe()
+        if not info.uri:
+            raise RuntimeError(f"pg0 instance '{self.name}' is not running")
+        self._remember(info, owns_instance=False)
         return info.uri
 
     async def is_running(self) -> bool:
         """Check if the PostgreSQL server is currently running."""
+        if self._cached_run_state() is not None:
+            return True
+        if self._cached_info is not None:
+            return bool(self._cached_info.running)
         try:
-            pg0 = self._get_pg0()
-            loop = asyncio.get_event_loop()
-            info = await loop.run_in_executor(None, pg0.info)
+            info = await self._probe()
             return info is not None and info.running
         except Exception:
             return False
 
+    async def ensure_running_state(
+        self,
+        max_retries: int = 5,
+        retry_delay: float = 4.0,
+    ) -> Pg0RunState:
+        """Ensure once and return whether this call observed an instance already running."""
+        cached = self._cached_run_state()
+        if cached is not None:
+            return cached
+
+        info = self._cached_info
+        if info is None:
+            try:
+                info = await self._probe()
+            except Exception:
+                logger.debug("Could not probe pg0 instance %s before startup", self.name, exc_info=True)
+
+        if info is not None and info.running and info.uri:
+            self._remember(info, owns_instance=False)
+            return Pg0RunState(uri=info.uri, already_running=True)
+
+        return await self._start(
+            max_retries=max_retries,
+            retry_delay=retry_delay,
+            initial_info=info,
+            probe_if_missing=False,
+        )
+
     async def ensure_running(self) -> str:
         """Ensure the PostgreSQL server is running, starting it if needed."""
-        if await self.is_running():
-            return await self.get_uri()
-        return await self.start()
+        state = await self.ensure_running_state()
+        return state.uri
 
 
 @dataclass(frozen=True)

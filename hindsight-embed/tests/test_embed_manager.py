@@ -372,6 +372,22 @@ def test_find_api_command_prefers_installed_binary_over_uvx(tmp_path, monkeypatc
     assert manager._find_api_command("0.0.0") == [str(api_binary)]
 
 
+def test_find_api_command_uses_shared_portable_python_runtime(tmp_path, monkeypatch):
+    root = tmp_path / "mnemosight-win32-x64"
+    core_dir = root / "bin" / "mnemosight-python"
+    core_dir.mkdir(parents=True)
+    (root / "RELEASE-MANIFEST.json").touch()
+    suffix = ".exe" if sys.platform == "win32" else ""
+    python_binary = core_dir / f"mnemosight-python{suffix}"
+    python_binary.touch()
+
+    manager = DaemonEmbedManager()
+    monkeypatch.setattr("hindsight_embed.daemon_embed_manager.sys.frozen", True, raising=False)
+    monkeypatch.setattr("hindsight_embed.daemon_embed_manager.sys.executable", str(python_binary))
+
+    assert manager._find_api_command("1.2.3") == [str(python_binary), "api"]
+
+
 def test_find_api_command_skips_slim_binary_without_local_ml(tmp_path, monkeypatch):
     """Default local embeddings/reranker need sentence-transformers.
 
@@ -1099,6 +1115,30 @@ def test_start_ui_passes_its_interpreter_to_local_ops(tmp_path, monkeypatch, ove
     assert launch.called != job_bound
     env = broker.call_args.args[0].env if job_bound else launch.call_args.kwargs["env"]
     assert env["HINDSIGHT_CP_EMBED_COMMAND"] == (override or '"C:/venv with spaces/python.exe" -m hindsight_embed.cli')
+
+
+def test_start_ui_frozen_command_includes_dispatcher_mode(tmp_path, monkeypatch):
+    manager = DaemonEmbedManager()
+    paths = SimpleNamespace(ui_port=19077, ui_log=tmp_path / "ui.log")
+    manager._profile_manager = MagicMock()
+    manager._profile_manager.resolve_profile_paths.return_value = paths
+    monkeypatch.setattr("hindsight_embed.daemon_embed_manager.in_windows_job", lambda: False)
+    monkeypatch.setattr(manager, "is_ui_running", lambda *a: False)
+    monkeypatch.setattr(manager, "get_url", lambda *a: "http://127.0.0.1:9077")
+    monkeypatch.setattr(manager, "_component_version", lambda *a: "latest")
+    monkeypatch.setattr(manager, "_find_ui_command", lambda *a: ["node", "cli.js"])
+    monkeypatch.setattr(manager, "_reachable_ui_host", lambda *a: "127.0.0.1")
+    monkeypatch.setattr(manager, "_record_ui_port", lambda *a: None)
+    monkeypatch.setattr(sys, "executable", "C:/bundle with spaces/mnemosight-python.exe")
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.delenv("HINDSIGHT_CP_EMBED_COMMAND", raising=False)
+
+    with patch("subprocess.Popen") as launch:
+        assert manager.start_ui("coding-agent")
+
+    assert launch.call_args.kwargs["env"]["HINDSIGHT_CP_EMBED_COMMAND"] == (
+        '"C:/bundle with spaces/mnemosight-python.exe" embed'
+    )
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows native process handles")

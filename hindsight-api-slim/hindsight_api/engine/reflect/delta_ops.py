@@ -198,7 +198,7 @@ class RemoveSectionOp(_OpBase):
 
 
 class ReplaceSectionBlocksOp(_OpBase):
-    """Replace every block of one section."""
+    """Replace every block in section_id. Include all text to keep in blocks. Takes no block_ids."""
 
     # For a section whose contents are mostly stale, where rebuilding it as a
     # unit is clearer than many block-level ops. Heading and id are preserved.
@@ -429,6 +429,16 @@ def _correction_prompt(error: Exception, rejected: list[RejectedOperation]) -> s
         for rejection in rejected:
             lines.append(f"- operation at index {rejection.index}: {rejection.error}")
             lines.append(f"  you sent: {json.dumps(rejection.op, ensure_ascii=False, default=str)[:600]}")
+            if (
+                isinstance(rejection.op, dict)
+                and rejection.op.get("op") == "replace_section_blocks"
+                and "block_ids" in rejection.op
+            ):
+                lines.append(
+                    "  If you intend to replace the whole section, omit block_ids and give the complete "
+                    "replacement in blocks, including text to keep. If you intend to change only the "
+                    "listed blocks, use one replace_block or remove_block per block, each with one block_id."
+                )
     else:
         lines.append(f"What failed: {error}")
     lines += [

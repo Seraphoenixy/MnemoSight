@@ -206,51 +206,67 @@ source turn timestamps. Extraction dates confirmed changes only when supported b
 and describes an explicitly confirmed replacement with its old value, new value and scope.
 Ingestion time and recency alone do not establish occurrence, deployment or supersession.
 
-- `apiUrl` — default: `https://api.hindsight.vectorize.io`; meaning: Hindsight API base URL (set to
+The following settings are listed in the order they are resolved by the host.
+
+- **`apiUrl`** — default `https://api.hindsight.vectorize.io`: Hindsight API base URL (set to
   `http://localhost:8888` for a local server)
-- `apiToken` — default: —; meaning: bearer token, required for Hindsight Cloud: with the Cloud URL
-  and no token, memory stays off instead of sending requests Cloud would refuse. Picked up without
-  restarting the agent: a long-lived host re-reads it after a rejected request, so enabling auth or
-  rotating the key mid-session recovers on the next call
-- `bankMode` — default: `"shared"`; meaning: One bank across projects, or `"project"` for legacy
-  routing. Read from global config.
-- `importChatHistory` — default: `false` in shared mode; meaning: Backfill historical conversations
-  during initialization when session retention is enabled.
-- `bankId` — default: —; meaning: explicit destination; defaults to `工程知识与经验` in shared mode
-- `dynamicBankId` — default: dynamic iff no `bankId`; meaning: force dynamic (`true`) or static
-  (`false`) resolution
-- `bankIdTemplate` — default: `"coding-agent::{gitProject}"`; meaning: dynamic bank id format; the
-  default makes every agent share one bank per repo
-- `mapPathToBank` — default: —; meaning: absolute path → bank; **longest prefix wins**; linked
-  worktrees inherit their main checkout's mapping; overrides everything
-- `optInOnly` — default: `false`; meaning: run memory ONLY in opted-in projects — everything else is
+
+- **`apiToken`** — bearer token, required for Hindsight Cloud: with the Cloud URL and no token,
+  memory stays off instead of sending requests Cloud would refuse. Picked up without restarting the
+  agent: a long-lived host re-reads it after a rejected request, so enabling auth or rotating the
+  key mid-session recovers on the next call
+
+- **`bankMode`** — default `"shared"`: One bank across projects, or `"project"` for legacy routing.
+  Read from global config.
+
+- **`importChatHistory`** — default `false` in shared mode: Backfill historical conversations during
+  initialization when session retention is enabled.
+
+- **`bankId`** — explicit destination; defaults to `工程知识与经验` in shared mode
+
+- **`dynamicBankId`** — default dynamic iff no `bankId`: force dynamic (`true`) or static (`false`)
+  resolution
+
+- **`bankIdTemplate`** — default `"coding-agent::{gitProject}"`: dynamic bank id format; the default
+  makes every agent share one bank per repo
+
+- **`mapPathToBank`** — absolute path → bank; **longest prefix wins**; linked worktrees inherit
+  their main checkout's mapping; overrides everything
+
+- **`optInOnly`** — default `false`: run memory ONLY in opted-in projects — everything else is
   inert, with no bank created; see [Opt-in only](#opt-in-only)
-- `optInPaths` — default: —; meaning: directory prefixes enabled when `optInOnly` is true, with `~`
-  expanded; linked worktrees inherit approval from their main checkout
-- `resolveWorktrees` — default: `true`; meaning: linked worktrees inherit the main checkout's bank
+
+- **`optInPaths`** — directory prefixes enabled when `optInOnly` is true, with `~` expanded; linked
+  worktrees inherit approval from their main checkout
+
+- **`resolveWorktrees`** — default `true`: linked worktrees inherit the main checkout's bank
   identity, path approval, and mapping
-- `retainTags` — default: —; meaning: extra tags on every document written by the integration, e.g.
+
+- **`retainTags`** — extra tags on every document written by the integration, e.g.
   `["project:{gitProject}"]` — see **Recording where a memory came from** below
-- `retainMetadata` — default: —; meaning: extra metadata on every document written by the
-  integration, e.g. `{"repo": "{gitProject}"}`
-- `retainContext` — default: see description; meaning: the `context` sent with every session
-  write-back. Extraction reads it to decide whose claim a sentence is, so the default names both
-  speakers, and asks for an agent's own "fixed" or "passes" to be stored as its claim rather than as
-  fact. Accepts the same `{placeholder}` templates as `retainTags`
-- `manageBankConfig` — default: `true`; meaning: let the plugin shape the bank's own configuration —
-  the retain strategies it writes under, the `knowledge` entity-label group, and, on a bank that has
+
+- **`retainMetadata`** — extra metadata on every document written by the integration, e.g.
+  `{"repo": "{gitProject}"}`
+
+- **`retainContext`** — default see description: the `context` sent with every session write-back.
+  Extraction reads it to decide whose claim a sentence is, so the default names both speakers, and
+  asks for an agent's own "fixed" or "passes" to be stored as its claim rather than as fact. Accepts
+  the same `{placeholder}` templates as `retainTags`
+
+- **`manageBankConfig`** — default `true`: let the plugin shape the bank's own configuration — the
+  retain strategies it writes under, the `knowledge` entity-label group, and, on a bank that has
   none, the missions. Writing is **additive**: it adds what the bank does not define and never
   overwrites what is there, so your control-plane edits survive — the one exception is the
   extraction mode of its own strategies, which follows `retainExtractionMode`. Set `false` to keep
   it out of the bank config entirely — see **A bank you shape yourself** below
-- `retainExtractionMode` — default: `"concise"`; meaning: how the server extracts memories from
-  sessions, commits and documents: `"concise"`, `"verbose"`, `"verbatim"` or `"chunks"` (store the
-  text, no extraction). Every Stop writes the session back, so this is what each turn costs —
-  `"verbose"` pulls more detail for several times the tokens. Kept in sync on the plugin's own
-  retain strategies every session, so a change reaches existing banks too (not with
-  `manageBankConfig: false`)
-- `defaultBankConfig` — default: —; meaning: bank-config fields of your own for the banks the plugin
-  shapes, e.g.
+
+- **`retainExtractionMode`** — default `"concise"`: how the server extracts memories from sessions,
+  commits and documents: `"concise"`, `"verbose"`, `"verbatim"` or `"chunks"` (store the text, no
+  extraction). Every Stop writes the session back, so this is what each turn costs — `"verbose"`
+  pulls more detail for several times the tokens. Kept in sync on the plugin's own retain strategies
+  every session, so a change reaches existing banks too (not with `manageBankConfig: false`)
+
+- **`defaultBankConfig`** — bank-config fields of your own for the banks the plugin shapes, e.g.
   `{"enable_observations": false, "enable_auto_consolidation": false, "mental_model_min_refresh_interval_seconds": 21600}`.
   Keys are the bank-config API's own field names. Written under the same additive rule as the rest:
   only where the bank does not define the field, so a bank the plugin creates is born with these
@@ -259,42 +275,51 @@ Ingestion time and recency alone do not establish occurrence, deployment or supe
   `entity_labels` and `retain_extraction_mode` are refused, since the plugin governs them itself.
   Ignored with `manageBankConfig: false` — see **A bank you shape yourself** below. File-only, like
   `recallOptions`; in a `banks.<id>` section it replaces the global map rather than merging into it
-- `observationScopes` — default: `"shared"`; meaning: how consolidation groups observations:
-  `"shared"` (default) = ONE global scope per bank, so every agent on a repo builds one set of
-  beliefs; also `"combined"` (the server default), `"per_tag"`, `"all_combinations"`, `[["t"]]`;
-  `"per_source"` adds a scope per `source:` kind alongside the global one, so commit knowledge and
-  conversation knowledge consolidate apart
-- `disabled` — default: `false`; meaning: hard off-switch (inert plugin/hook — a no-memory baseline)
-- `reflectTimeoutMs` — default: —; meaning: **deprecated**. Automatic session reflect was removed,
-  so this no longer bounds injection. It is still read as a lower-bound alias for
-  `reflectToolTimeoutMs`, so an existing config that raised it keeps the explicit
-  `hindsight_reflect` tool's window.
-- `reflectToolTimeoutMs` — default: `330000`; meaning: timeout for the agent-invoked
-  `hindsight_reflect` tool — a call the agent waits on, whose high-budget synthesis on a populated
-  bank runs for minutes. Defaults above the server's own reflect wall timeout
+
+- **`observationScopes`** — default `"shared"`: how consolidation groups observations: `"shared"`
+  (default) = ONE global scope per bank, so every agent on a repo builds one set of beliefs; also
+  `"combined"` (the server default), `"per_tag"`, `"all_combinations"`, `[["t"]]`; `"per_source"`
+  adds a scope per `source:` kind alongside the global one, so commit knowledge and conversation
+  knowledge consolidate apart
+
+- **`disabled`** — default `false`: hard off-switch (inert plugin/hook — a no-memory baseline)
+
+- **`reflectTimeoutMs`** — **deprecated**. Automatic session reflect was removed, so this no longer
+  bounds injection. It is still read as a lower-bound alias for `reflectToolTimeoutMs`, so an
+  existing config that raised it keeps the explicit `hindsight_reflect` tool's window.
+
+- **`reflectToolTimeoutMs`** — default `330000`: timeout for the agent-invoked `hindsight_reflect`
+  tool — a call the agent waits on, whose high-budget synthesis on a populated bank runs for
+  minutes. Defaults above the server's own reflect wall timeout
   (`HINDSIGHT_API_REFLECT_WALL_TIMEOUT`, 300s) so the server decides when to give up. Unset, it
   inherits an explicitly raised deprecated `reflectTimeoutMs`, but a short one never lowers it.
-- `injectTimeoutMs` — default: `7000`; meaning: retrieval timeout in milliseconds for
+
+- **`injectTimeoutMs`** — default `7000`: retrieval timeout in milliseconds for
   `autoInject: "pages"` and `autoInject: "recall"`. Set e.g. `2000` to limit turn latency or `15000`
   for a slower self-hosted bank. Environment fallback: `HINDSIGHT_INJECT_TIMEOUT_MS`. On hook
   harnesses, injection must fit the host's prompt-hook timeout (30s by default).
-- `reflectBudget` — default: `"high"`; meaning: reflect budget for the `hindsight_reflect` tool:
-  `"low"`, `"mid"` or `"high"`. Drop it on a large bank where high-budget synthesis exceeds the
-  server's wall timeout. Automatic recall never runs reflect.
-- `autoInject` — default: `"recall"`; meaning: what to inject once, on the session's **first
-  prompt**: `"pages"` = the pages matching the prompt by search; `"recall"` = the bank's memories
-  recalled for the prompt (what it asks for is `recallOptions`, observations by default); `"none"` =
-  nothing — the tool guide routes new goals through pages/recall. Both `"pages"` and `"recall"` are
-  retrieval only (no sub-LLM), their time budget is `injectTimeoutMs`, and when one finds nothing
-  for the prompt it tries again on the next one, up to 5 prompts. The former `"reflect"` value is
-  removed and migrates to `"recall"` with a warning.
-- `autoReflect` — default: `true`; meaning: **deprecated** — use `autoInject`. Still honoured
-  (`false` = `autoInject: "none"`, `true` = `autoInject: "recall"`), ignored when `autoInject` is
-  set, and logs a deprecation warning
-- `pageSearchLimit` — default: `3`; meaning: pages ONE search returns. Applies to the
+
+- **`reflectBudget`** — default `"high"`: reflect budget for the `hindsight_reflect` tool: `"low"`,
+  `"mid"` or `"high"`. Drop it on a large bank where high-budget synthesis exceeds the server's wall
+  timeout. Automatic recall never runs reflect.
+
+- **`autoInject`** — default `"recall"`: what to inject once, on the session's **first prompt**:
+  `"pages"` = the pages matching the prompt by search; `"recall"` = the bank's memories recalled for
+  the prompt (what it asks for is `recallOptions`, observations by default); `"none"` = nothing —
+  the tool guide routes new goals through pages/recall. Both `"pages"` and `"recall"` are retrieval
+  only (no sub-LLM), their time budget is `injectTimeoutMs`, and when one finds nothing for the
+  prompt it tries again on the next one, up to 5 prompts. The former `"reflect"` value is removed
+  and migrates to `"recall"` with a warning.
+
+- **`autoReflect`** — default `true`: **deprecated** — use `autoInject`. Still honoured (`false` =
+  `autoInject: "none"`, `true` = `autoInject: "recall"`), ignored when `autoInject` is set, and logs
+  a deprecation warning
+
+- **`pageSearchLimit`** — default `3`: pages ONE search returns. Applies to the
   `autoInject: "pages"` injection and the agent's own `hindsight_search_pages` tool — the limit
   lives on the client they share
-- `recallOptions` — default: see description; meaning: overrides merged key-by-key into the body of
+
+- **`recallOptions`** — default see description: overrides merged key-by-key into the body of
   automatic `autoInject: "recall"` requests. The `hindsight_recall` tool uses its own
   world/experience query. Keys are the API's own recall parameters, passed straight through, so
   anything recall accepts is settable without a new option here; `query` is the one field it cannot
@@ -305,91 +330,109 @@ Ingestion time and recency alone do not establish occurrence, deployment or supe
   but a bank with **consolidation disabled never grows any** and the default recall comes back empty
   on it: set `{"types": ["world", "experience"]}` there, or `{"types": null}` for every type.
   File-only, like `retainMetadata` — an object does not flatten into an env var
-- `toolGuideExtra` — default: —; meaning: your own guidance on how the agent should treat memory,
-  added **after** the built-in tool guide (at session start and on every refresh) and after the
-  crediting note returned with `hindsight_search_pages` results. It adds to the built-in text, never
-  replaces it. Set it per harness or per bank like any other key, e.g.
+
+- **`toolGuideExtra`** — your own guidance on how the agent should treat memory, added **after** the
+  built-in tool guide (at session start and on every refresh) and after the crediting note returned
+  with `hindsight_search_pages` results. It adds to the built-in text, never replaces it. Set it per
+  harness or per bank like any other key, e.g.
   `"Memory is a past record, not current state: verify any claim against the code before acting on it."`
-- `pageRefreshEveryTurns` — default: `1`; meaning: refetch the pages and re-inject the page roster +
-  tool guide every N user turns (`0` also means 1)
-- `pageTriggerType` — default: `"cron"`; meaning: when NEW pages refresh, i.e. what keeping them
-  current costs — `"cron"` (default) on `pageTriggerCron` only and only when actually stale,
+
+- **`pageRefreshEveryTurns`** — default `1`: refetch the pages and re-inject the page roster + tool
+  guide every N user turns (`0` also means 1)
+
+- **`pageTriggerType`** — default `"cron"`: when NEW pages refresh, i.e. what keeping them current
+  costs — `"cron"` (default) on `pageTriggerCron` only and only when actually stale,
   `"auto-refresh"` after every consolidation that produced new material, `"manual"` never on their
   own. Auto-refresh is the most current and by far the most expensive: one synthesis per page per
   consolidation. Maps to the page's `trigger.refresh_cron`, or `trigger.refresh_after_consolidation`
   in the Hindsight API (`true` for auto-refresh, `false` for manual)
-- `pageTriggerCron` — default: `"H * * * *"`; meaning: schedule for `pageTriggerType: "cron"` — UTC,
+
+- **`pageTriggerCron`** — default `"H * * * *"`: schedule for `pageTriggerType: "cron"` — UTC,
   standard 5-field cron, e.g. `"0 3 * * *"`. The default is hourly, each page on its own hashed
   minute. Sets the page's `trigger.refresh_cron`, which the API treats as mutually exclusive with
   `refresh_after_consolidation`; a scheduled refresh is skipped when nothing changed. Write a field
   as `H` to give each page its own value there — see **Spreading refreshes with `H`** below
-- `pages` — default: every page; meaning: per-page configuration for the seeded pages, keyed by page
-  name (case-insensitive): `false` skips a page entirely, `{"source_query": "..."}` seeds it with
-  your question instead of the built-in one. Omitted, the defaults for the active bank mode are
-  seeded. This is the supported way to own a page's wording — the plugin re-syncs a page whose live
-  query differs from the one it is configured to have, so a query edited through the API or the
-  control plane is replaced on the next session. A skipped page is **not deleted**: one already
-  seeded keeps its content and stops being re-synced. The scoping clause is appended to your query
-  too, so a reworded page cannot start reporting a dependency's decisions as this project's.
-  File-only, like `recallOptions`; in a `banks.<id>` section it replaces the global map rather than
-  merging into it
-- `customPages` — default: —; meaning: pages of your own, seeded alongside the built-in pages and
-  keyed by the name they get:
-  `{"Security posture": {"source_query": "...", "tags": ["knowledge:decision"]}}`. `source_query` is
-  required; `tags` picks which facts feed the page and is optional — omitted, the page draws on
-  everything the bank holds. A separate setting from `pages` on purpose, so that an unknown name
-  there stays a typo warning rather than quietly creating a page. File-only, and replaced (not
-  merged) by a `banks.<id>` section
-- `autoSeed` — default: `true`; meaning: SessionStart: initialize the bank and pages, and run
-  background sources that are enabled
-- `seedLimit` — default: `300`; meaning: git-log document size: a full write keeps the newest
-  commits, between half of this and this many (the window moves in steps of half), and logs how many
-  older ones it drops
-- `codebaseSurvey` — default: `false` in shared mode, `true` in project mode; meaning: SessionStart:
+
+- **`pages`** — default every page: per-page configuration for the seeded pages, keyed by page name
+  (case-insensitive): `false` skips a page entirely, `{"source_query": "..."}` seeds it with your
+  question instead of the built-in one. Omitted, the defaults for the active bank mode are seeded.
+  This is the supported way to own a page's wording — the plugin re-syncs a page whose live query
+  differs from the one it is configured to have, so a query edited through the API or the control
+  plane is replaced on the next session. A skipped page is **not deleted**: one already seeded keeps
+  its content and stops being re-synced. The scoping clause is appended to your query too, so a
+  reworded page cannot start reporting a dependency's decisions as this project's. File-only, like
+  `recallOptions`; in a `banks.<id>` section it replaces the global map rather than merging into it
+
+- **`customPages`** — pages of your own, seeded alongside the built-in pages and keyed by the name
+  they get: `{"Security posture": {"source_query": "...", "tags": ["knowledge:decision"]}}`.
+  `source_query` is required; `tags` picks which facts feed the page and is optional — omitted, the
+  page draws on everything the bank holds. A separate setting from `pages` on purpose, so that an
+  unknown name there stays a typo warning rather than quietly creating a page. File-only, and
+  replaced (not merged) by a `banks.<id>` section
+
+- **`autoSeed`** — default `true`: SessionStart: initialize the bank and pages, and run background
+  sources that are enabled
+
+- **`seedLimit`** — default `300`: git-log document size: a full write keeps the newest commits,
+  between half of this and this many (the window moves in steps of half), and logs how many older
+  ones it drops
+
+- **`codebaseSurvey`** — default `false` in shared mode, `true` in project mode: SessionStart:
   headless survey of a cold repo's structure, run only under the current harness's own CLI (Claude
   Code, Codex, Antigravity, opencode v1); other agents get no survey
-- `surveyModel` — default: `haiku`; meaning: model for the survey — Claude recipe only
+
+- **`surveyModel`** — default `haiku`: model for the survey — Claude recipe only
   (`claude -p --model`); other agents use their configured default
-- `surveyBudgetUsd` — default: `2`; meaning: survey spend cap — Claude recipe only
+
+- **`surveyBudgetUsd`** — default `2`: survey spend cap — Claude recipe only
   (`claude -p --max-budget-usd`); other agents rely on their read-only sandbox
-- `surveyRefreshCommits` — default: `20`; meaning: re-run the survey at SessionStart once this many
+
+- **`surveyRefreshCommits`** — default `20`: re-run the survey at SessionStart once this many
   commits have accrued since the last one, so the structural pages track an architecture that keeps
   moving (`0` = survey a cold repo only, never again)
-- `retainSessions` — default: `true`; meaning: automatic write-back from completed exchanges. Shared
-  mode saves selected engineering conclusions with supporting excerpts. Set `false` to turn off
+
+- **`retainSessions`** — default `true`: automatic write-back from completed exchanges. Shared mode
+  saves selected engineering conclusions with supporting excerpts. Set `false` to turn off
   write-back and historical session import.
-- `maxParallelRetains` — default: `10`; meaning: cap on concurrent retain-related requests:
-  drain()'s per-op polls plus deepen's chat/git retain pools. The API rate-limits bursts, not single
-  requests — if you see 429s, lower this rather than raising it
-- `logLevel` — default: `"info"`; meaning: plugin-log verbosity (`"debug"` | `"info"` | `"warn"` |
+
+- **`maxParallelRetains`** — default `10`: cap on concurrent retain-related requests: drain()'s
+  per-op polls plus deepen's chat/git retain pools. The API rate-limits bursts, not single requests
+  — if you see 429s, lower this rather than raising it
+
+- **`logLevel`** — default `"info"`: plugin-log verbosity (`"debug"` | `"info"` | `"warn"` |
   `"error"`); `HINDSIGHT_LOG_LEVEL` env overrides
-- `autoUpdate` — default: `true`; meaning: keep the installed runtime current by itself: once a day
-  a session start asks npm for the published version and, when it is newer, re-stages
+
+- **`autoUpdate`** — default `true`: keep the installed runtime current by itself: once a day a
+  session start asks npm for the published version and, when it is newer, re-stages
   `~/.hindsight/coding-agents` in the background. It rewires no host config, so a release adding a
   **new** hook entry point still needs a manual `install`. Set `false` to pin the installed version;
   `disabled` stops it too, since an inert plugin should stay inert. Only ever replaces a runtime
   installed the documented way, via `npx` — a copy installed with `npm i -g`, vendored as a project
   dependency, or built from a checkout is left to whoever manages it (update those the way you
   installed them), and it needs `npx` and `npm` on `PATH`
-- `gitIngest` — default: `"none"` in shared mode; meaning: git depth for seeding AND staying current
-  (same engine): `"message"` = commit messages only (one doc, re-upserted when HEAD has a commit it
+
+- **`gitIngest`** — default `"none"` in shared mode: git depth for seeding AND staying current (same
+  engine): `"message"` = commit messages only (one doc, re-upserted when HEAD has a commit it
   lacks); `"full"` = messages + per-commit full diffs (progressive, newest first); `"none"` = git
   off
-- `mcpServerName` — default: `hindsight`; meaning: the name this package's MCP server is registered
-  under in every agent, so it can sit beside a server of your own called `hindsight`. Set it with
+
+- **`mcpServerName`** — default `hindsight`: the name this package's MCP server is registered under
+  in every agent, so it can sit beside a server of your own called `hindsight`. Set it with
   `install --mcp-name <name>`; letters, digits, `-` and `_`, up to 64. Top level only: never read
   from `harnesses`, `banks` or `paths`. Not used by Dcode
-- `apiHeaders` — default: —; meaning: extra HTTP headers sent with every request, as a map of name
-  to value. For a server behind a proxy that checks its own header, e.g. Cloudflare Access:
+
+- **`apiHeaders`** — extra HTTP headers sent with every request, as a map of name to value. For a
+  server behind a proxy that checks its own header, e.g. Cloudflare Access:
   `{"CF-Access-Client-Id": "<id>.access", "CF-Access-Client-Secret": "<secret>"}` (a Cloudflare
   service token). Fixed values only; `Authorization` stays the plugin's own when `apiToken` is set.
   Can be set per directory under `paths`
-- `keepToolInputs` — default: —; meaning: tools whose input is what the agent **said** to the user,
-  kept in full as an assistant turn instead of a bare action line: a chat bridge's reply tool
-  (Claude Code Channels: Telegram, Discord, …), or a command-line tool that delivers the reply.
-  Keyed by the tool name as the transcript records it, the value names the input field holding the
-  text: `{"mcp__plugin_telegram_telegram__reply": "text"}`. For a shell tool that also runs
-  everything else, add a regex the field must match:
+
+- **`keepToolInputs`** — tools whose input is what the agent **said** to the user, kept in full as
+  an assistant turn instead of a bare action line: a chat bridge's reply tool (Claude Code Channels:
+  Telegram, Discord, …), or a command-line tool that delivers the reply. Keyed by the tool name as
+  the transcript records it, the value names the input field holding the text:
+  `{"mcp__plugin_telegram_telegram__reply": "text"}`. For a shell tool that also runs everything
+  else, add a regex the field must match:
   `{"exec_command": {"field": "command", "match": "^send-reply "}}`. Add a named group `text` to the
   regex to keep only the message, e.g. `"^send-reply \"(?<text>[\\s\\S]*)\"$"`. Kept text is capped
   at 8000 characters. A call the host reports as failed stays a bare action line on Claude Code,
@@ -398,53 +441,64 @@ Ingestion time and recency alone do not establish occurrence, deployment or supe
   devin-cli, traecode and zcode, whose readers keep no tool calls. A bad rule is dropped with a
   warning. Global or per harness, not per bank; a `harnesses.<name>` entry replaces the global map
   rather than merging into it. File-only, like `recallOptions`
-- `recallTags` — default: —; meaning: tags every read is narrowed to: the automatic recall and
-  reflect injected before a prompt, and `hindsight_reflect`. Same placeholders as `retainTags`, e.g.
+
+- **`recallTags`** — tags every read is narrowed to: the automatic recall and reflect injected
+  before a prompt, and `hindsight_reflect`. Same placeholders as `retainTags`, e.g.
   `["project:{gitProject}"]` on a shared bank. Unset reads the whole bank. See [Reading back only
   this repo's memories](#reading-back-only-this-repos-memories)
-- `recallTagsMatch` — default: `"any"`; meaning: how `recallTags` match: `"any"` (any of the tags,
-  plus untagged memories), `"all"`, `"any_strict"` or `"all_strict"` (untagged memories left out)
-- `injectQueryMaxChars` — default: unset; meaning: the most characters of the prompt that
+
+- **`recallTagsMatch`** — default `"any"`: how `recallTags` match: `"any"` (any of the tags, plus
+  untagged memories), `"all"`, `"any_strict"` or `"all_strict"` (untagged memories left out)
+
+- **`injectQueryMaxChars`** — default unset: the most characters of the prompt that
   `autoInject: "pages"` and `autoInject: "recall"` search with, and the reflect fallback too.
   Reflect itself still gets the whole prompt. Unset, nothing changes: page search takes the first
   500 characters and recall about 500 tokens (about 1,000 characters of English, 250 of Cyrillic).
   On a CPU-only server a long question can make the reranker use up all of `injectTimeoutMs`, so no
   memory arrives: set e.g. `300` there. Environment fallback: `HINDSIGHT_INJECT_QUERY_MAX_CHARS`
-- `autoInjectEveryTurns` — default: `0`; meaning: run a `"recall"` or `"pages"` `autoInject` again
-  every N user turns, with the current prompt as the query, so a long session's memory follows its
-  topic. `0` = first prompt only. Only the first run shows a notice. Ignored for `"reflect"`, which
-  would put an LLM call in front of those prompts
-- `writeTools` — default: `true`; meaning: `false` = the two tools that write to the bank
+
+- **`autoInjectEveryTurns`** — default `0`: run a `"recall"` or `"pages"` `autoInject` again every N
+  user turns, with the current prompt as the query, so a long session's memory follows its topic.
+  `0` = first prompt only. Only the first run shows a notice. Ignored for `"reflect"`, which would
+  put an LLM call in front of those prompts
+
+- **`writeTools`** — default `true`: `false` = the two tools that write to the bank
   (`hindsight_capture_initiative`, `hindsight_ingest_document`) are not registered, and the agent is
   never told to call them — not in the tool guide, not in the correction lines. For a host that
   denies those tools. The codebase survey still gets `hindsight_ingest_document`
-- `sessionContext` — default: —; meaning: mental models and pages whose **content** goes into the
-  agent's context when a session starts, in the order listed: `mental_model:<id>` or `page:<id>` (a
-  bare id is a mental model), e.g. `["mental_model:standing-rules"]`. For memory the agent must
-  always have in front of it, like standing rules, rather than look up. Each is read once per
-  session (no LLM call, 5 s limit each, all at once), so an update shows up in the next session. One
-  that cannot be read, or has no content yet, is skipped with a warning in the plugin log. Same as
-  the Hermes plugin's `session_context`. Env: comma-separated `HINDSIGHT_SESSION_CONTEXT`
-- `toolGuideMoments` — default: —; meaning: replaces the built-in list of moments the tool guide
-  tells the agent to search memory first (a bug report, writing a test, implementing, asking why,
-  about to commit), which are a code repository's. One moment per line; the rest of the guide,
-  crediting rule included, stays. For a bank that is not a code repo — see [A bank that is not a
-  code repository](#a-bank-that-is-not-a-code-repository)
-- `pageScope` — default: built-in; meaning: the sentence added to the end of every page question
-  (seeded, `customPages` and initiative pages) saying what the page is about. Unset: scope to this
+
+- **`sessionContext`** — mental models and pages whose **content** goes into the agent's context
+  when a session starts, in the order listed: `mental_model:<id>` or `page:<id>` (a bare id is a
+  mental model), e.g. `["mental_model:standing-rules"]`. For memory the agent must always have in
+  front of it, like standing rules, rather than look up. Each is read once per session (no LLM call,
+  5 s limit each, all at once), so an update shows up in the next session. One that cannot be read,
+  or has no content yet, is skipped with a warning in the plugin log. Same as the Hermes plugin's
+  `session_context`. Env: comma-separated `HINDSIGHT_SESSION_CONTEXT`
+
+- **`toolGuideMoments`** — replaces the built-in list of moments the tool guide tells the agent to
+  search memory first (a bug report, writing a test, implementing, asking why, about to commit),
+  which are a code repository's. One moment per line; the rest of the guide, crediting rule
+  included, stays. For a bank that is not a code repo — see [A bank that is not a code
+  repository](#a-bank-that-is-not-a-code-repository)
+
+- **`pageScope`** — default built-in: the sentence added to the end of every page question (seeded,
+  `customPages` and initiative pages) saying what the page is about. Unset: scope to this
   repository, or on a bank several repositories share, attribute each item to its project and leave
   out the external tools they use. A string replaces it; `""` drops it (file only — an empty env var
   reads as unset). Pages already seeded are rewritten to the new wording on the next session — see
   [A bank that is not a code repository](#a-bank-that-is-not-a-code-repository)
-- `skipOriginators` — default: `[]`; meaning: Codex only: don't write back a session started by
-  another client, matched (exact match, case-sensitive) against the rollout's
-  `session_meta.originator` — e.g. `["Claude Code"]` under `harnesses.codex`, so jobs Claude Code
-  delegates to Codex are not saved twice. Sub-agent threads carry their client's originator too, so
-  they are skipped with it, and `--import-conversations` skips the same sessions. Recall is
-  unchanged; a skipped session logs `retain_skipped_originator`
-- `harnesses.<name>` — default: —; meaning: per-harness override of any field above
-- `harness` — default: `opencode`; meaning: **deepen engine only**: which session format
-  `--conversations` is read as
+
+- **`skipOriginators`** — default `[]`: Codex only: don't write back a session started by another
+  client, matched (exact match, case-sensitive) against the rollout's `session_meta.originator` —
+  e.g. `["Claude Code"]` under `harnesses.codex`, so jobs Claude Code delegates to Codex are not
+  saved twice. Sub-agent threads carry their client's originator too, so they are skipped with it,
+  and `--import-conversations` skips the same sessions. Recall is unchanged; a skipped session logs
+  `retain_skipped_originator`
+
+- **`harnesses.<name>`** — per-harness override of any field above
+
+- **`harness`** — default `opencode`: **deepen engine only**: which session format `--conversations`
+  is read as
 
 By default a page refreshes **hourly, staggered**: `pageTriggerCron` is `"H * * * *"`, so every
 page gets its own minute of the hour (see below) and a tick with nothing new to fold in is skipped

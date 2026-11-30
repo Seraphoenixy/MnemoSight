@@ -1,14 +1,19 @@
 """Unit tests for the Dream engine (scanner, adjudicator, models)."""
 
+import threading
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock
 
+import numpy as np
 import pytest
 
+from hindsight_api.engine.dream import _pairwise, orchestrator
 from hindsight_api.engine.dream.adjudicator import DreamAdjudicator
 from hindsight_api.engine.dream.models import (
     DecayBatchDecision,
     DecayDecisionItem,
+    DreamMode,
     ManagedSkillRecord,
     MergeDecision,
     RulePromotionCandidate,
@@ -17,6 +22,38 @@ from hindsight_api.engine.dream.models import (
     compute_proposal_fingerprint,
 )
 from hindsight_api.engine.dream.scanner import DreamScanner
+
+
+async def test_dream_runs_pairwise_scans_off_the_event_loop(monkeypatch: pytest.MonkeyPatch) -> None:
+    loop_thread = threading.get_ident()
+    scans: list[str] = []
+
+    def scan_redundant(*args, **kwargs) -> list:
+        assert threading.get_ident() != loop_thread
+        scans.append("redundant")
+        return []
+
+    def scan_procedural(*args, **kwargs) -> list:
+        assert threading.get_ident() != loop_thread
+        scans.append("procedural")
+        return []
+
+    pool = MagicMock()
+    pool.acquire.return_value.__aenter__.return_value = SimpleNamespace(
+        execute=AsyncMock(), fetch=AsyncMock(return_value=[])
+    )
+    engine = SimpleNamespace(_pool=pool, _llm_config=None)
+    monkeypatch.setattr(orchestrator, "gc_expired_dream_proposals", AsyncMock())
+    monkeypatch.setattr(orchestrator, "load_bank_units", AsyncMock(return_value=[]))
+    monkeypatch.setattr(orchestrator, "load_managed_skills", AsyncMock(return_value=[]))
+    monkeypatch.setattr(DreamScanner, "scan_redundant_clusters", scan_redundant)
+    monkeypatch.setattr(DreamScanner, "scan_procedural_clusters", scan_procedural)
+
+    await orchestrator.run_dream_job(
+        engine, "test-bank", modes=[DreamMode.COMPACT.value, DreamMode.PROMOTE_SKILLS.value], dry_run=True
+    )
+
+    assert scans == ["redundant", "procedural"]
 
 
 def _make_unit(
@@ -105,6 +142,52 @@ def test_scanner_procedural_clusters_matches_existing_and_new_skills():
     assert refine_cluster.matched_skill.slug == "debug-codex-hooks"
     assert [u.id for u in refine_cluster.units] == ["e1"]
     assert {u.id for u in create_cluster.units} == {"e2", "e3"}
+
+
+def test_pairwise_candidates_match_reference_with_mixed_dimensions():
+    vectors = [
+        [1.0, 0.0],
+        [0.8, 0.2],
+        [0.0, 1.0],
+        [1.0, 0.0, 0.0],
+        [0.0, 0.0],
+    ]
+    groups = [1, 1, 0, 1, 1]
+    left, right, similarities = _pairwise.candidate_pairs(vectors, groups, threshold=0.5)
+
+    expected = []
+    for i in range(len(vectors)):
+        for j in range(i + 1, len(vectors)):
+            if groups[i] != groups[j] or len(vectors[i]) != len(vectors[j]) or not vectors[i]:
+                continue
+            similarity = sum(a * b for a, b in zip(vectors[i], vectors[j]))
+            if similarity >= 0.5:
+                expected.append((i, j, similarity))
+
+    assert list(zip(left.tolist(), right.tolist())) == [(i, j) for i, j, _ in expected]
+    assert similarities.tolist() == pytest.approx([similarity for _, _, similarity in expected])
+
+
+def test_pairwise_candidates_accept_numpy_rows():
+    vectors = [
+        np.array([1.0, 0.0]),
+        np.array([0.8, 0.2]),
+        np.array([0.0, 1.0]),
+    ]
+    left, right, similarities = _pairwise.candidate_pairs(vectors, [1, 1, 1], threshold=0.5)
+
+    assert list(zip(left.tolist(), right.tolist())) == [(0, 1)]
+    assert similarities.tolist() == pytest.approx([0.8])
+
+
+def test_pairwise_python_fallback_matches_dispatch():
+    vectors = [[1.0, 0.0], [0.8, 0.2], [0.0, 1.0]]
+    fallback = _pairwise._candidate_pairs_python(vectors, [1, 1, 1], 0.5)
+    dispatched = _pairwise.candidate_pairs(vectors, [1, 1, 1], threshold=0.5)
+
+    assert fallback[0].tolist() == dispatched[0].tolist()
+    assert fallback[1].tolist() == dispatched[1].tolist()
+    assert fallback[2].tolist() == pytest.approx(dispatched[2].tolist())
 
 
 def test_proposal_fingerprint_is_order_independent():

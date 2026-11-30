@@ -292,6 +292,17 @@ class TestMainModuleExtensionLoading:
         assert len(uvicorn_calls) == 1
         # With workers=1, should pass app object, not import string
         assert uvicorn_calls[0]["app"] is mock_app, "main.py should pass app object (not import string) when workers=1"
+        if sys.platform == "win32":
+            from uvicorn import Config
+            from winloop import Loop
+
+            factory = Config(**uvicorn_calls[0]).get_loop_factory()
+            assert factory is not None
+            loop = factory()
+            try:
+                assert isinstance(loop, Loop)
+            finally:
+                loop.close()
 
     def test_main_uses_import_string_for_multiple_workers(self, monkeypatch):
         """

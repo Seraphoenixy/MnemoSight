@@ -7,13 +7,13 @@ import os
 import re
 import shutil
 import subprocess
-import sys
 import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from .. import daemon_client
+from .._frozen import INTERNAL_LLAMA_INSTALL, INTERNAL_REEMBED_WORKER, background_module_command
 from ..profile_manager import ProfileManager, parse_env_file
 
 _VECTOR_TYPE_RE = re.compile(r"^vector\((\d+)\)$")
@@ -307,7 +307,11 @@ def download_local_model(name: str, model: str) -> DownloadLocalModelResult:
             pass
 
     log_path = Path(f"{dest}.download.log")
-    cmd = [sys.executable, "-m", "hindsight_api.engine.llama_install", "--download-model", preset.name]
+    cmd = background_module_command(
+        "hindsight_api.engine.llama_install",
+        INTERNAL_LLAMA_INSTALL,
+        ["--download-model", preset.name],
+    )
     with log_path.open("ab") as log_file:
         proc = subprocess.Popen(
             cmd,
@@ -665,7 +669,11 @@ def start_reembed(name: str, candidate_values: dict[str, str] | None = None) -> 
     status_path.parent.mkdir(parents=True, exist_ok=True)
     log_path = status_path.with_suffix(".log")
 
-    cmd = [sys.executable, "-m", "hindsight_embed.ops.reembed_worker", "--profile", name]
+    cmd = background_module_command(
+        "hindsight_embed.ops.reembed_worker",
+        INTERNAL_REEMBED_WORKER,
+        ["--profile", name],
+    )
     with log_path.open("wb") as log_file:
         proc = subprocess.Popen(
             cmd,

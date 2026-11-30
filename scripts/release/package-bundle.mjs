@@ -6,12 +6,12 @@
  * - Embedded Node.js binary (`runtime/node/node[.exe]`)
  * - Control Plane standalone (`control-plane/`)
  * - Coding Agents runtime (`coding-agents/`)
- * - Python executables if present (`bin/mnemosight-api/`, `bin/mnemosight-embed/`)
+ * - Shared Python runtime if present (`bin/mnemosight-python/`)
  * - Sync Server binary if present (`bin/mnemosight-sync-server[.exe]`)
  * - Top-level platform launchers (`.cmd` on Windows, POSIX sh on Linux)
  */
 
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import {
   chmodSync,
   copyFileSync,
@@ -19,9 +19,11 @@ import {
   existsSync,
   mkdirSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
-import { basename, join, resolve } from "node:path";
+import { availableParallelism } from "node:os";
+import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const ROOT = resolve(fileURLToPath(new URL("../..", import.meta.url)));
@@ -68,7 +70,43 @@ function writeLauncher(bundleDir, isWin, name, winBody, posixBody) {
   }
 }
 
+function copyTree(src, dest) {
+  const stat = statSync(src);
+  if (!stat.isDirectory() || process.platform !== "win32") {
+    mkdirSync(dirname(dest), { recursive: true });
+    cpSync(src, dest, { recursive: true });
+    return;
+  }
+
+  mkdirSync(dest, { recursive: true });
+  const threads = Math.max(2, Math.min(16, availableParallelism()));
+  const result = spawnSync(
+    "robocopy",
+    [src, dest, "/E", `/MT:${threads}`, "/R:1", "/W:1", "/NFL", "/NDL", "/NJH", "/NJS", "/NP"],
+    { stdio: "inherit", windowsHide: true }
+  );
+  if (result.error) throw result.error;
+  // Robocopy treats 1-7 as successful outcomes (copied, extra files, etc.).
+  if (result.status === null || result.status >= 8) {
+    throw new Error(`robocopy failed for ${src} (exit ${result.status ?? "unknown"})`);
+  }
+}
+
+function findSevenZip() {
+  if (process.platform !== "win32") return "";
+  const candidates = [
+    process.env.SEVEN_ZIP_PATH,
+    process.env.ProgramFiles && join(process.env.ProgramFiles, "7-Zip", "7z.exe"),
+    process.env["ProgramFiles(x86)"] && join(process.env["ProgramFiles(x86)"], "7-Zip", "7z.exe"),
+  ].filter(Boolean);
+  const found = candidates.find((candidate) => existsSync(candidate));
+  if (found) return found;
+  const where = spawnSync("where.exe", ["7z.exe"], { encoding: "utf8", windowsHide: true });
+  return where.status === 0 ? where.stdout.split(/\r?\n/).find(Boolean)?.trim() || "" : "";
+}
+
 function main() {
+  const startedAt = Date.now();
   const opts = parseArgs(process.argv.slice(2));
   const isWin = opts.platform.startsWith("win32");
   const bundleName = `mnemosight-${opts.platform}`;
@@ -97,7 +135,7 @@ function main() {
     if (!existsSync(src)) {
       throw new Error(`Control Plane artifact missing: ${src}. Run build first.`);
     }
-    cpSync(src, join(cpDest, sub), { recursive: true });
+    copyTree(src, join(cpDest, sub));
   }
 
   // 3. Coding Agents runtime
@@ -109,7 +147,7 @@ function main() {
     if (!existsSync(src)) {
       throw new Error(`Coding Agents artifact missing: ${src}. Run build first.`);
     }
-    cpSync(src, join(caDest, sub), { recursive: true });
+    copyTree(src, join(caDest, sub));
   }
 
   const included = {
@@ -117,6 +155,7 @@ function main() {
     controlPlane: true,
     codingAgents: true,
     magpiePlugin: false,
+    pythonRuntime: false,
     pythonApi: false,
     pythonEmbed: false,
     syncServer: false,
@@ -131,10 +170,14 @@ function main() {
     for (const sub of ["dist", "page", "package.json", "README.md"]) {
       const src = join(magpieSrc, sub);
       if (existsSync(src)) {
-        cpSync(src, join(magpieDest, sub), {
-          recursive: true,
-          filter: (p) => !p.includes(`${join("page", ".runtime")}`),
-        });
+        if (process.platform === "win32" && sub !== "page") {
+          copyTree(src, join(magpieDest, sub));
+        } else {
+          cpSync(src, join(magpieDest, sub), {
+            recursive: true,
+            filter: (p) => !p.includes(`${join("page", ".runtime")}`),
+          });
+        }
       }
     }
     included.magpiePlugin = true;
@@ -143,15 +186,18 @@ function main() {
   // 4. Optional Python executables (--onedir bundles)
   const binDir = join(bundleDir, "bin");
   mkdirSync(binDir, { recursive: true });
-  for (const [key, dirName] of [
-    ["pythonApi", "mnemosight-api"],
-    ["pythonEmbed", "mnemosight-embed"],
-  ]) {
-    const src = join(opts.pythonExeDir, dirName);
-    if (existsSync(src)) {
-      cpSync(src, join(binDir, dirName), { recursive: true });
-      included[key] = true;
+  const pythonSrc = join(opts.pythonExeDir, "mnemosight-python");
+  if (existsSync(pythonSrc)) {
+    const executableName = isWin ? "mnemosight-python.exe" : "mnemosight-python";
+    const executable = join(pythonSrc, executableName);
+    if (!existsSync(executable)) {
+      throw new Error(`Shared Python runtime is missing ${executable}`);
     }
+    const pythonDest = join(binDir, "mnemosight-python");
+    copyTree(pythonSrc, pythonDest);
+    included.pythonRuntime = "bin/mnemosight-python";
+    included.pythonApi = true;
+    included.pythonEmbed = true;
   }
 
   // 5. Optional Go sync server binary
@@ -196,8 +242,8 @@ function main() {
       bundleDir,
       isWin,
       "mnemosight-api",
-      `"%ROOT%bin\\mnemosight-api\\mnemosight-api.exe" %*`,
-      `exec "$ROOT/bin/mnemosight-api/mnemosight-api" "$@"`
+      `"%ROOT%bin\\mnemosight-python\\mnemosight-python.exe" api %*`,
+      `exec "$ROOT/bin/mnemosight-python/mnemosight-python" api "$@"`
     );
   }
   if (included.pythonEmbed) {
@@ -205,8 +251,8 @@ function main() {
       bundleDir,
       isWin,
       "mnemosight-embed",
-      `"%ROOT%bin\\mnemosight-embed\\mnemosight-embed.exe" %*`,
-      `exec "$ROOT/bin/mnemosight-embed/mnemosight-embed" "$@"`
+      `"%ROOT%bin\\mnemosight-python\\mnemosight-python.exe" embed %*`,
+      `exec "$ROOT/bin/mnemosight-python/mnemosight-python" embed "$@"`
     );
   }
   if (included.syncServer) {
@@ -235,27 +281,38 @@ function main() {
     "utf8"
   );
 
-  console.log(`[package-bundle] assembled ${bundleDir}`);
+  console.log(
+    `[package-bundle] assembled ${bundleDir} in ${((Date.now() - startedAt) / 1000).toFixed(1)}s`
+  );
 
   if (opts.archive) {
+    const archiveStartedAt = Date.now();
     if (isWin) {
       const zipPath = join(opts.outDir, `${bundleName}.zip`);
       rmSync(zipPath, { force: true });
-      execFileSync(
-        "powershell",
-        [
-          "-NoProfile",
-          "-Command",
-          `Compress-Archive -Path '${bundleDir}' -DestinationPath '${zipPath}' -Force`,
-        ],
-        { stdio: "inherit" }
+      const sevenZip = findSevenZip();
+      if (sevenZip) {
+        execFileSync(sevenZip, ["a", "-tzip", "-mmt=on", "-mx=5", zipPath, bundleName], {
+          cwd: opts.outDir,
+          stdio: "inherit",
+        });
+      } else {
+        const tar = join(process.env.SystemRoot || "C:\\Windows", "System32", "tar.exe");
+        execFileSync(tar, ["-a", "-cf", zipPath, bundleName], {
+          cwd: opts.outDir,
+          stdio: "inherit",
+        });
+      }
+      console.log(
+        `[package-bundle] archived ${basename(zipPath)} in ${((Date.now() - archiveStartedAt) / 1000).toFixed(1)}s`
       );
-      console.log(`[package-bundle] archived ${basename(zipPath)}`);
     } else {
       const tgzPath = join(opts.outDir, `${bundleName}.tar.gz`);
       rmSync(tgzPath, { force: true });
       execFileSync("tar", ["-C", opts.outDir, "-czf", tgzPath, bundleName], { stdio: "inherit" });
-      console.log(`[package-bundle] archived ${basename(tgzPath)}`);
+      console.log(
+        `[package-bundle] archived ${basename(tgzPath)} in ${((Date.now() - archiveStartedAt) / 1000).toFixed(1)}s`
+      );
     }
   }
 }
