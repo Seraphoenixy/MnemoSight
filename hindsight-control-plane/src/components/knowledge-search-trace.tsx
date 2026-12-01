@@ -57,7 +57,7 @@ function Arrow() {
 }
 
 /** A step: a header card that opens to its list, like the Recall trace's steps. */
-function Step({
+function Step<Row>({
   icon,
   iconClass,
   title,
@@ -73,8 +73,8 @@ function Step({
   title: string;
   description: React.ReactNode;
   count: React.ReactNode;
-  rows?: unknown[];
-  render?: (row: any, i: number) => React.ReactNode;
+  rows?: Row[];
+  render?: (row: Row, i: number) => React.ReactNode;
   open: boolean;
   onToggle: () => void;
 }) {

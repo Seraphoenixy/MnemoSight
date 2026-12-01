@@ -55,6 +55,7 @@ export async function printPage({ name, body, updatedAt, tags = [], images }: Do
   const html = renderToStaticMarkup(
     <div className="max-w-3xl mx-auto">
       <header className="flex items-center justify-between">
+        {/* eslint-disable-next-line @next/next/no-img-element -- The standalone print document loads the logo before printing. */}
         <img src={withBasePath("/logo.png")} alt="Hindsight" className="h-9" />
         {updatedAt && (
           <span className="text-xs text-gray-500">{formatAbsoluteDateTime(updatedAt)}</span>
@@ -84,7 +85,7 @@ export async function printPage({ name, body, updatedAt, tags = [], images }: Do
           </h2>
           <div className="flex flex-wrap gap-3 mt-3">
             {images.urls.map((url) => (
-              // The window's load event, which triggers print, waits for these.
+              // eslint-disable-next-line @next/next/no-img-element -- The print window waits for the original images to load.
               <img
                 key={url}
                 src={withBasePath(url)}

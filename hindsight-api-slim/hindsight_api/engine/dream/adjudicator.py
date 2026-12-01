@@ -36,7 +36,8 @@ Write `rationale` in Simplified Chinese (简体中文)."""
 
 _RULE_PROMOTE_SYSTEM_PROMPT = """You are reviewing a high-signal observation/constraint to decide if it should be promoted to Working Rules.
 Working Rules have a strict 14 KB total budget and are injected into every coding agent session.
-Promote ONLY if it is a concise, universal or project-wide behavioral rule/constraint (< 400 chars) that an agent must follow on every task (e.g. build/test convention, forbidden pattern, branch rule).
+Promote ONLY if it is a concise behavioral constraint (< 400 chars) applicable across workspaces.
+Set scope to "global" for promotions. Return should_promote=false for project-specific policies or troubleshooting.
 Do NOT promote multi-step procedures (those belong in Skills) or narrow one-file implementation details.
 Write `rule_content` and `rationale` in Simplified Chinese (简体中文), keeping exact technical identifiers intact."""
 
@@ -64,6 +65,12 @@ description: <1-2 句触发条件描述（简体中文）>
 
 Rules:
 - Only choose "create_skill" or "refine_skill" when the cluster genuinely represents a repeatable multi-step workflow.
+- Check the dated project evidence for replacements, retired features, and obsolete commands.
+  Skip a superseded workflow. Preserve historical steps only when their version conditions still apply.
+- Set target_scope to "global" when the procedure is portable across workspaces, including when
+  all evidence comes from one workspace. Omit workspace-specific details from global skills.
+- Use target_scope "project" only when the procedure depends on a particular project's code,
+  configuration, or workflow. When sources span projects, extract a shared procedure or skip.
 - For "refine_skill", preserve valid existing sections of the current SKILL.md and integrate the new experiences/fixes cleanly.
 - In absorb_source_ids, list ONLY the experience unit IDs whose procedural knowledge is completely captured by the resulting SKILL.md.
 - Language: Write `title`, `trigger_description`, `content_markdown` prose, and `rationale` in Simplified Chinese (简体中文), keeping YAML frontmatter keys (`name`, `description`), `slug`, commands, file paths, and error strings in their original form."""
@@ -71,6 +78,8 @@ Rules:
 
 class DreamAdjudicator:
     """Bounded-budget LLM adjudicator for Dream proposals."""
+
+    DECAY_BATCH_SIZE = 15
 
     def __init__(self, llm_config: Any, *, max_llm_calls: int = 30) -> None:
         self._llm = llm_config
@@ -80,7 +89,11 @@ class DreamAdjudicator:
         self.completion_tokens = 0
 
     def budget_exhausted(self) -> bool:
-        return self.llm_calls >= self._max_calls
+        return self.remaining_calls <= 0
+
+    @property
+    def remaining_calls(self) -> int:
+        return self._max_calls - self.llm_calls
 
     async def _call_structured(
         self,
@@ -88,7 +101,6 @@ class DreamAdjudicator:
         system_prompt: str,
         user_prompt: str,
         response_format: Any,
-        cache_key: str,
     ) -> Any:
         if self.budget_exhausted():
             return None
@@ -124,7 +136,6 @@ class DreamAdjudicator:
             system_prompt=_MERGE_SYSTEM_PROMPT,
             user_prompt=user_prompt,
             response_format=MergeDecision,
-            cache_key="dream-merge-v1",
         )
         if not isinstance(parsed, MergeDecision):
             return None
@@ -143,10 +154,10 @@ class DreamAdjudicator:
         """Evaluate low-salience candidates in batches of 15; returns [(unit, decision, conf, rationale)]."""
         results: list[tuple[ScannedUnit, str, float, str]] = []
         by_id = {u.id: u for u in candidates}
-        for i in range(0, len(candidates), 15):
+        for i in range(0, len(candidates), self.DECAY_BATCH_SIZE):
             if self.budget_exhausted():
                 break
-            batch = candidates[i : i + 15]
+            batch = candidates[i : i + self.DECAY_BATCH_SIZE]
             lines = [
                 f"- id: {u.id} | type: {u.fact_type} | created: {u.created_at.date().isoformat()} | text: {u.text}"
                 for u in batch
@@ -155,7 +166,6 @@ class DreamAdjudicator:
                 system_prompt=_DECAY_SYSTEM_PROMPT,
                 user_prompt="Evaluate these stale candidates:\n\n" + "\n".join(lines),
                 response_format=DecayBatchDecision,
-                cache_key="dream-decay-v1",
             )
             if not isinstance(parsed, DecayBatchDecision):
                 continue
@@ -178,21 +188,26 @@ class DreamAdjudicator:
             system_prompt=_RULE_PROMOTE_SYSTEM_PROMPT,
             user_prompt=user_prompt,
             response_format=RulePromotionCandidate,
-            cache_key="dream-rule-v1",
         )
         if not isinstance(parsed, RulePromotionCandidate):
             return None
-        if not parsed.should_promote or not parsed.rule_content.strip():
+        if not parsed.should_promote or parsed.scope != "global" or not parsed.rule_content.strip():
             return None
         parsed.source_ids = [unit.id]
         return parsed
 
     async def adjudicate_procedural_cluster(
-        self, cluster: MemoryCluster, existing_skills: list[ManagedSkillRecord]
+        self,
+        cluster: MemoryCluster,
+        existing_skills: list[ManagedSkillRecord],
+        *,
+        current_evidence: list[ScannedUnit] | None = None,
     ) -> SkillEvolutionDecision | None:
         exp_lines = []
         for u in cluster.units:
-            exp_lines.append(f"- id: {u.id}\n  date: {u.created_at.date().isoformat()}\n  text: {u.text}")
+            exp_lines.append(
+                f"- id: {u.id}\n  scope: {u.scope}\n  date: {u.created_at.date().isoformat()}\n  text: {u.text}"
+            )
         if cluster.matched_skill is not None:
             sk = cluster.matched_skill
             user_prompt = (
@@ -207,11 +222,16 @@ class DreamAdjudicator:
                 f"Existing skill slugs (avoid duplicates): {existing_slugs}\n\n"
                 f"Recurring procedural experiences:\n" + "\n".join(exp_lines)
             )
+        if current_evidence:
+            evidence = "\n".join(
+                f"- {(u.occurred_start or u.mentioned_at or u.created_at).date().isoformat()}: {u.text}"
+                for u in current_evidence
+            )
+            user_prompt += "\n\nRelated project decisions and corrections (context only):\n" + evidence
         parsed = await self._call_structured(
             system_prompt=_SKILL_SYSTEM_PROMPT,
             user_prompt=user_prompt,
             response_format=SkillEvolutionDecision,
-            cache_key="dream-skill-v1",
         )
         if not isinstance(parsed, SkillEvolutionDecision):
             return None
@@ -220,6 +240,8 @@ class DreamAdjudicator:
         if cluster.matched_skill is not None:
             parsed.action = "refine_skill"
             parsed.slug = cluster.matched_skill.slug
+        elif parsed.action != "create_skill":
+            return None
         valid_ids = {u.id for u in cluster.units}
         parsed.absorb_source_ids = [uid for uid in parsed.absorb_source_ids if uid in valid_ids]
         if not parsed.slug:

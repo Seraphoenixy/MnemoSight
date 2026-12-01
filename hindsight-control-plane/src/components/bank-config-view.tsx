@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useRef, useMemo, type ReactNode } from "react";
+import { useState, useEffect, useCallback, useRef, useMemo, type ReactNode } from "react";
 import { useTranslations } from "next-intl";
 import { useBank } from "@/lib/bank-context";
 import { useFeatures } from "@/lib/features-context";
@@ -106,7 +106,7 @@ type RetainEdits = {
 
 type StrategiesEdits = {
   retain_default_strategy: string | null;
-  retain_strategies: Record<string, Record<string, any>> | null;
+  retain_strategies: RetainStrategies | null;
 };
 
 type MCPEdits = {
@@ -168,18 +168,37 @@ type ReflectOptionsEdits = {
   reflect_search_mental_models_max_tokens: number | null;
 };
 
+type RetainStrategies = Parameters<typeof deserializeRetainStrategies<LabelGroup[]>>[0];
+type PageTrigger = NonNullable<Parameters<typeof triggerFormFromTrigger>[0]>;
+type BankConfig = Record<string, unknown> &
+  Partial<
+    ProfileData &
+      Omit<RetainEdits, "entity_labels"> &
+      StrategiesEdits &
+      MCPEdits &
+      KnowledgeEdits &
+      GeminiEdits &
+      AuditEdits &
+      DocStorageEdits &
+      MentalModelsEdits & {
+        entity_labels: unknown;
+        page_default_trigger: PageTrigger | null;
+        reflect_default_options: Partial<ReflectOptionsEdits> | null;
+      }
+  >;
+
 // The server's built-in page trigger (MemoryEngine.PAGE_DEFAULT_TRIGGER).
 // The configured default merges over it, so the form starts from the pair to show
 // what a new page actually gets.
 const PAGE_BUILTIN_TRIGGER = {
   mode: "delta",
-  fact_types: ["observation"],
+  fact_types: ["observation"] as PageTrigger["fact_types"],
   exclude_mental_models: true,
   refresh_after_consolidation: true,
 } as const;
 
-function effectivePageTrigger(configured: Record<string, any> | null | undefined): TriggerForm {
-  const merged: Record<string, any> = { ...PAGE_BUILTIN_TRIGGER, ...configured };
+function effectivePageTrigger(configured: PageTrigger | null | undefined): TriggerForm {
+  const merged: PageTrigger = { ...PAGE_BUILTIN_TRIGGER, ...configured };
   // Same exclusivity rule as the server's merge: a configured cron replaces the
   // built-in refresh-after-consolidation.
   if (configured?.refresh_cron && configured.refresh_after_consolidation === undefined)
@@ -365,12 +384,12 @@ function normalizeMcpTools(tools: string[] | null | undefined): string[] | null 
 
 function parseEntityLabels(raw: unknown): LabelGroup[] | null {
   if (Array.isArray(raw)) return raw as LabelGroup[];
-  if (raw && typeof raw === "object" && Array.isArray((raw as any).attributes))
-    return (raw as any).attributes as LabelGroup[];
+  if (raw && typeof raw === "object" && "attributes" in raw && Array.isArray(raw.attributes))
+    return raw.attributes as LabelGroup[];
   return null;
 }
 
-function retainSlice(config: Record<string, any>): RetainEdits {
+function retainSlice(config: BankConfig): RetainEdits {
   return {
     retain_chunk_size: config.retain_chunk_size ?? null,
     retain_structured_chunk_size: config.retain_structured_chunk_size ?? null,
@@ -382,14 +401,14 @@ function retainSlice(config: Record<string, any>): RetainEdits {
   };
 }
 
-function strategiesSlice(config: Record<string, any>): StrategiesEdits {
+function strategiesSlice(config: BankConfig): StrategiesEdits {
   return {
     retain_default_strategy: config.retain_default_strategy ?? null,
     retain_strategies: config.retain_strategies ?? null,
   };
 }
 
-function mcpSlice(config: Record<string, any>, overrides: Record<string, any>): MCPEdits {
+function mcpSlice(config: BankConfig, overrides: BankConfig): MCPEdits {
   return {
     mcp_enabled_tools: normalizeMcpTools(config.mcp_enabled_tools),
     mcp_server_instructions: overrides.mcp_server_instructions ?? null,
@@ -397,10 +416,7 @@ function mcpSlice(config: Record<string, any>, overrides: Record<string, any>): 
   };
 }
 
-function knowledgeSlice(
-  config: Record<string, any>,
-  overrides: Record<string, any>
-): KnowledgeEdits {
+function knowledgeSlice(config: BankConfig, overrides: BankConfig): KnowledgeEdits {
   return {
     knowledge_banks: config.knowledge_banks?.length ? config.knowledge_banks : null,
     reflect_kb_search_media_types: overrides.reflect_kb_search_media_types ?? null,
@@ -408,7 +424,7 @@ function knowledgeSlice(
   };
 }
 
-function geminiSlice(config: Record<string, any>): GeminiEdits {
+function geminiSlice(config: BankConfig): GeminiEdits {
   return {
     llm_gemini_safety_settings: config.llm_gemini_safety_settings ?? null,
   };
@@ -417,19 +433,19 @@ function geminiSlice(config: Record<string, any>): GeminiEdits {
 // Reads the bank's OVERRIDES, not the resolved config: the resolved value can
 // not distinguish "inherited true" from "explicitly set to true", and the UI
 // needs that distinction to offer "Server Default".
-function auditSlice(overrides: Record<string, any>): AuditEdits {
+function auditSlice(overrides: BankConfig): AuditEdits {
   return {
     audit_log_enabled: overrides.audit_log_enabled ?? null,
   };
 }
 
-function docStorageSlice(overrides: Record<string, any>): DocStorageEdits {
+function docStorageSlice(overrides: BankConfig): DocStorageEdits {
   return {
     store_document_text: overrides.store_document_text ?? null,
   };
 }
 
-function mentalModelsSlice(overrides: Record<string, any>): MentalModelsEdits {
+function mentalModelsSlice(overrides: BankConfig): MentalModelsEdits {
   return {
     mental_model_min_refresh_interval_seconds:
       overrides.mental_model_min_refresh_interval_seconds ?? null,
@@ -468,7 +484,7 @@ function ReflectOptionsSummary({ options }: { options: ReflectOptionsEdits }) {
   );
 }
 
-function reflectOptionsSlice(overrides: Record<string, any>): ReflectOptionsEdits {
+function reflectOptionsSlice(overrides: BankConfig): ReflectOptionsEdits {
   const opts = overrides.reflect_default_options ?? {};
   return {
     reflect_search_observations_max_tokens: opts.reflect_search_observations_max_tokens ?? null,
@@ -496,10 +512,10 @@ export function BankConfigView() {
   const [loading, setLoading] = useState(true);
 
   // Source of truth
-  const [baseConfig, setBaseConfig] = useState<Record<string, any>>({});
+  const [baseConfig, setBaseConfig] = useState<BankConfig>({});
   // Explicit per-bank overrides only (server defaults excluded), so sections
   // can tell "inherited" apart from "explicitly set to the same value".
-  const [baseOverrides, setBaseOverrides] = useState<Record<string, any>>({});
+  const [baseOverrides, setBaseOverrides] = useState<BankConfig>({});
   const [baseProfile, setBaseProfile] = useState<ProfileData>(DEFAULT_PROFILE);
 
   // Per-section local edits
@@ -601,15 +617,11 @@ export function BankConfigView() {
     () => JSON.stringify(mentalModelsEdits) !== JSON.stringify(mentalModelsSlice(baseOverrides)),
     [mentalModelsEdits, baseOverrides]
   );
-  useEffect(() => {
-    if (bankId) loadAll();
-  }, [bankId]);
-
-  const loadAll = async () => {
+  const loadAll = useCallback(async () => {
     if (!bankId) return;
     setLoading(true);
     try {
-      const configResp = await client.getBankConfig(bankId);
+      const configResp = await client.getBankConfig<BankConfig>(bankId);
       const cfg = configResp.config;
       const overrides = configResp.overrides ?? {};
       // Disposition and the reflect mission are ordinary config keys — the separate
@@ -640,7 +652,11 @@ export function BankConfigView() {
     } finally {
       setLoading(false);
     }
-  };
+  }, [bankId]);
+
+  useEffect(() => {
+    void loadAll();
+  }, [loadAll]);
 
   const saveRetain = async () => {
     if (!bankId) return;
@@ -650,8 +666,8 @@ export function BankConfigView() {
       const payload = { ...retainEdits, ...strategiesEdits };
       await client.updateBankConfig(bankId, payload);
       setBaseConfig((prev) => ({ ...prev, ...payload }));
-    } catch (err: any) {
-      setRetainError(err.message || t("retainFailedToSave"));
+    } catch (err) {
+      setRetainError((err instanceof Error && err.message) || t("retainFailedToSave"));
     } finally {
       setRetainSaving(false);
     }
@@ -672,8 +688,8 @@ export function BankConfigView() {
       setObservationsEdits((current) =>
         reconcileObservationsEdits(current, submittedEdits, response.config, overrides)
       );
-    } catch (err: any) {
-      setObservationsError(err.message || t("observationsFailedToSave"));
+    } catch (err) {
+      setObservationsError((err instanceof Error && err.message) || t("observationsFailedToSave"));
     } finally {
       setObservationsSaving(false);
     }
@@ -691,8 +707,8 @@ export function BankConfigView() {
         disposition_empathy: reflectEdits.disposition_empathy,
       });
       setBaseProfile(reflectEdits);
-    } catch (err: any) {
-      setReflectError(err.message || t("reflectFailedToSave"));
+    } catch (err) {
+      setReflectError((err instanceof Error && err.message) || t("reflectFailedToSave"));
     } finally {
       setReflectSaving(false);
     }
@@ -720,8 +736,8 @@ export function BankConfigView() {
       setBaseOverrides((prev) => ({ ...prev, reflect_default_options }));
       setReflectOptionsForm(reflectOptionsSlice({ reflect_default_options }));
       setReflectOptionsOpen(false);
-    } catch (err: any) {
-      setReflectOptionsError(err.message || t("reflectFailedToSave"));
+    } catch (err) {
+      setReflectOptionsError((err instanceof Error && err.message) || t("reflectFailedToSave"));
     } finally {
       setReflectOptionsSaving(false);
     }
@@ -732,7 +748,7 @@ export function BankConfigView() {
     setMcpSaving(true);
     setMcpError(null);
     try {
-      const response = await client.updateBankConfig(bankId, mcpEdits);
+      const response = await client.updateBankConfig<BankConfig>(bankId, mcpEdits);
       // The resolved zone comes back from the server: a cleared override falls
       // back to a server default this page does not otherwise know.
       setBaseConfig((prev) => ({
@@ -749,8 +765,8 @@ export function BankConfigView() {
         else next.default_timezone = mcpEdits.default_timezone;
         return next;
       });
-    } catch (err: any) {
-      setMcpError(err.message || t("mcpFailedToSave"));
+    } catch (err) {
+      setMcpError((err instanceof Error && err.message) || t("mcpFailedToSave"));
     } finally {
       setMcpSaving(false);
     }
@@ -767,12 +783,13 @@ export function BankConfigView() {
         const next = { ...prev };
         for (const field of KB_SEARCH_FIELDS) {
           if (knowledgeEdits[field] === null) delete next[field];
+          else if (field === "reflect_kb_search_media_types") next[field] = knowledgeEdits[field];
           else next[field] = knowledgeEdits[field];
         }
         return next;
       });
-    } catch (err: any) {
-      setKnowledgeError(err.message || t("knowledgeFailedToSave"));
+    } catch (err) {
+      setKnowledgeError((err instanceof Error && err.message) || t("knowledgeFailedToSave"));
     } finally {
       setKnowledgeSaving(false);
     }
@@ -785,8 +802,8 @@ export function BankConfigView() {
     try {
       await client.updateBankConfig(bankId, geminiEdits);
       setBaseConfig((prev) => ({ ...prev, ...geminiEdits }));
-    } catch (err: any) {
-      setGeminiError(err.message || t("geminiFailedToSave"));
+    } catch (err) {
+      setGeminiError((err instanceof Error && err.message) || t("geminiFailedToSave"));
     } finally {
       setGeminiSaving(false);
     }
@@ -808,8 +825,10 @@ export function BankConfigView() {
         else next.store_document_text = docStorageEdits.store_document_text;
         return next;
       });
-    } catch (err: any) {
-      setSecurityPrivacyError(err.message || t("securityPrivacyFailedToSave"));
+    } catch (err) {
+      setSecurityPrivacyError(
+        (err instanceof Error && err.message) || t("securityPrivacyFailedToSave")
+      );
     } finally {
       setSecurityPrivacySaving(false);
     }
@@ -831,8 +850,8 @@ export function BankConfigView() {
         }
         return next;
       });
-    } catch (err: any) {
-      setRecallError(err.message || t("recallFailedToSave"));
+    } catch (err) {
+      setRecallError((err instanceof Error && err.message) || t("recallFailedToSave"));
     } finally {
       setRecallSaving(false);
     }
@@ -853,8 +872,8 @@ export function BankConfigView() {
         else next.mental_model_min_refresh_interval_seconds = value;
         return next;
       });
-    } catch (err: any) {
-      setMentalModelsError(err.message || t("mentalModelsFailedToSave"));
+    } catch (err) {
+      setMentalModelsError((err instanceof Error && err.message) || t("mentalModelsFailedToSave"));
     } finally {
       setMentalModelsSaving(false);
     }
@@ -886,8 +905,8 @@ export function BankConfigView() {
         setBaseOverrides((prev) => ({ ...prev, page_default_trigger: trigger }));
       }
       setPageTriggerOpen(false);
-    } catch (err: any) {
-      setPageTriggerError(err.message || t("mentalModelsFailedToSave"));
+    } catch (err) {
+      setPageTriggerError((err instanceof Error && err.message) || t("mentalModelsFailedToSave"));
     } finally {
       setPageTriggerSaving(false);
     }
@@ -1653,7 +1672,7 @@ function ReflectKbSearchRows({
   onChange,
 }: {
   values: KbSearchEdits;
-  resolved: Record<string, any>;
+  resolved: BankConfig;
   onChange: (patch: Partial<KbSearchEdits>) => void;
 }) {
   const t = useTranslations("bankConfig");
@@ -1818,11 +1837,11 @@ function RetainStrategyForm({
 
 type LocalStrategy = RetainStrategy<LabelGroup[]>;
 
-function fromStrategiesDict(dict: Record<string, Record<string, any>> | null): LocalStrategy[] {
+function fromStrategiesDict(dict: RetainStrategies): LocalStrategy[] {
   return deserializeRetainStrategies(dict, parseEntityLabels);
 }
 
-function toStrategiesDict(local: LocalStrategy[]): Record<string, Record<string, any>> | null {
+function toStrategiesDict(local: LocalStrategy[]): RetainStrategies {
   return serializeRetainStrategies(local);
 }
 
@@ -1834,8 +1853,8 @@ function RetainStrategiesPanel({
 }: {
   defaultValues: RetainFormValues;
   onDefaultChange: (patch: Partial<RetainFormValues>) => void;
-  strategies: Record<string, Record<string, any>> | null;
-  onStrategiesChange: (v: Record<string, Record<string, any>> | null) => void;
+  strategies: RetainStrategies;
+  onStrategiesChange: (v: RetainStrategies) => void;
 }) {
   const t = useTranslations("bankConfig");
   const tCommon = useTranslations("common");

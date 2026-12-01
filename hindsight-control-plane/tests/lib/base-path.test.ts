@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
-  isStandaloneRoute,
+  shouldDeferDataplaneFetch,
   normalizeBasePath,
   sanitizeReturnTo,
   stripBasePath,
@@ -97,19 +97,19 @@ describe("base path helpers", () => {
     );
   });
 
-  describe("isStandaloneRoute", () => {
-    it("matches /local and /login with or without basePath", () => {
-      expect(isStandaloneRoute("/local")).toBe(true);
-      expect(isStandaloneRoute("/local/extra")).toBe(true);
-      expect(isStandaloneRoute("/login")).toBe(true);
-      expect(isStandaloneRoute("/dashboard")).toBe(false);
-      expect(isStandaloneRoute("/banks/my-bank")).toBe(false);
-      expect(isStandaloneRoute(null)).toBe(false);
+  describe("shouldDeferDataplaneFetch", () => {
+    it("matches /local, /login, and /dashboard with or without basePath", () => {
+      expect(shouldDeferDataplaneFetch("/local")).toBe(true);
+      expect(shouldDeferDataplaneFetch("/local/extra")).toBe(true);
+      expect(shouldDeferDataplaneFetch("/login")).toBe(true);
+      expect(shouldDeferDataplaneFetch("/dashboard")).toBe(true);
+      expect(shouldDeferDataplaneFetch("/banks/my-bank")).toBe(false);
+      expect(shouldDeferDataplaneFetch(null)).toBe(false);
 
       vi.stubEnv("NEXT_PUBLIC_BASE_PATH", "/ai-memory");
-      expect(isStandaloneRoute("/ai-memory/local")).toBe(true);
-      expect(isStandaloneRoute("/ai-memory/login")).toBe(true);
-      expect(isStandaloneRoute("/ai-memory/dashboard")).toBe(false);
+      expect(shouldDeferDataplaneFetch("/ai-memory/local")).toBe(true);
+      expect(shouldDeferDataplaneFetch("/ai-memory/login")).toBe(true);
+      expect(shouldDeferDataplaneFetch("/ai-memory/dashboard")).toBe(true);
     });
   });
 });

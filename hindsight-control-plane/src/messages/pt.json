@@ -216,6 +216,8 @@
       "runsEmpty": "No Dream runs recorded yet.",
       "loadError": "Failed to load Dream data",
       "triggerError": "Failed to trigger Dream",
+      "runError": "A execução do Dream falhou.",
+      "applySkipped": "Não foi possível aplicar a proposta. Atualize a lista ou execute o Dream novamente.",
       "triggerSuccess": "Dream queued (op: {opId})",
       "applyError": "Failed to apply proposal",
       "applySuccess": "Proposal applied and redundant sources purged",

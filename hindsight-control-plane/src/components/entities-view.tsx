@@ -39,9 +39,9 @@ interface Entity {
   id: string;
   canonical_name: string;
   mention_count: number;
-  first_seen?: string;
-  last_seen?: string;
-  metadata?: Record<string, any>;
+  first_seen?: string | null;
+  last_seen?: string | null;
+  metadata?: Record<string, unknown> | null;
 }
 
 type EntityDetail = Entity;
@@ -119,7 +119,7 @@ export function EntitiesView() {
       setEntityMemories([]);
       setLoadingMemories(true);
       try {
-        const result: any = await client.getEntity(entityId, currentBank, tagFilter);
+        const result = await client.getEntity(entityId, currentBank, tagFilter);
         setSelectedEntity(result);
       } catch {
         // Error toast is shown automatically by the API client interceptor
@@ -271,7 +271,7 @@ export function EntitiesView() {
     [loadEntityDetail]
   );
 
-  const formatDate = (dateStr?: string) => {
+  const formatDate = (dateStr?: string | null) => {
     if (!dateStr) return t("na");
     return new Date(dateStr).toLocaleDateString();
   };

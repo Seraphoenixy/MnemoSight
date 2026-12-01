@@ -43,6 +43,7 @@ describe("buildPagesPreamble", () => {
     expect(out).not.toContain("Component map");
     // Every meaningful tool must be named with a when-to-call, not just pages.
     expect(out).toContain("hindsight_search_pages");
+    expect(out).toContain('{"query":"topic","limit":3}');
     expect(out).toContain("hindsight_read_page");
     expect(out).toContain("hindsight_reflect");
     expect(out).toContain("hindsight_capture_initiative");
@@ -173,6 +174,7 @@ describe("short refresh (#6597)", () => {
     expect(out).toMatch(/^<hindsight_page_refresh>\n.*\n<\/hindsight_page_refresh>$/);
     expect(out).toContain("1 Hindsight page covers this project");
     expect(out).toContain("hindsight_search_pages");
+    expect(out).toContain('{"query":"topic","limit":3}');
     expect(out).not.toContain(extra);
     expect(out.length).toBeLessThan(300);
     expect(buildRosterRefresh([], { short: true })).toContain("No Hindsight pages yet");

@@ -16,12 +16,12 @@ import pytest
 import pytest_asyncio
 
 from hindsight_api.api import create_app
-from hindsight_api.config import get_config
 from hindsight_api.engine.audit import DESTRUCTIVE_ACTIONS
 from hindsight_api.engine.db_utils import acquire_with_retry
 from hindsight_api.engine.schema import fq_table
 from hindsight_api.mcp_tools import _ALL_TOOLS, _UNAUDITED_MCP_TOOLS
 from tests.conftest import enable_audit_default
+from tests.refresh_support import cross_encoder, embeddings  # noqa: F401 -- deterministic module fixtures
 
 
 @pytest_asyncio.fixture
@@ -420,6 +420,7 @@ async def test_audit_log_disabled(memory):
     """Test that no audit logs are created when audit logging is disabled."""
     # Ensure audit logging is disabled
     memory._audit_logger._enabled = False
+    enable_audit_default(memory, False)
 
     app = create_app(memory, initialize_memory=False)
     transport = httpx.ASGITransport(app=app)

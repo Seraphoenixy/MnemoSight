@@ -79,17 +79,13 @@ async def test_sync_owned_sequences_parameterizes_quoted_sequence_name():
 
 
 @pytest_asyncio.fixture(scope="function")
-async def backup_test_schema(pg0_db_url, embeddings):
+async def backup_test_schema(pg0_db_url):
     """Create an isolated schema for backup/restore tests.
 
     Uses a unique schema name per test invocation to avoid conflicts with
     parallel test runs or leftover state from interrupted runs.
 
-    Returns a tuple of (db_url, schema_name, fq_helper, embeddings).
     """
-    # Initialize embeddings if not already done
-    await embeddings.initialize()
-
     # Use unique schema name to avoid conflicts
     schema_name = f"backup_test_{uuid.uuid4().hex[:8]}"
 
@@ -103,22 +99,20 @@ async def backup_test_schema(pg0_db_url, embeddings):
     finally:
         await conn.close()
 
-    # Run migrations on the isolated schema
-    run_migrations(pg0_db_url, schema=schema_name)
-
-    yield pg0_db_url, schema_name, _fq, embeddings
-
-    # Cleanup after test
-    conn = await asyncpg.connect(pg0_db_url)
     try:
-        await conn.execute(f"DROP SCHEMA IF EXISTS {schema_name} CASCADE")
+        run_migrations(pg0_db_url, schema=schema_name)
+        yield pg0_db_url, schema_name, _fq
     finally:
-        await conn.close()
+        conn = await asyncpg.connect(pg0_db_url)
+        try:
+            await conn.execute(f"DROP SCHEMA IF EXISTS {schema_name} CASCADE")
+        finally:
+            await conn.close()
 
 
 @pytest.mark.asyncio
 async def test_sequence_sync_rolls_back_with_restore_transaction(backup_test_schema):
-    db_url, schema_name, _fq, _embeddings = backup_test_schema
+    db_url, schema_name, _fq = backup_test_schema
     table = "sequence_rollback_probe"
     conn = await asyncpg.connect(db_url)
     try:
@@ -152,7 +146,7 @@ async def test_sequence_sync_rolls_back_with_restore_transaction(backup_test_sch
 )
 @pytest.mark.asyncio
 async def test_sequence_sync_preserves_exhausted_bounds(backup_test_schema, table, identity_options, restored_edge):
-    db_url, schema_name, _fq, _embeddings = backup_test_schema
+    db_url, schema_name, _fq = backup_test_schema
     conn = await asyncpg.connect(db_url)
     try:
         await conn.execute(
@@ -182,7 +176,7 @@ async def test_sequence_sync_preserves_exhausted_bounds(backup_test_schema, tabl
 async def test_sequence_sync_ignores_explicit_values_outside_sequence_bounds(
     backup_test_schema, table, identity_options, in_range_edge, out_of_range_value, expected_next
 ):
-    db_url, schema_name, _fq, _embeddings = backup_test_schema
+    db_url, schema_name, _fq = backup_test_schema
     conn = await asyncpg.connect(db_url)
     try:
         await conn.execute(
@@ -205,7 +199,7 @@ async def test_sequence_sync_ignores_explicit_values_outside_sequence_bounds(
 
 @pytest.mark.asyncio
 async def test_sequence_sync_leaves_cyclic_sequence_position_unchanged(backup_test_schema):
-    db_url, schema_name, _fq, _embeddings = backup_test_schema
+    db_url, schema_name, _fq = backup_test_schema
     table = "cyclic_sequence_probe"
     conn = await asyncpg.connect(db_url)
     try:
@@ -228,7 +222,7 @@ async def test_sequence_sync_leaves_cyclic_sequence_position_unchanged(backup_te
 
 @pytest.mark.asyncio
 async def test_sequence_sync_ignores_manually_owned_non_generating_sequence(backup_test_schema):
-    db_url, schema_name, _fq, _embeddings = backup_test_schema
+    db_url, schema_name, _fq = backup_test_schema
     table = "manual_sequence_owner"
     sequence = "manual_sequence_owner_seq"
     conn = await asyncpg.connect(db_url)
@@ -255,7 +249,7 @@ async def test_backup_tables_covers_entire_schema(backup_test_schema):
     backed up. This guard fails whenever a migration adds a table without adding
     it to BACKUP_TABLES, forcing a conscious decision instead of silent dataloss.
     """
-    db_url, schema_name, _fq, _embeddings = backup_test_schema
+    db_url, schema_name, _fq = backup_test_schema
 
     conn = await asyncpg.connect(db_url)
     try:
@@ -289,9 +283,52 @@ async def test_backup_tables_covers_entire_schema(backup_test_schema):
 
 
 @pytest.mark.asyncio
+async def test_backup_restore_roundtrips_dream_data_and_guards_legacy_archive(backup_test_schema, tmp_path):
+    db_url, schema_name, fq = backup_test_schema
+    bank_id = "dream-backup"
+    conn = await asyncpg.connect(db_url)
+    try:
+        await conn.execute(f"INSERT INTO {fq('banks')} (bank_id) VALUES ($1)", bank_id)
+        run_id = await conn.fetchval(f"INSERT INTO {fq('dream_runs')} (bank_id) VALUES ($1) RETURNING id", bank_id)
+        await conn.execute(
+            f"""INSERT INTO {fq("dream_proposals")}
+                   (bank_id, run_id, action_type, rationale, proposal_fingerprint, expires_at)
+                VALUES ($1, $2, 'PROMOTE_SKILL', 'example', 'fingerprint', now())""",
+            bank_id,
+            run_id,
+        )
+        await conn.execute(
+            f"""INSERT INTO {fq("managed_skills")}
+                   (bank_id, slug, title, trigger_description, content_markdown, project_id)
+                VALUES ($1, 'example', 'Example', 'Use this skill', '# Example', 'sample-project')""",
+            bank_id,
+        )
+        complete = tmp_path / "complete.zip"
+        manifest = await _backup(db_url, complete, schema_name)
+        assert all(manifest["tables"][table]["rows"] == 1 for table in admin_cli.DREAM_BACKUP_TABLES)
+
+        legacy = tmp_path / "legacy.zip"
+        legacy_tables = [table for table in BACKUP_TABLES if table not in admin_cli.DREAM_BACKUP_TABLES]
+        await _backup(db_url, legacy, schema_name, backup_tables=legacy_tables)
+        with pytest.raises(ValueError, match="restore would delete existing rows"):
+            await _restore(db_url, legacy, schema_name)
+        assert await conn.fetchval(f"SELECT id FROM {fq('dream_runs')}") == run_id
+
+        await _restore(db_url, legacy, schema_name, allow_missing_dream=True)
+        assert not await conn.fetchval(f"SELECT EXISTS (SELECT 1 FROM {fq('dream_runs')})")
+
+        await _restore(db_url, complete, schema_name)
+        assert await conn.fetchval(f"SELECT id FROM {fq('dream_runs')}") == run_id
+        assert await conn.fetchval(f"SELECT run_id FROM {fq('dream_proposals')}") == run_id
+        assert await conn.fetchval(f"SELECT project_id FROM {fq('managed_skills')}") == "sample-project"
+    finally:
+        await conn.close()
+
+
+@pytest.mark.asyncio
 async def test_backup_restore_roundtrip(backup_test_schema):
     """Test that backup and restore preserves all data correctly."""
-    db_url, schema_name, _fq, embeddings = backup_test_schema
+    db_url, schema_name, _fq = backup_test_schema
     bank_id = f"test-backup-{uuid.uuid4().hex[:8]}"
     conn = await asyncpg.connect(db_url)
 
@@ -303,9 +340,7 @@ async def test_backup_restore_roundtrip(backup_test_schema):
         )
 
         # Create some test memory units with embeddings
-        # Convert embedding list to pgvector format string
-        embedding_list = (await embeddings.encode(["Test content about Alice"]))[0]
-        embedding_str = "[" + ",".join(str(x) for x in embedding_list) + "]"
+        embedding_str = "[" + ",".join(["1"] + ["0"] * 383) + "]"
         for text in [
             "Alice is a software engineer who loves Python.",
             "Bob works with Alice on the backend team.",
@@ -467,7 +502,7 @@ async def test_backup_restore_roundtrip(backup_test_schema):
 @pytest.mark.memory_backend_incompatible
 async def test_backup_restore_preserves_all_column_types(backup_test_schema):
     """Test that all column types are preserved: vectors, UUIDs, timestamps, JSONB."""
-    db_url, schema_name, _fq, embeddings = backup_test_schema
+    db_url, schema_name, _fq = backup_test_schema
     bank_id = f"test-types-{uuid.uuid4().hex[:8]}"
     conn = await asyncpg.connect(db_url)
 
@@ -479,9 +514,7 @@ async def test_backup_restore_preserves_all_column_types(backup_test_schema):
         )
 
         # Create a memory unit with all column types
-        # Convert embedding list to pgvector format string
-        embedding_list = (await embeddings.encode(["John Smith engineer"]))[0]
-        embedding_str = "[" + ",".join(str(x) for x in embedding_list) + "]"
+        embedding_str = "[" + ",".join(["1"] + ["0"] * 383) + "]"
         await conn.execute(
             f"""INSERT INTO {_fq("memory_units")}
                 (bank_id, text, fact_type, embedding, event_date, metadata)
@@ -601,7 +634,7 @@ async def test_restore_ignores_backup_columns_the_target_dropped(backup_test_sch
     trailing real columns) and fail the assertions below rather than silently
     landing data in the wrong column.
     """
-    db_url, schema_name, _fq, _embeddings = backup_test_schema
+    db_url, schema_name, _fq = backup_test_schema
     bank_id = f"drop-col-{uuid.uuid4().hex[:8]}"
     doc_id = f"doc-{uuid.uuid4().hex[:8]}"
     conn = await asyncpg.connect(db_url)
@@ -665,7 +698,7 @@ async def test_restore_ignores_backup_columns_the_target_dropped(backup_test_sch
 @pytest.mark.asyncio
 async def test_restore_rejects_incompatible_column_type_before_truncating(backup_test_schema):
     """A column present in both schemas but with a different type must fail preflight."""
-    db_url, schema_name, _fq, _embeddings = backup_test_schema
+    db_url, schema_name, _fq = backup_test_schema
     conn = await asyncpg.connect(db_url)
     try:
         await conn.execute(f"ALTER TABLE {_fq('documents')} ADD COLUMN drift_col INTEGER")
@@ -708,7 +741,7 @@ async def test_restore_succeeds_when_target_has_additional_nullable_column(backu
     Binary COPY without an explicit column list would fail this with a field-count
     error; pinning the source column list is what lets these restores succeed.
     """
-    db_url, schema_name, _fq, _embeddings = backup_test_schema
+    db_url, schema_name, _fq = backup_test_schema
     conn = await asyncpg.connect(db_url)
     try:
         await conn.execute(f"INSERT INTO {_fq('banks')} (bank_id) VALUES ('roundtrip-bank')")
@@ -752,7 +785,7 @@ async def test_backup_restore_includes_extension_table(backup_test_schema):
     — must back it up AND restore it, so restore's ``TRUNCATE ... CASCADE`` can't
     silently drop it.
     """
-    db_url, schema_name, _fq, _embeddings = backup_test_schema
+    db_url, schema_name, _fq = backup_test_schema
     extra = "ext_audit_receipts"
     effective = [*BACKUP_TABLES, extra]
 

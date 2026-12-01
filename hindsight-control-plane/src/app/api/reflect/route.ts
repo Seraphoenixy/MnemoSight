@@ -38,7 +38,9 @@ export async function POST(request: NextRequest) {
     reflect_search_mental_models_max_tokens,
   } = body;
 
-  const requestBody: any = {
+  const requestBody: NonNullable<Parameters<typeof sdk.reflect>[0]["body"]> & {
+    reasoning_effort?: string;
+  } = {
     query,
     budget: budget || (thinking_budget ? "mid" : "low"),
     tags,
@@ -58,7 +60,7 @@ export async function POST(request: NextRequest) {
   };
 
   // Add include options if specified
-  const includeOptions: any = {};
+  const includeOptions: NonNullable<typeof requestBody.include> = {};
   if (include_facts) {
     includeOptions.facts = {};
   }

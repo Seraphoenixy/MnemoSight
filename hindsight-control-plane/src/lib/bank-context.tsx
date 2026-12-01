@@ -2,7 +2,7 @@
 
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
-import { client } from "./api";
+import { client, type BankListItem } from "./api";
 import { shouldDeferDataplaneFetch } from "./base-path";
 
 /** Banks are fetched a page at a time; the selector pages as it is scrolled. */
@@ -48,7 +48,7 @@ interface BankContextType {
 
 const BankContext = createContext<BankContextType | undefined>(undefined);
 
-function toBankInfo(bank: any): BankInfo {
+function toBankInfo(bank: BankListItem): BankInfo {
   return {
     bank_id: bank.bank_id,
     name: bank.name ?? null,

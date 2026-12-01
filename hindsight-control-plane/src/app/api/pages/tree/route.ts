@@ -1,25 +1,18 @@
+import { fetchDataplane } from "@/lib/dataplane-fetch";
 import { NextRequest, NextResponse } from "next/server";
-import { localizeApiErrorPayload } from "@/lib/i18n/api-errors";
-import { dataplaneBankUrl, getDataplaneHeaders } from "@/lib/hindsight-client";
+import { localizeApiErrorPayload, missingQueryParam } from "@/lib/i18n/api-errors";
+import { dataplaneBankUrl } from "@/lib/hindsight-client";
 import { appendTagFilter, readTagFilter } from "@/lib/tag-filter-params";
 
 export async function GET(request: NextRequest) {
   try {
     const bankId = request.nextUrl.searchParams.get("bank_id");
     if (!bankId) {
-      return NextResponse.json(
-        localizeApiErrorPayload(request, {
-          error: "bank_id is required",
-          errorKey: "api.errors.validation.bankIdRequired",
-        }),
-        { status: 400 }
-      );
+      return missingQueryParam(request, "bank_id");
     }
     const query = new URLSearchParams();
     appendTagFilter(query, readTagFilter(request.nextUrl.searchParams));
-    const response = await fetch(dataplaneBankUrl(bankId, `/pages/tree?${query}`), {
-      headers: getDataplaneHeaders(),
-    });
+    const response = await fetchDataplane(dataplaneBankUrl(bankId, `/pages/tree?${query}`));
     if (!response.ok) {
       const error = await response.json().catch(() => ({ detail: response.statusText }));
       return NextResponse.json(error, { status: response.status });

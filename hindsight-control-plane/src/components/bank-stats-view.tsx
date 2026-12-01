@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
 import { useTranslations } from "next-intl";
 import Link from "next/link";
 import { useBank } from "@/lib/bank-context";
@@ -8,7 +8,7 @@ import { bankRoute } from "@/lib/bank-url";
 import { formatBytes } from "@/lib/knowledge-banks";
 import { Hint } from "@/components/form-layout";
 import { useFeatures } from "@/lib/features-context";
-import { client, MentalModel } from "@/lib/api";
+import { client, type BankStats, type MentalModel } from "@/lib/api";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import {
   Database,
@@ -54,38 +54,6 @@ import {
   CartesianGrid,
 } from "recharts";
 import type { TooltipContentProps } from "recharts";
-
-export interface BankStats {
-  bank_id: string;
-  total_nodes: number;
-  total_links: number;
-  total_documents: number;
-  nodes_by_fact_type: {
-    world?: number;
-    experience?: number;
-    opinion?: number;
-  };
-  links_by_link_type: {
-    temporal?: number;
-    semantic?: number;
-    entity?: number;
-    caused_by?: number;
-    causes?: number;
-    enables?: number;
-    prevents?: number;
-  };
-  pending_operations: number;
-  failed_operations: number;
-  operations_by_status?: Record<string, number>;
-  last_consolidated_at: string | null;
-  /** Last time a memory was stored, edited or consolidated. Null on an empty bank. */
-  last_memory_write_at: string | null;
-  pending_consolidation: number;
-  failed_consolidation: number;
-  total_observations: number;
-  storage_bytes?: number;
-  storage_by_category?: Record<string, number>;
-}
 
 /** What the mental-models card reads: the per-model staleness answer, nothing else.
  * It also took the two refresh timestamps back when it derived staleness itself. */
@@ -1297,7 +1265,7 @@ export function BankStatsView() {
   const [mentalModels, setMentalModels] = useState<MentalModelSummary[]>([]);
   const [loading, setLoading] = useState(false);
 
-  const loadData = async () => {
+  const loadData = useCallback(async () => {
     if (!currentBank) return;
 
     setLoading(true);
@@ -1309,14 +1277,14 @@ export function BankStatsView() {
         // reflect payloads off the wire.
         client.listAllMentalModels(currentBank, { detail: "metadata" }),
       ]);
-      setStats(statsData as BankStats);
+      setStats(statsData);
       setMentalModels(mentalModelsData);
     } catch (error) {
       console.error("Error loading bank stats:", error);
     } finally {
       setLoading(false);
     }
-  };
+  }, [currentBank]);
 
   useEffect(() => {
     if (currentBank) {
@@ -1324,7 +1292,7 @@ export function BankStatsView() {
       const interval = setInterval(loadData, 5000);
       return () => clearInterval(interval);
     }
-  }, [currentBank]);
+  }, [currentBank, loadData]);
 
   if (loading && !stats) {
     return (

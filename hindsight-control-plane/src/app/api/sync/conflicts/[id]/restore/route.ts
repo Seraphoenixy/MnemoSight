@@ -1,5 +1,6 @@
+import { fetchDataplane } from "@/lib/dataplane-fetch";
 import { NextRequest, NextResponse } from "next/server";
-import { DATAPLANE_URL, getDataplaneHeaders } from "@/lib/hindsight-client";
+import { DATAPLANE_URL } from "@/lib/hindsight-client";
 
 export async function POST(request: NextRequest, context: { params: Promise<{ id: string }> }) {
   const { id } = await context.params;
@@ -7,11 +8,11 @@ export async function POST(request: NextRequest, context: { params: Promise<{ id
   if (body === null) {
     return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
   }
-  const response = await fetch(
+  const response = await fetchDataplane(
     `${DATAPLANE_URL}/v1/default/sync/conflicts/${encodeURIComponent(id)}/restore`,
     {
       method: "POST",
-      headers: getDataplaneHeaders({ "Content-Type": "application/json" }),
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
     }
   );

@@ -63,8 +63,6 @@ describe("shared project identity", () => {
       id: "找工作",
       name: "找工作",
     });
-    expect(resolveProjectScope(join("/work", "项目 A:v2,test")).id).toBe(
-      "项目%20a%3Av2%2Ctest"
-    );
+    expect(resolveProjectScope(join("/work", "项目 A:v2,test")).id).toBe("项目%20a%3Av2%2Ctest");
   });
 });

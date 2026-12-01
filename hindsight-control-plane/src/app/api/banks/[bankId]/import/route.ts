@@ -1,6 +1,7 @@
+import { fetchDataplane } from "@/lib/dataplane-fetch";
 import { NextRequest, NextResponse } from "next/server";
 import { localizeApiErrorPayload } from "@/lib/i18n/api-errors";
-import { dataplaneBankUrl, getDataplaneHeaders } from "@/lib/hindsight-client";
+import { dataplaneBankUrl } from "@/lib/hindsight-client";
 
 export async function POST(
   request: NextRequest,
@@ -13,9 +14,9 @@ export async function POST(
 
     // Direct fetch since the SDK doesn't have this operation yet
     const url = dataplaneBankUrl(bankId, `/import${dryRun ? "?dry_run=true" : ""}`);
-    const response = await fetch(url, {
+    const response = await fetchDataplane(url, {
       method: "POST",
-      headers: getDataplaneHeaders({ "Content-Type": "application/json" }),
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
     });
 

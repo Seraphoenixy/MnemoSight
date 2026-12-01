@@ -13,8 +13,8 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useLocale, useTranslations } from "next-intl";
 import { X } from "lucide-react";
-import { client } from "@/lib/api";
-import { useBank, type BankInfo } from "@/lib/bank-context";
+import { client, type BankListItem } from "@/lib/api";
+import { useBank } from "@/lib/bank-context";
 import { withBasePath } from "@/lib/base-path";
 import { resolveHarnessLogo } from "@/lib/harness-logo";
 import {
@@ -50,8 +50,6 @@ const SLIDE_MS = 7000;
 
 // Hindsight palette (globals.css): navy page, brand blue → teal.
 const NAVY = "#080C17";
-const INK_MUTED = "rgba(220,232,255,0.62)";
-const BLUE = "#5BB0FF";
 // logo.png is the mark (x 0–185) followed by the wordmark, 139px tall.
 const LOGO_SRC = "/logo.png";
 const MARK_W = 185;
@@ -73,8 +71,8 @@ async function inPool<T, R>(items: T[], fn: (item: T) => Promise<R>): Promise<R[
   return out;
 }
 
-async function listAllBanks(): Promise<BankInfo[]> {
-  const banks: BankInfo[] = [];
+async function listAllBanks(): Promise<BankListItem[]> {
+  const banks: BankListItem[] = [];
   for (let offset = 0; ; offset += 100) {
     const r = await client.listBanks({ limit: 100, offset });
     banks.push(...r.banks);
@@ -88,7 +86,7 @@ async function loadWrapped(): Promise<{ stats: WrappedStats; complete: boolean }
   const startDate = start.toISOString();
   // A bank that never had a fact, or was last written before the year, has nothing to add.
   const banks = (await listAllBanks()).filter(
-    (b) => b.fact_count > 0 && (!b.last_write_at || b.last_write_at >= startDate)
+    (b) => (b.fact_count ?? 0) > 0 && (!b.last_write_at || b.last_write_at >= startDate)
   );
   // One bank deleted meanwhile, or refused to this caller, must not blank the whole story.
   const years = await inPool(banks, (b) =>
@@ -676,4 +674,3 @@ function WrappedStory({
     </div>
   );
 }
-

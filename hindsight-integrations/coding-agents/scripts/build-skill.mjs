@@ -177,7 +177,9 @@ export function build() {
   const readme = readFileSync(readmePath, "utf8").replace(/\r\n/g, "\n");
   const marked = markedRegions(readme);
   return Object.entries(SKILLS).map(([key, { name, head: headFile }]) => {
-    const head = readFileSync(join(pkgRoot, "skill-src", headFile), "utf8").replace(/\r\n/g, "\n").trimEnd();
+    const head = readFileSync(join(pkgRoot, "skill-src", headFile), "utf8")
+      .replace(/\r\n/g, "\n")
+      .trimEnd();
     const marker =
       `<!-- GENERATED from README.md (its skill:begin regions) + skill-src/${headFile}.\n` +
       "     Edit those, then run: npm run skill:build -->";
@@ -199,7 +201,8 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   const files = build();
   if (process.argv.includes("--check")) {
     const stale = files.filter(
-      (f) => !existsSync(f.path) || readFileSync(f.path, "utf8").replace(/\r\n/g, "\n") !== f.content
+      (f) =>
+        !existsSync(f.path) || readFileSync(f.path, "utf8").replace(/\r\n/g, "\n") !== f.content
     );
     if (stale.length) {
       console.error(

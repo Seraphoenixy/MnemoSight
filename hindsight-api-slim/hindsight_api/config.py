@@ -4,7 +4,6 @@ Centralized configuration for Hindsight API.
 All environment variables and their defaults are defined here.
 """
 
-import importlib.util
 import json
 import logging
 import os
@@ -52,6 +51,41 @@ def load_dotenv_for_entrypoint() -> None:
     """
     load_dotenv(find_dotenv(usecwd=True), override=True)
     clear_config_cache()
+
+
+def get_explicit_database_url() -> str | None:
+    """Read the operator's database selection without falling back to embedded PostgreSQL."""
+    return os.getenv(ENV_DATABASE_URL) or None
+
+
+def managed_llama_hf_endpoint() -> str:
+    return (os.getenv("HINDSIGHT_API_HF_ENDPOINT") or os.getenv("HF_ENDPOINT") or "https://hf-mirror.com").rstrip("/")
+
+
+def managed_llama_directory(*, models: bool = False) -> str | None:
+    if models:
+        return os.getenv("HINDSIGHT_API_LLAMACPP_MODELS_DIR") or None
+    return os.getenv("HINDSIGHT_API_LLAMACPP_DIR") or None
+
+
+def managed_llama_no_auto_download() -> bool:
+    return os.getenv("HINDSIGHT_API_LLAMACPP_NO_AUTO_DOWNLOAD", "").strip().lower() in ("1", "true", "yes", "on")
+
+
+def managed_llama_auto_install() -> bool:
+    return os.getenv("HINDSIGHT_API_LLAMACPP_AUTO_INSTALL", "true").lower() in ("1", "true", "yes")
+
+
+def managed_llama_backend() -> str:
+    return os.getenv("HINDSIGHT_API_LLAMACPP_BACKEND", "auto")
+
+
+def managed_llama_idle_timeout() -> float:
+    raw = os.getenv("HINDSIGHT_API_LLAMACPP_IDLE_TIMEOUT_SECONDS", "300").strip()
+    try:
+        return max(0.0, float(raw))
+    except ValueError:
+        return 300.0
 
 
 class ConfigFieldAccessError(AttributeError):
@@ -583,31 +617,12 @@ EMBEDDINGS_SIDE_PASSAGE = "PASSAGE"
 # HINDSIGHT_API_KB_TEXT_EMBEDDINGS_<X> for any HINDSIGHT_API_EMBEDDINGS_<X>.
 EMBEDDINGS_SIDE_KB_TEXT = "KB_TEXT"
 _ENV_EMBEDDINGS_PREFIX = "HINDSIGHT_API_EMBEDDINGS_"
-# Provider-agnostic asymmetric prefixes: applied client-side by every provider that
-# is plain text-in/vector-out (tei, litellm, litellm-sdk, openai-compatible). Providers
-# with a native asymmetry mechanism (local, zeroentropy) ignore them; onnx has its own
-# pair below because its defaults are non-empty.
+# Plain-text providers, including managed llama.cpp, apply these prefixes.
+# ZeroEntropy and NVIDIA send their native input types instead.
 ENV_EMBEDDINGS_QUERY_PREFIX = "HINDSIGHT_API_EMBEDDINGS_QUERY_PREFIX"
 ENV_EMBEDDINGS_PASSAGE_PREFIX = "HINDSIGHT_API_EMBEDDINGS_PASSAGE_PREFIX"
 ENV_EMBEDDINGS_LOCAL_MODEL = "HINDSIGHT_API_EMBEDDINGS_LOCAL_MODEL"
 ENV_EMBEDDINGS_LOCAL_FORCE_CPU = "HINDSIGHT_API_EMBEDDINGS_LOCAL_FORCE_CPU"
-ENV_EMBEDDINGS_LOCAL_TRUST_REMOTE_CODE = "HINDSIGHT_API_EMBEDDINGS_LOCAL_TRUST_REMOTE_CODE"
-ENV_EMBEDDINGS_LOCAL_MAX_CONCURRENT = "HINDSIGHT_API_EMBEDDINGS_LOCAL_MAX_CONCURRENT"
-ENV_EMBEDDINGS_ONNX_MODEL_ID = "HINDSIGHT_API_EMBEDDINGS_ONNX_MODEL_ID"
-ENV_EMBEDDINGS_ONNX_MODEL_PATH = "HINDSIGHT_API_EMBEDDINGS_ONNX_MODEL_PATH"
-ENV_EMBEDDINGS_ONNX_TOKENIZER_NAME_OR_PATH = "HINDSIGHT_API_EMBEDDINGS_ONNX_TOKENIZER_NAME_OR_PATH"
-ENV_EMBEDDINGS_ONNX_FILE = "HINDSIGHT_API_EMBEDDINGS_ONNX_FILE"
-ENV_EMBEDDINGS_ONNX_DIMENSIONS = "HINDSIGHT_API_EMBEDDINGS_ONNX_DIMENSIONS"
-ENV_EMBEDDINGS_ONNX_MAX_TOKENS = "HINDSIGHT_API_EMBEDDINGS_ONNX_MAX_TOKENS"
-ENV_EMBEDDINGS_ONNX_POOLING = "HINDSIGHT_API_EMBEDDINGS_ONNX_POOLING"
-ENV_EMBEDDINGS_ONNX_NORMALIZE = "HINDSIGHT_API_EMBEDDINGS_ONNX_NORMALIZE"
-ENV_EMBEDDINGS_ONNX_QUERY_PREFIX = "HINDSIGHT_API_EMBEDDINGS_ONNX_QUERY_PREFIX"
-ENV_EMBEDDINGS_ONNX_PASSAGE_PREFIX = "HINDSIGHT_API_EMBEDDINGS_ONNX_PASSAGE_PREFIX"
-ENV_EMBEDDINGS_ONNX_OUTPUT_NAME = "HINDSIGHT_API_EMBEDDINGS_ONNX_OUTPUT_NAME"
-ENV_EMBEDDINGS_ONNX_BATCH_SIZE = "HINDSIGHT_API_EMBEDDINGS_ONNX_BATCH_SIZE"
-ENV_EMBEDDINGS_ONNX_CPU_MEM_ARENA = "HINDSIGHT_API_EMBEDDINGS_ONNX_CPU_MEM_ARENA"
-ENV_EMBEDDINGS_ONNX_DEVICE = "HINDSIGHT_API_EMBEDDINGS_ONNX_DEVICE"
-ENV_EMBEDDINGS_ONNX_CUDA_DEVICE_ID = "HINDSIGHT_API_EMBEDDINGS_ONNX_CUDA_DEVICE_ID"
 ENV_EMBEDDINGS_TEI_URL = "HINDSIGHT_API_EMBEDDINGS_TEI_URL"
 ENV_EMBEDDINGS_TEI_BATCH_SIZE = "HINDSIGHT_API_EMBEDDINGS_TEI_BATCH_SIZE"
 ENV_EMBEDDINGS_OPENAI_API_KEY = "HINDSIGHT_API_EMBEDDINGS_OPENAI_API_KEY"
@@ -704,20 +719,11 @@ ENV_RERANKER_LITELLM_MAX_TOKENS_PER_DOC = "HINDSIGHT_API_RERANKER_LITELLM_MAX_TO
 ENV_RERANKER_MAX_TOKENS_PER_CANDIDATE = "HINDSIGHT_API_RERANKER_MAX_TOKENS_PER_CANDIDATE"
 
 # LiteLLM SDK configuration (direct API access, no proxy needed)
-ENV_EMBEDDINGS_LITELLM_SDK_API_KEY = "HINDSIGHT_API_EMBEDDINGS_LITELLM_SDK_API_KEY"
-ENV_EMBEDDINGS_LITELLM_SDK_MODEL = "HINDSIGHT_API_EMBEDDINGS_LITELLM_SDK_MODEL"
-ENV_EMBEDDINGS_LITELLM_SDK_MODEL_ID = "HINDSIGHT_API_EMBEDDINGS_LITELLM_SDK_MODEL_ID"
-ENV_EMBEDDINGS_LITELLM_SDK_API_BASE = "HINDSIGHT_API_EMBEDDINGS_LITELLM_SDK_API_BASE"
-ENV_EMBEDDINGS_LITELLM_SDK_OUTPUT_DIMENSIONS = "HINDSIGHT_API_EMBEDDINGS_LITELLM_SDK_OUTPUT_DIMENSIONS"
-ENV_EMBEDDINGS_LITELLM_SDK_ENCODING_FORMAT = "HINDSIGHT_API_EMBEDDINGS_LITELLM_SDK_ENCODING_FORMAT"
 # Provider-agnostic per-input truncation cap (tokens, see ENV_TOKENIZER_ENCODING).
 ENV_EMBEDDINGS_MAX_INPUT_TOKENS = "HINDSIGHT_API_EMBEDDINGS_MAX_INPUT_TOKENS"
 # Deprecated alias kept so existing deployments keep working; folded into
 # ENV_EMBEDDINGS_MAX_INPUT_TOKENS (the generic name) at load time.
 ENV_EMBEDDINGS_LITELLM_SDK_MAX_INPUT_TOKENS = "HINDSIGHT_API_EMBEDDINGS_LITELLM_SDK_MAX_INPUT_TOKENS"
-ENV_RERANKER_LITELLM_SDK_API_KEY = "HINDSIGHT_API_RERANKER_LITELLM_SDK_API_KEY"
-ENV_RERANKER_LITELLM_SDK_MODEL = "HINDSIGHT_API_RERANKER_LITELLM_SDK_MODEL"
-ENV_RERANKER_LITELLM_SDK_API_BASE = "HINDSIGHT_API_RERANKER_LITELLM_SDK_API_BASE"
 
 # Deprecated: Legacy shared LiteLLM config (for backward compatibility)
 ENV_LITELLM_API_BASE = "HINDSIGHT_API_LITELLM_API_BASE"
@@ -728,10 +734,6 @@ ENV_RERANKER_SEND_BANK_AS_HEADER = "HINDSIGHT_API_RERANKER_SEND_BANK_AS_HEADER"
 ENV_RERANKER_LOCAL_MODEL = "HINDSIGHT_API_RERANKER_LOCAL_MODEL"
 ENV_RERANKER_LOCAL_FORCE_CPU = "HINDSIGHT_API_RERANKER_LOCAL_FORCE_CPU"
 ENV_RERANKER_LOCAL_MAX_CONCURRENT = "HINDSIGHT_API_RERANKER_LOCAL_MAX_CONCURRENT"
-ENV_RERANKER_LOCAL_TRUST_REMOTE_CODE = "HINDSIGHT_API_RERANKER_LOCAL_TRUST_REMOTE_CODE"
-ENV_RERANKER_LOCAL_FP16 = "HINDSIGHT_API_RERANKER_LOCAL_FP16"
-ENV_RERANKER_LOCAL_BUCKET_BATCHING = "HINDSIGHT_API_RERANKER_LOCAL_BUCKET_BATCHING"
-ENV_RERANKER_LOCAL_BATCH_SIZE = "HINDSIGHT_API_RERANKER_LOCAL_BATCH_SIZE"
 ENV_RERANKER_LOCAL_TIMEOUT = "HINDSIGHT_API_RERANKER_LOCAL_TIMEOUT"
 ENV_RERANKER_TEI_URL = "HINDSIGHT_API_RERANKER_TEI_URL"
 ENV_RERANKER_TEI_BATCH_SIZE = "HINDSIGHT_API_RERANKER_TEI_BATCH_SIZE"
@@ -744,7 +746,6 @@ ENV_RERANKER_ZEROENTROPY_TIMEOUT = "HINDSIGHT_API_RERANKER_ZEROENTROPY_TIMEOUT"
 ENV_RERANKER_SILICONFLOW_TIMEOUT = "HINDSIGHT_API_RERANKER_SILICONFLOW_TIMEOUT"
 ENV_RERANKER_ALIBABA_TIMEOUT = "HINDSIGHT_API_RERANKER_ALIBABA_TIMEOUT"
 ENV_RERANKER_LITELLM_TIMEOUT = "HINDSIGHT_API_RERANKER_LITELLM_TIMEOUT"
-ENV_RERANKER_LITELLM_SDK_TIMEOUT = "HINDSIGHT_API_RERANKER_LITELLM_SDK_TIMEOUT"
 ENV_RERANKER_GOOGLE_TIMEOUT = "HINDSIGHT_API_RERANKER_GOOGLE_TIMEOUT"
 ENV_RERANKER_MAX_CANDIDATES = "HINDSIGHT_API_RERANKER_MAX_CANDIDATES"
 # Per-budget override of the reranker candidate cap. 0 (default) = unset → fall back to
@@ -756,10 +757,6 @@ ENV_SEMANTIC_MIN_SIMILARITY = "HINDSIGHT_API_SEMANTIC_MIN_SIMILARITY"
 ENV_GRAPH_SEED_MIN_SIMILARITY = "HINDSIGHT_API_GRAPH_SEED_MIN_SIMILARITY"
 ENV_TEMPORAL_SEMANTIC_MIN_SIMILARITY = "HINDSIGHT_API_TEMPORAL_SEMANTIC_MIN_SIMILARITY"
 ENV_SEMANTIC_LINK_MIN_SIMILARITY = "HINDSIGHT_API_SEMANTIC_LINK_MIN_SIMILARITY"
-ENV_RERANKER_FLASHRANK_MODEL = "HINDSIGHT_API_RERANKER_FLASHRANK_MODEL"
-ENV_RERANKER_FLASHRANK_CACHE_DIR = "HINDSIGHT_API_RERANKER_FLASHRANK_CACHE_DIR"
-ENV_RERANKER_FLASHRANK_CPU_MEM_ARENA = "HINDSIGHT_API_RERANKER_FLASHRANK_CPU_MEM_ARENA"
-ENV_RERANKER_FLASHRANK_BATCH_SIZE = "HINDSIGHT_API_RERANKER_FLASHRANK_BATCH_SIZE"
 
 # ZeroEntropy configuration (reranker only)
 ENV_RERANKER_ZEROENTROPY_API_KEY = "HINDSIGHT_API_RERANKER_ZEROENTROPY_API_KEY"
@@ -1471,25 +1468,10 @@ DEFAULT_LLM_GEMINI_SAFETY_SETTINGS = None  # None = use Gemini default safety se
 DEFAULT_EMBEDDINGS_PROVIDER = "local"
 DEFAULT_EMBEDDINGS_LOCAL_MODEL = "qwen3-0.6b"
 DEFAULT_EMBEDDINGS_LOCAL_FORCE_CPU = False  # Force CPU mode for local embeddings
-DEFAULT_EMBEDDINGS_LOCAL_TRUST_REMOTE_CODE = False  # Security: disabled by default, required for some models
-DEFAULT_EMBEDDINGS_LOCAL_MAX_CONCURRENT = 4  # Threads that run the local model; each keeps its own native pools (#6110)
-DEFAULT_EMBEDDINGS_ONNX_MODEL_ID = "intfloat/multilingual-e5-small"
-DEFAULT_EMBEDDINGS_ONNX_FILE = "onnx/model.onnx"
-DEFAULT_EMBEDDINGS_ONNX_MAX_TOKENS = 512
-DEFAULT_EMBEDDINGS_ONNX_POOLING = "mean"
-DEFAULT_EMBEDDINGS_ONNX_NORMALIZE = True
 # Empty by default: most hosted embedding models are symmetric, so prefixing is opt-in
 # for asymmetric models (E5, embeddinggemma, ...) served behind a plain text-in endpoint.
 DEFAULT_EMBEDDINGS_QUERY_PREFIX = ""
 DEFAULT_EMBEDDINGS_PASSAGE_PREFIX = ""
-DEFAULT_EMBEDDINGS_ONNX_QUERY_PREFIX = "query: "
-DEFAULT_EMBEDDINGS_ONNX_PASSAGE_PREFIX = "passage: "
-# Texts per ONNX forward pass. The provider runs in-process, so this is the only thing
-# bounding the activation tensor a caller can trigger; 32 matches TEI and the reranker.
-DEFAULT_EMBEDDINGS_ONNX_BATCH_SIZE = 32
-DEFAULT_EMBEDDINGS_ONNX_CPU_MEM_ARENA = False  # Disable ONNX CPU memory arena to bound RSS
-DEFAULT_EMBEDDINGS_ONNX_DEVICE = "cpu"
-DEFAULT_EMBEDDINGS_ONNX_CUDA_DEVICE_ID = 0
 DEFAULT_EMBEDDINGS_OPENAI_MODEL = "text-embedding-3-small"
 DEFAULT_EMBEDDINGS_OPENAI_BATCH_SIZE = 100
 # Texts per TEI /embed request, and the unit the client fans out over (see
@@ -1536,12 +1518,6 @@ DEFAULT_RERANKER_SEND_BANK_AS_HEADER = False
 DEFAULT_RERANKER_LOCAL_MODEL = "hindsight-ai/hs-rerank-1"
 DEFAULT_RERANKER_LOCAL_FORCE_CPU = False  # Force CPU mode for local reranker
 DEFAULT_RERANKER_LOCAL_MAX_CONCURRENT = 4  # Limit concurrent CPU-bound reranking to prevent thrashing
-DEFAULT_RERANKER_LOCAL_TRUST_REMOTE_CODE = (
-    False  # Security: disabled by default, required for some models like jina-reranker-v2
-)
-DEFAULT_RERANKER_LOCAL_FP16 = False  # FP16 inference: opt-in; faster on CUDA, halves memory on CPU
-DEFAULT_RERANKER_LOCAL_BUCKET_BATCHING = False  # Length-sorted bucket batching: opt-in, 36-54% speedup
-DEFAULT_RERANKER_LOCAL_BATCH_SIZE = 32  # Batch size for local reranker predict() calls
 # Wall-clock ceiling for scoring ONE recall's candidates on an in-process model.
 # Deliberately far above any healthy rerank (the shipped MiniLM scores 300 pairs in
 # well under a second): this is the valve that stops a mis-sized local model from
@@ -1564,7 +1540,6 @@ DEFAULT_RERANKER_NVIDIA_TIMEOUT = 60.0
 DEFAULT_RERANKER_TYPESAFE_TIMEOUT = 60.0
 DEFAULT_RERANKER_ALIBABA_TIMEOUT = 60.0
 DEFAULT_RERANKER_LITELLM_TIMEOUT = 60.0
-DEFAULT_RERANKER_LITELLM_SDK_TIMEOUT = 60.0
 DEFAULT_RERANKER_GOOGLE_TIMEOUT = 60.0
 DEFAULT_RERANKER_MAX_CANDIDATES = 300
 # 0 = unset → the reranker cap falls back to DEFAULT_RERANKER_MAX_CANDIDATES for that budget level.
@@ -1701,24 +1676,6 @@ def _parse_strategy_boosts(raw: str | None) -> dict[str, str]:
         boosts[name] = level
     return boosts
 
-
-DEFAULT_RERANKER_FLASHRANK_MODEL = "ms-marco-MiniLM-L-12-v2"  # Best balance of speed and quality
-DEFAULT_RERANKER_FLASHRANK_CACHE_DIR = None  # Use default cache directory
-DEFAULT_RERANKER_FLASHRANK_CPU_MEM_ARENA = False  # Disable ONNX CPU memory arena to bound RSS
-# Passages per FlashRank forward pass. A single pass allocates attention tensors
-# sized batch * heads * seq^2, so an unbatched rerank of a full candidate pool
-# costs gigabytes and can OOM the container (issue #3355). Matches the local
-# reranker's default batch size.
-DEFAULT_RERANKER_FLASHRANK_BATCH_SIZE = 32
-# ONNX reranker. The model defaults to the local provider's, whose HF repo ships onnx/model.onnx.
-DEFAULT_RERANKER_ONNX_FILE = "onnx/model.onnx"
-DEFAULT_RERANKER_ONNX_MAX_TOKENS = 512
-DEFAULT_RERANKER_ONNX_BATCH_SIZE = 32  # Pairs per forward pass; bounds peak memory like FlashRank's
-DEFAULT_RERANKER_ONNX_THREADS = 0  # Threads per pass; 0 = the native thread cap (OMP_NUM_THREADS)
-# One pass at a time: a pass already spreads over every thread, so a second concurrent
-# one adds contention, not throughput, and the CPU ceiling stays `threads` cores.
-DEFAULT_RERANKER_ONNX_MAX_CONCURRENT = 1
-DEFAULT_RERANKER_ONNX_CPU_MEM_ARENA = False  # Arena never shrinks; off keeps RSS bounded
 
 DEFAULT_EMBEDDINGS_COHERE_MODEL = "embed-english-v3.0"
 DEFAULT_RERANKER_COHERE_MODEL = "rerank-english-v3.0"
@@ -1895,8 +1852,6 @@ DEFAULT_RERANKER_LITELLM_MODEL = "cohere/rerank-english-v3.0"
 DEFAULT_RERANKER_MAX_TOKENS_PER_CANDIDATE: int | None = None
 
 # LiteLLM SDK defaults
-DEFAULT_EMBEDDINGS_LITELLM_SDK_MODEL = "cohere/embed-english-v3.0"
-DEFAULT_EMBEDDINGS_LITELLM_SDK_ENCODING_FORMAT = "float"
 # Per-text input truncation (tokens, see ENV_TOKENIZER_ENCODING), applied to every
 # embeddings provider before the text leaves the process. 8192 is the input limit of
 # essentially every remote embedding model in use (OpenAI text-embedding-3-*, Bedrock
@@ -1905,7 +1860,6 @@ DEFAULT_EMBEDDINGS_LITELLM_SDK_ENCODING_FORMAT = "float"
 # does — which failed the owning task for good (#2501, #4165). Set the env var to the
 # model's real limit if it differs, or to 0 to send text uncapped.
 DEFAULT_EMBEDDINGS_MAX_INPUT_TOKENS: int | None = 8192
-DEFAULT_RERANKER_LITELLM_SDK_MODEL = "cohere/rerank-english-v3.0"
 
 # Vocabulary used for every token count and chunk boundary in the engine. Server-level:
 # these counts back budgets that stand in for a model's context window, and a bank that
@@ -3242,38 +3196,6 @@ def _parse_llm_members(prefix: str) -> list[LLMMemberConfig]:
 
 
 @dataclass
-class OnnxRerankerConfig:
-    """Settings of the ``onnx`` reranker provider, read from ``{prefix}ONNX_*``."""
-
-    model_id: str
-    model_path: str | None
-    tokenizer_name_or_path: str | None
-    file: str
-    max_tokens: int
-    batch_size: int
-    threads: int
-    max_concurrent: int
-    cpu_mem_arena: bool
-    timeout: float
-
-    @classmethod
-    def from_env(cls, base: str) -> "OnnxRerankerConfig":
-        """Read one member's settings; the primary and indexed members differ only in ``base``."""
-        return cls(
-            model_id=_member_str(base, "ONNX_MODEL_ID", DEFAULT_RERANKER_LOCAL_MODEL),
-            model_path=_member_opt_str(base, "ONNX_MODEL_PATH"),
-            tokenizer_name_or_path=_member_opt_str(base, "ONNX_TOKENIZER_NAME_OR_PATH"),
-            file=_member_str(base, "ONNX_FILE", DEFAULT_RERANKER_ONNX_FILE),
-            max_tokens=_member_int(base, "ONNX_MAX_TOKENS", DEFAULT_RERANKER_ONNX_MAX_TOKENS),
-            batch_size=_member_int(base, "ONNX_BATCH_SIZE", DEFAULT_RERANKER_ONNX_BATCH_SIZE),
-            threads=_member_int(base, "ONNX_THREADS", DEFAULT_RERANKER_ONNX_THREADS),
-            max_concurrent=_member_int(base, "ONNX_MAX_CONCURRENT", DEFAULT_RERANKER_ONNX_MAX_CONCURRENT),
-            cpu_mem_arena=_member_bool(base, "ONNX_CPU_MEM_ARENA", DEFAULT_RERANKER_ONNX_CPU_MEM_ARENA),
-            timeout=_member_float(base, "ONNX_TIMEOUT", DEFAULT_RERANKER_LOCAL_TIMEOUT),
-        )
-
-
-@dataclass
 class RerankerMemberConfig:
     """One reranker in the failover chain.
 
@@ -3298,10 +3220,6 @@ class RerankerMemberConfig:
     local_model: str
     local_force_cpu: bool
     local_max_concurrent: int
-    local_trust_remote_code: bool
-    local_fp16: bool
-    local_bucket_batching: bool
-    local_batch_size: int
     local_timeout: float
     # tei
     tei_url: str | None
@@ -3319,22 +3237,12 @@ class RerankerMemberConfig:
     openrouter_model: str
     openrouter_base_url: str
     openrouter_timeout: float
-    # flashrank
-    flashrank_model: str
-    flashrank_cache_dir: str | None
-    flashrank_cpu_mem_arena: bool
-    flashrank_batch_size: int
-    onnx: OnnxRerankerConfig
     # litellm (proxy)
     litellm_api_base: str
     litellm_api_key: str | None
     litellm_model: str
     litellm_timeout: float
     # litellm-sdk
-    litellm_sdk_api_key: str | None
-    litellm_sdk_model: str
-    litellm_sdk_api_base: str | None
-    litellm_sdk_timeout: float
     # zeroentropy
     zeroentropy_api_key: str | None
     zeroentropy_model: str
@@ -3466,14 +3374,6 @@ def _parse_reranker_members() -> list[RerankerMemberConfig]:
                 local_model=_member_str(base, "LOCAL_MODEL", DEFAULT_RERANKER_LOCAL_MODEL),
                 local_force_cpu=_member_bool(base, "LOCAL_FORCE_CPU", DEFAULT_RERANKER_LOCAL_FORCE_CPU),
                 local_max_concurrent=_member_int(base, "LOCAL_MAX_CONCURRENT", DEFAULT_RERANKER_LOCAL_MAX_CONCURRENT),
-                local_trust_remote_code=_member_bool(
-                    base, "LOCAL_TRUST_REMOTE_CODE", DEFAULT_RERANKER_LOCAL_TRUST_REMOTE_CODE
-                ),
-                local_fp16=_member_bool(base, "LOCAL_FP16", DEFAULT_RERANKER_LOCAL_FP16),
-                local_bucket_batching=_member_bool(
-                    base, "LOCAL_BUCKET_BATCHING", DEFAULT_RERANKER_LOCAL_BUCKET_BATCHING
-                ),
-                local_batch_size=_member_int(base, "LOCAL_BATCH_SIZE", DEFAULT_RERANKER_LOCAL_BATCH_SIZE),
                 local_timeout=_member_float(base, "LOCAL_TIMEOUT", DEFAULT_RERANKER_LOCAL_TIMEOUT),
                 tei_url=_member_opt_str(base, "TEI_URL"),
                 tei_batch_size=_member_int(base, "TEI_BATCH_SIZE", DEFAULT_RERANKER_TEI_BATCH_SIZE),
@@ -3490,21 +3390,10 @@ def _parse_reranker_members() -> list[RerankerMemberConfig]:
                 openrouter_model=_member_str(base, "OPENROUTER_MODEL", DEFAULT_RERANKER_OPENROUTER_MODEL),
                 openrouter_base_url=_member_str(base, "OPENROUTER_BASE_URL", DEFAULT_RERANKER_OPENROUTER_BASE_URL),
                 openrouter_timeout=_member_float(base, "OPENROUTER_TIMEOUT", DEFAULT_RERANKER_OPENROUTER_TIMEOUT),
-                flashrank_model=_member_str(base, "FLASHRANK_MODEL", DEFAULT_RERANKER_FLASHRANK_MODEL),
-                flashrank_cache_dir=_member_opt_str(base, "FLASHRANK_CACHE_DIR"),
-                flashrank_cpu_mem_arena=_member_bool(
-                    base, "FLASHRANK_CPU_MEM_ARENA", DEFAULT_RERANKER_FLASHRANK_CPU_MEM_ARENA
-                ),
-                flashrank_batch_size=_member_int(base, "FLASHRANK_BATCH_SIZE", DEFAULT_RERANKER_FLASHRANK_BATCH_SIZE),
-                onnx=OnnxRerankerConfig.from_env(base),
                 litellm_api_base=_member_str(base, "LITELLM_API_BASE", DEFAULT_LITELLM_API_BASE),
                 litellm_api_key=_member_opt_str(base, "LITELLM_API_KEY"),
                 litellm_model=_member_str(base, "LITELLM_MODEL", DEFAULT_RERANKER_LITELLM_MODEL),
                 litellm_timeout=_member_float(base, "LITELLM_TIMEOUT", DEFAULT_RERANKER_LITELLM_TIMEOUT),
-                litellm_sdk_api_key=_member_opt_str(base, "LITELLM_SDK_API_KEY"),
-                litellm_sdk_model=_member_str(base, "LITELLM_SDK_MODEL", DEFAULT_RERANKER_LITELLM_SDK_MODEL),
-                litellm_sdk_api_base=_member_opt_str(base, "LITELLM_SDK_API_BASE"),
-                litellm_sdk_timeout=_member_float(base, "LITELLM_SDK_TIMEOUT", DEFAULT_RERANKER_LITELLM_SDK_TIMEOUT),
                 zeroentropy_api_key=_member_opt_str(base, "ZEROENTROPY_API_KEY"),
                 zeroentropy_model=_member_str(base, "ZEROENTROPY_MODEL", DEFAULT_RERANKER_ZEROENTROPY_MODEL),
                 zeroentropy_base_url=_member_opt_str(base, "ZEROENTROPY_BASE_URL"),
@@ -3918,23 +3807,6 @@ class HindsightConfig:
     embeddings_max_input_tokens: int | None
     embeddings_local_model: str
     embeddings_local_force_cpu: bool
-    embeddings_local_trust_remote_code: bool
-    embeddings_local_max_concurrent: int
-    embeddings_onnx_model_id: str
-    embeddings_onnx_model_path: str | None
-    embeddings_onnx_tokenizer_name_or_path: str | None
-    embeddings_onnx_file: str
-    embeddings_onnx_dimensions: int | None
-    embeddings_onnx_max_tokens: int
-    embeddings_onnx_pooling: str
-    embeddings_onnx_normalize: bool
-    embeddings_onnx_query_prefix: str
-    embeddings_onnx_passage_prefix: str
-    embeddings_onnx_output_name: str | None
-    embeddings_onnx_batch_size: int
-    embeddings_onnx_cpu_mem_arena: bool
-    embeddings_onnx_device: str
-    embeddings_onnx_cuda_device_id: int
     embeddings_tei_url: str | None
     embeddings_openai_api_key: str | None
     embeddings_openai_model: str
@@ -3951,15 +3823,9 @@ class HindsightConfig:
     embeddings_litellm_api_key: str | None
     embeddings_litellm_model: str
     embeddings_litellm_dimensions: int | None
-    embeddings_litellm_sdk_api_key: str | None
-    embeddings_litellm_sdk_model: str
     # Bedrock only: the real invoke target (e.g. an application inference profile
     # ARN) when it differs from the model string LiteLLM uses to pick the payload
     # shape. None means "invoke the configured model".
-    embeddings_litellm_sdk_model_id: str | None
-    embeddings_litellm_sdk_api_base: str | None
-    embeddings_litellm_sdk_output_dimensions: int | None
-    embeddings_litellm_sdk_encoding_format: str | None
     # Gemini/Vertex AI embeddings
     embeddings_gemini_api_key: str | None
     embeddings_gemini_model: str
@@ -3977,10 +3843,6 @@ class HindsightConfig:
     reranker_local_model: str
     reranker_local_force_cpu: bool
     reranker_local_max_concurrent: int
-    reranker_local_trust_remote_code: bool
-    reranker_local_fp16: bool
-    reranker_local_bucket_batching: bool
-    reranker_local_batch_size: int
     reranker_local_timeout: float
     reranker_tei_url: str | None
     reranker_tei_batch_size: int
@@ -4015,10 +3877,6 @@ class HindsightConfig:
     reranker_litellm_api_key: str | None
     reranker_litellm_model: str
     reranker_litellm_timeout: float
-    reranker_litellm_sdk_api_key: str | None
-    reranker_litellm_sdk_model: str
-    reranker_litellm_sdk_api_base: str | None
-    reranker_litellm_sdk_timeout: float
     reranker_zeroentropy_api_key: str | None
     reranker_zeroentropy_model: str
     reranker_zeroentropy_base_url: str | None
@@ -4554,6 +4412,7 @@ class HindsightConfig:
     kb_text_passage_tokens: int = DEFAULT_KB_TEXT_PASSAGE_TOKENS
     kb_ingest_child_bytes: int = DEFAULT_KB_INGEST_CHILD_BYTES
     kb_ingest_memory_budget_mb: int = DEFAULT_KB_INGEST_MEMORY_BUDGET_MB
+    memories_extension: str | None = None
     kb_store_extension: str | None = None
     kb_ingest_strategies: dict | None = None
     kb_ingest_default_strategy: str | None = None
@@ -4782,10 +4641,6 @@ class HindsightConfig:
             local_model=self.reranker_local_model,
             local_force_cpu=self.reranker_local_force_cpu,
             local_max_concurrent=self.reranker_local_max_concurrent,
-            local_trust_remote_code=self.reranker_local_trust_remote_code,
-            local_fp16=self.reranker_local_fp16,
-            local_bucket_batching=self.reranker_local_bucket_batching,
-            local_batch_size=self.reranker_local_batch_size,
             local_timeout=self.reranker_local_timeout,
             tei_url=self.reranker_tei_url,
             tei_batch_size=self.reranker_tei_batch_size,
@@ -4800,28 +4655,12 @@ class HindsightConfig:
             openrouter_model=self.reranker_openrouter_model,
             openrouter_base_url=self.reranker_openrouter_base_url,
             openrouter_timeout=self.reranker_openrouter_timeout,
-            # flashrank has no HindsightConfig fields — it is read from the env directly
-            flashrank_model=os.environ.get(ENV_RERANKER_FLASHRANK_MODEL, DEFAULT_RERANKER_FLASHRANK_MODEL),
-            flashrank_cache_dir=os.environ.get(ENV_RERANKER_FLASHRANK_CACHE_DIR, DEFAULT_RERANKER_FLASHRANK_CACHE_DIR),
-            flashrank_cpu_mem_arena=os.environ.get(
-                ENV_RERANKER_FLASHRANK_CPU_MEM_ARENA, str(DEFAULT_RERANKER_FLASHRANK_CPU_MEM_ARENA)
-            ).lower()
-            in ("true", "1", "yes"),
             # Tolerate a set-but-empty value the way _member_int does — an unset
             # `VAR=` in a compose/env file must fall back, not fail config load.
-            flashrank_batch_size=int(
-                os.environ.get(ENV_RERANKER_FLASHRANK_BATCH_SIZE, "").strip() or DEFAULT_RERANKER_FLASHRANK_BATCH_SIZE
-            ),
-            # onnx, like flashrank, has no HindsightConfig fields — read from the env directly
-            onnx=OnnxRerankerConfig.from_env("HINDSIGHT_API_RERANKER_"),
             litellm_api_base=self.reranker_litellm_api_base,
             litellm_api_key=self.reranker_litellm_api_key,
             litellm_model=self.reranker_litellm_model,
             litellm_timeout=self.reranker_litellm_timeout,
-            litellm_sdk_api_key=self.reranker_litellm_sdk_api_key,
-            litellm_sdk_model=self.reranker_litellm_sdk_model,
-            litellm_sdk_api_base=self.reranker_litellm_sdk_api_base,
-            litellm_sdk_timeout=self.reranker_litellm_sdk_timeout,
             zeroentropy_api_key=self.reranker_zeroentropy_api_key,
             zeroentropy_model=self.reranker_zeroentropy_model,
             zeroentropy_base_url=self.reranker_zeroentropy_base_url,
@@ -5060,25 +4899,6 @@ class HindsightConfig:
             retain_chunk_size_name="HINDSIGHT_API_RETAIN_CHUNK_SIZE",
         )
 
-        # Warn if local ML dependencies are missing when configured.
-        # Don't hard-fail here — the actual ImportError fires at model init time
-        # with a clear message. This early warning catches it before startup proceeds.
-        # The main embeddings provider builds nothing when both sides replace it.
-        main_embeddings = self.embeddings_provider
-        if self.query_embeddings is not None and self.passage_embeddings is not None:
-            main_embeddings = ""
-        # 'local' embeddings/reranker use managed llama-server GGUF (no sentence-transformers needed).
-
-        if main_embeddings == "onnx":
-            if importlib.util.find_spec("onnxruntime") is None or importlib.util.find_spec("transformers") is None:
-                logger.warning(
-                    "ONNX embeddings provider configured, but 'onnxruntime' and/or "
-                    "'transformers' is not installed. The API will fail at model init time. Either:\n"
-                    "  1. Install ONNX deps: pip install hindsight-api-slim[local-onnx]\n"
-                    "  2. Use a different embeddings provider, e.g. HINDSIGHT_API_EMBEDDINGS_PROVIDER=local "
-                    "or openai"
-                )
-
         # Validate that sum of per-operation slot reservations does not exceed max_slots
         total_reserved = sum(self.worker_slot_reservations.values())
         if total_reserved > self.worker_max_slots:
@@ -5100,8 +4920,6 @@ class HindsightConfig:
     def from_env(cls) -> "HindsightConfig":
         """Create configuration from environment variables."""
         config = cls._read_env(os.getenv)
-        # Sides first: when both replace the main embeddings config, its provider never
-        # embeds anything, and validate() skips its dependency checks.
         config.query_embeddings = cls._embeddings_side_from_env(EMBEDDINGS_SIDE_QUERY)
         config.passage_embeddings = cls._embeddings_side_from_env(EMBEDDINGS_SIDE_PASSAGE)
         config.kb_text_embeddings = cls._embeddings_side_from_env(EMBEDDINGS_SIDE_KB_TEXT)
@@ -5115,9 +4933,7 @@ class HindsightConfig:
         The whole config is read again with the side's scoped lookup. Only the embeddings
         fields read through ``getenv`` (see ``_read_env``), so everything else matches the
         main config, and a side goes through the same parsers, validation and legacy-key
-        fallbacks as the main embeddings config — it cannot drift from it. Validated too, so
-        a side switched to `local` or `onnx` gets the missing-dependency check the main
-        config would (a shared condition, like a local reranker, may then warn twice).
+        fallbacks as the main embeddings config.
 
         A side is on as soon as any of its variables is set, even to an empty string: once
         on, an empty value overrides (clears) the main one, e.g. a prefix for one side only.
@@ -5400,61 +5216,6 @@ class HindsightConfig:
                 ENV_EMBEDDINGS_LOCAL_FORCE_CPU, str(DEFAULT_EMBEDDINGS_LOCAL_FORCE_CPU)
             ).lower()
             in ("true", "1"),
-            embeddings_local_trust_remote_code=getenv(
-                ENV_EMBEDDINGS_LOCAL_TRUST_REMOTE_CODE, str(DEFAULT_EMBEDDINGS_LOCAL_TRUST_REMOTE_CODE)
-            ).lower()
-            in ("true", "1"),
-            embeddings_local_max_concurrent=int(
-                getenv(ENV_EMBEDDINGS_LOCAL_MAX_CONCURRENT, str(DEFAULT_EMBEDDINGS_LOCAL_MAX_CONCURRENT))
-            ),
-            embeddings_onnx_model_id=getenv(ENV_EMBEDDINGS_ONNX_MODEL_ID, DEFAULT_EMBEDDINGS_ONNX_MODEL_ID),
-            embeddings_onnx_model_path=getenv(ENV_EMBEDDINGS_ONNX_MODEL_PATH) or None,
-            embeddings_onnx_tokenizer_name_or_path=getenv(ENV_EMBEDDINGS_ONNX_TOKENIZER_NAME_OR_PATH) or None,
-            embeddings_onnx_file=getenv(ENV_EMBEDDINGS_ONNX_FILE, DEFAULT_EMBEDDINGS_ONNX_FILE),
-            embeddings_onnx_dimensions=_parse_optional_positive_int(
-                ENV_EMBEDDINGS_ONNX_DIMENSIONS,
-                getenv(ENV_EMBEDDINGS_ONNX_DIMENSIONS),
-            ),
-            embeddings_onnx_max_tokens=_parse_positive_int(
-                ENV_EMBEDDINGS_ONNX_MAX_TOKENS,
-                getenv(ENV_EMBEDDINGS_ONNX_MAX_TOKENS),
-                DEFAULT_EMBEDDINGS_ONNX_MAX_TOKENS,
-            ),
-            embeddings_onnx_pooling=_parse_optional_choice(
-                ENV_EMBEDDINGS_ONNX_POOLING,
-                getenv(ENV_EMBEDDINGS_ONNX_POOLING),
-                frozenset({"mean", "cls"}),
-            )
-            or DEFAULT_EMBEDDINGS_ONNX_POOLING,
-            embeddings_onnx_normalize=getenv(
-                ENV_EMBEDDINGS_ONNX_NORMALIZE, str(DEFAULT_EMBEDDINGS_ONNX_NORMALIZE)
-            ).lower()
-            in ("true", "1"),
-            embeddings_onnx_query_prefix=getenv(ENV_EMBEDDINGS_ONNX_QUERY_PREFIX, DEFAULT_EMBEDDINGS_ONNX_QUERY_PREFIX),
-            embeddings_onnx_passage_prefix=getenv(
-                ENV_EMBEDDINGS_ONNX_PASSAGE_PREFIX, DEFAULT_EMBEDDINGS_ONNX_PASSAGE_PREFIX
-            ),
-            embeddings_onnx_output_name=getenv(ENV_EMBEDDINGS_ONNX_OUTPUT_NAME) or None,
-            embeddings_onnx_batch_size=_parse_positive_int(
-                ENV_EMBEDDINGS_ONNX_BATCH_SIZE,
-                getenv(ENV_EMBEDDINGS_ONNX_BATCH_SIZE),
-                DEFAULT_EMBEDDINGS_ONNX_BATCH_SIZE,
-            ),
-            embeddings_onnx_cpu_mem_arena=getenv(
-                ENV_EMBEDDINGS_ONNX_CPU_MEM_ARENA, str(DEFAULT_EMBEDDINGS_ONNX_CPU_MEM_ARENA)
-            ).lower()
-            == "true",
-            embeddings_onnx_device=_parse_optional_choice(
-                ENV_EMBEDDINGS_ONNX_DEVICE,
-                getenv(ENV_EMBEDDINGS_ONNX_DEVICE),
-                frozenset({"cpu", "cuda"}),
-            )
-            or DEFAULT_EMBEDDINGS_ONNX_DEVICE,
-            embeddings_onnx_cuda_device_id=_parse_non_negative_int(
-                ENV_EMBEDDINGS_ONNX_CUDA_DEVICE_ID,
-                getenv(ENV_EMBEDDINGS_ONNX_CUDA_DEVICE_ID),
-                DEFAULT_EMBEDDINGS_ONNX_CUDA_DEVICE_ID,
-            ),
             embeddings_tei_url=getenv(ENV_EMBEDDINGS_TEI_URL),
             # Falls back to the shared LLM key, the way every other OpenAI-compatible
             # embeddings provider here does: one key configured once covers both.
@@ -5589,16 +5350,6 @@ class HindsightConfig:
                 getenv(ENV_EMBEDDINGS_LITELLM_DIMENSIONS),
             ),
             # LiteLLM SDK embeddings (direct API access)
-            embeddings_litellm_sdk_api_key=getenv(ENV_EMBEDDINGS_LITELLM_SDK_API_KEY),
-            embeddings_litellm_sdk_model=getenv(ENV_EMBEDDINGS_LITELLM_SDK_MODEL, DEFAULT_EMBEDDINGS_LITELLM_SDK_MODEL),
-            embeddings_litellm_sdk_model_id=getenv(ENV_EMBEDDINGS_LITELLM_SDK_MODEL_ID) or None,
-            embeddings_litellm_sdk_api_base=getenv(ENV_EMBEDDINGS_LITELLM_SDK_API_BASE) or None,
-            embeddings_litellm_sdk_output_dimensions=int(v)
-            if (v := getenv(ENV_EMBEDDINGS_LITELLM_SDK_OUTPUT_DIMENSIONS))
-            else None,
-            embeddings_litellm_sdk_encoding_format=getenv(
-                ENV_EMBEDDINGS_LITELLM_SDK_ENCODING_FORMAT, DEFAULT_EMBEDDINGS_LITELLM_SDK_ENCODING_FORMAT
-            ),
             # Gemini/Vertex AI embeddings (with fallback to LLM keys)
             embeddings_gemini_api_key=getenv(ENV_EMBEDDINGS_GEMINI_API_KEY) or getenv(ENV_LLM_API_KEY),
             embeddings_gemini_model=getenv(ENV_EMBEDDINGS_GEMINI_MODEL, DEFAULT_EMBEDDINGS_GEMINI_MODEL),
@@ -5644,19 +5395,6 @@ class HindsightConfig:
             in ("true", "1"),
             reranker_local_max_concurrent=int(
                 os.getenv(ENV_RERANKER_LOCAL_MAX_CONCURRENT, str(DEFAULT_RERANKER_LOCAL_MAX_CONCURRENT))
-            ),
-            reranker_local_trust_remote_code=os.getenv(
-                ENV_RERANKER_LOCAL_TRUST_REMOTE_CODE, str(DEFAULT_RERANKER_LOCAL_TRUST_REMOTE_CODE)
-            ).lower()
-            in ("true", "1"),
-            reranker_local_fp16=os.getenv(ENV_RERANKER_LOCAL_FP16, str(DEFAULT_RERANKER_LOCAL_FP16)).lower()
-            in ("true", "1"),
-            reranker_local_bucket_batching=os.getenv(
-                ENV_RERANKER_LOCAL_BUCKET_BATCHING, str(DEFAULT_RERANKER_LOCAL_BUCKET_BATCHING)
-            ).lower()
-            in ("true", "1"),
-            reranker_local_batch_size=int(
-                os.getenv(ENV_RERANKER_LOCAL_BATCH_SIZE, str(DEFAULT_RERANKER_LOCAL_BATCH_SIZE))
             ),
             reranker_local_timeout=float(os.getenv(ENV_RERANKER_LOCAL_TIMEOUT, str(DEFAULT_RERANKER_LOCAL_TIMEOUT))),
             reranker_tei_url=os.getenv(ENV_RERANKER_TEI_URL),
@@ -5738,12 +5476,6 @@ class HindsightConfig:
                 os.getenv(ENV_RERANKER_LITELLM_TIMEOUT, str(DEFAULT_RERANKER_LITELLM_TIMEOUT))
             ),
             # LiteLLM SDK reranker (direct API access)
-            reranker_litellm_sdk_api_key=os.getenv(ENV_RERANKER_LITELLM_SDK_API_KEY),
-            reranker_litellm_sdk_model=os.getenv(ENV_RERANKER_LITELLM_SDK_MODEL, DEFAULT_RERANKER_LITELLM_SDK_MODEL),
-            reranker_litellm_sdk_api_base=os.getenv(ENV_RERANKER_LITELLM_SDK_API_BASE) or None,
-            reranker_litellm_sdk_timeout=float(
-                os.getenv(ENV_RERANKER_LITELLM_SDK_TIMEOUT, str(DEFAULT_RERANKER_LITELLM_SDK_TIMEOUT))
-            ),
             # ZeroEntropy reranker
             reranker_zeroentropy_api_key=os.getenv(ENV_RERANKER_ZEROENTROPY_API_KEY),
             reranker_zeroentropy_model=os.getenv(ENV_RERANKER_ZEROENTROPY_MODEL, DEFAULT_RERANKER_ZEROENTROPY_MODEL),
@@ -6117,6 +5849,7 @@ class HindsightConfig:
             kb_ingest_memory_budget_mb=int(
                 os.getenv(ENV_KB_INGEST_MEMORY_BUDGET_MB, str(DEFAULT_KB_INGEST_MEMORY_BUDGET_MB))
             ),
+            memories_extension=getenv("HINDSIGHT_API_MEMORIES_EXTENSION") or None,
             kb_store_extension=os.getenv(ENV_KB_STORE_EXTENSION) or None,
             kb_ingest_strategies=_parse_ingest_strategies(os.getenv(ENV_KB_INGEST_STRATEGIES)),
             kb_ingest_default_strategy=os.getenv(ENV_KB_INGEST_DEFAULT_STRATEGY) or None,

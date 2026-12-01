@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useTranslations } from "next-intl";
+import type { RecallResponse, RecallResult } from "@mnemosight/client";
 import { client } from "@/lib/api";
 import { resolveTemporalWindow } from "@/lib/temporal-window";
 import { useBank } from "@/lib/bank-context";
@@ -105,6 +106,38 @@ const fmtWhenRange = (start: string, end: string | null | undefined): string => 
 const exactScore = (v: number | null | undefined): string | undefined =>
   v === null || v === undefined ? undefined : String(v);
 
+type TraceResult = {
+  node_id: string;
+  id?: string;
+  text: string;
+  score?: number;
+  similarity?: number;
+  rrf_score?: number;
+  rerank_score?: number;
+  score_components?: Record<string, number>;
+};
+type RetrievalMethod = {
+  method_name: string;
+  fact_type?: string | null;
+  results: TraceResult[];
+  duration_seconds: number;
+  metadata?: { constraint?: { start?: string | null; end?: string | null } };
+};
+type RecallTrace = {
+  visits?: { node_id: string; to?: string; weights: { final_weight: number } }[];
+  retrieval_results?: RetrievalMethod[];
+  rrf_merged?: TraceResult[];
+  reranked?: TraceResult[];
+  summary?: { total_duration_seconds: number; total_nodes_visited: number };
+};
+type RecalledObservation = {
+  id: string;
+  text: string;
+  proof_count?: number | null;
+  relevance?: number | null;
+};
+type DebugRecallResponse = RecallResponse & { observations?: RecalledObservation[] | null };
+
 export function SearchDebugView() {
   const t = useTranslations("searchDebug");
   const { currentBank } = useBank();
@@ -135,15 +168,15 @@ export function SearchDebugView() {
   const [optionsOpen, setOptionsOpen] = useState(false);
 
   // Results state
-  const [results, setResults] = useState<any[] | null>(null);
-  const [entities, setEntities] = useState<any[] | null>(null);
+  const [results, setResults] = useState<RecallResult[] | null>(null);
+  const [entities, setEntities] = useState<RecallResponse["entities"]>(null);
   // Keyed by chunk id (`chunk_id -> ChunkData`), which is the shape the API
   // returns — it was typed as an array, which no consumer could index. Only the
   // JSON view reads it: results take their attachments from the fact's own edge,
   // never from the chunk (see attachmentsForResult).
-  const [chunks, setChunks] = useState<Record<string, any> | null>(null);
-  const [observations, setObservations] = useState<any[] | null>(null);
-  const [trace, setTrace] = useState<any | null>(null);
+  const [chunks, setChunks] = useState<RecallResponse["chunks"]>(null);
+  const [observations, setObservations] = useState<RecalledObservation[] | null>(null);
+  const [trace, setTrace] = useState<RecallTrace | null>(null);
   const [loading, setLoading] = useState(false);
   const [viewMode, setViewMode] = useState<ViewMode>("results");
   const [selectedMemoryId, setSelectedMemoryId] = useState<string | null>(null);
@@ -178,7 +211,7 @@ export function SearchDebugView() {
 
   // Trace rows carry the memory id under either key; the dialog fetches the rest
   // itself, so there is nothing to look up in `results` any more.
-  const selectMemoryFromTrace = (traceResult: any) => {
+  const selectMemoryFromTrace = (traceResult: TraceResult) => {
     setSelectedMemoryId(traceResult.id || traceResult.node_id || null);
   };
 
@@ -216,8 +249,8 @@ export function SearchDebugView() {
   // a fact drawn from the prose beside a screenshot would be shown that
   // screenshot as its evidence. A fact the extractor attributed to nothing shows
   // nothing, which is the honest answer.
-  const attachmentsForResult = (result: any): RetainedAttachment[] =>
-    (result?.attachments as RetainedAttachment[] | undefined) ?? [];
+  const attachmentsForResult = (result: RecallResult): RetainedAttachment[] =>
+    result.attachments ?? [];
 
   const runSearch = async () => {
     // Guard here, not just on the button: Enter in the query box calls this
@@ -251,7 +284,7 @@ export function SearchDebugView() {
         .map((t) => t.trim())
         .filter((t) => t.length > 0);
 
-      const requestBody: any = {
+      const requestBody: Parameters<typeof client.recall>[0] = {
         bank_id: currentBank,
         query: query,
         types: factTypes,
@@ -270,13 +303,13 @@ export function SearchDebugView() {
         ...(parsedTags.length > 0 && { tags: parsedTags, tags_match: tagsMatch }),
       };
 
-      const data: any = await client.recall(requestBody);
+      const data: DebugRecallResponse = await client.recall(requestBody);
 
       setResults(data.results || []);
       setEntities(data.entities || null);
       setChunks(data.chunks || null);
       setObservations(data.observations || null);
-      setTrace(data.trace || null);
+      setTrace((data.trace as RecallTrace | null | undefined) ?? null);
       setViewMode("results");
     } catch {
       // Error toast is shown automatically by the API client interceptor
@@ -562,7 +595,7 @@ export function SearchDebugView() {
                     </CardTitle>
                   </CardHeader>
                   <CardContent className="pt-0 space-y-2">
-                    {observations.map((obs: any, idx: number) => (
+                    {observations.map((obs, idx: number) => (
                       <div
                         key={obs.id || idx}
                         className="p-3 bg-background rounded-lg border border-orange-500/20"
@@ -591,8 +624,8 @@ export function SearchDebugView() {
                     </CardContent>
                   </Card>
                 ) : (
-                  results.map((result: any, idx: number) => {
-                    const visit = trace?.visits?.find((v: any) => v.node_id === result.id);
+                  results.map((result, idx: number) => {
+                    const visit = trace?.visits?.find((v) => v.node_id === result.id);
                     const score = visit ? visit.weights.final_weight : result.scores?.final;
 
                     return (
@@ -717,8 +750,8 @@ export function SearchDebugView() {
                 trace.retrieval_results.length > 0 &&
                 (() => {
                   // Group retrieval results by fact type
-                  const factTypeGroups: Record<string, any[]> = {};
-                  trace.retrieval_results.forEach((method: any) => {
+                  const factTypeGroups: Record<string, RetrievalMethod[]> = {};
+                  trace.retrieval_results.forEach((method) => {
                     const ft = method.fact_type || "all";
                     if (!factTypeGroups[ft]) factTypeGroups[ft] = [];
                     factTypeGroups[ft].push(method);
@@ -740,11 +773,11 @@ export function SearchDebugView() {
                           const laneKey = `lane-${factType}`;
                           const isLaneExpanded = expandedSteps.has(laneKey);
                           const totalResults = methods.reduce(
-                            (sum: number, m: any) => sum + (m.results?.length || 0),
+                            (sum: number, m) => sum + (m.results?.length || 0),
                             0
                           );
                           const totalDuration = Math.max(
-                            ...methods.map((m: any) => m.duration_seconds || 0)
+                            ...methods.map((m) => m.duration_seconds || 0)
                           );
 
                           // Color coding for fact types
@@ -804,7 +837,7 @@ export function SearchDebugView() {
                                     </div>
                                     {/* Method summary pills */}
                                     <div className="flex gap-1.5 mt-1">
-                                      {methods.map((m: any, mIdx: number) => (
+                                      {methods.map((m, mIdx: number) => (
                                         <span
                                           key={mIdx}
                                           className="text-[10px] px-2 py-0.5 rounded-full bg-muted text-muted-foreground capitalize"
@@ -843,7 +876,7 @@ export function SearchDebugView() {
                                               : "grid-cols-4"
                                       }`}
                                     >
-                                      {methods.map((method: any, mIdx: number) => {
+                                      {methods.map((method, mIdx: number) => {
                                         const methodKey = `${laneKey}-method-${mIdx}`;
                                         const isMethodExpanded = expandedSteps.has(methodKey);
                                         const methodResults = method.results || [];
@@ -915,7 +948,7 @@ export function SearchDebugView() {
 
                                                 return (
                                                   <div className="mt-2 space-y-1.5 max-h-[300px] overflow-y-auto">
-                                                    {displayResults.map((r: any, rIdx: number) => (
+                                                    {displayResults.map((r, rIdx: number) => (
                                                       <div
                                                         key={rIdx}
                                                         className="p-2 bg-background rounded cursor-pointer hover:bg-muted/50 transition-colors border border-border"
@@ -1053,7 +1086,7 @@ export function SearchDebugView() {
 
                           return (
                             <div className="ml-6 mt-2 space-y-2 border-l-2 border-muted pl-4 max-h-[400px] overflow-y-auto">
-                              {displayResults.map((r: any, rIdx: number) => (
+                              {displayResults.map((r, rIdx: number) => (
                                 <div
                                   key={rIdx}
                                   className="p-3 bg-muted/30 rounded-lg cursor-pointer hover:bg-muted/50 transition-colors"
@@ -1160,7 +1193,7 @@ export function SearchDebugView() {
 
                           return (
                             <div className="ml-6 mt-2 space-y-2 border-l-2 border-muted pl-4 max-h-[400px] overflow-y-auto">
-                              {displayResults.map((r: any, rIdx: number) => {
+                              {displayResults.map((r, rIdx: number) => {
                                 const sc = r.score_components || {};
                                 // The combined score is CE × multiplicative boosts, where each
                                 // boost = 1 + alpha·(signal − 0.5) (neutral 1.0 at signal 0.5).

@@ -604,6 +604,7 @@ export async function runSessionStartHook(
       syncBankSkillsForHarness({
         apiUrl: cfg.apiUrl,
         bankId,
+        projectId: cfg.projectScope?.id,
         harness,
         cwd,
         apiToken: cfg.apiToken,

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
+import { fetchDataplane } from "@/lib/dataplane-fetch";
 import { localizeApiErrorPayload } from "@/lib/i18n/api-errors";
-import { dataplaneBankUrl, getDataplaneHeaders } from "@/lib/hindsight-client";
+import { dataplaneBankUrl } from "@/lib/hindsight-client";
 
 export async function POST(
   request: Request,
@@ -23,15 +24,15 @@ export async function POST(
     // (every caller before it existed) still refreshes in the model's own mode.
     const body = await request.json().catch(() => null);
     const mode = body?.mode === "full" ? "full" : undefined;
-    const response = await fetch(
+    const response = await fetchDataplane(
       dataplaneBankUrl(bankId, `/mental-models/${encodeURIComponent(mentalModelId)}/refresh`),
       mode
         ? {
             method: "POST",
-            headers: getDataplaneHeaders({ "Content-Type": "application/json" }),
+            headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ mode }),
           }
-        : { method: "POST", headers: getDataplaneHeaders() }
+        : { method: "POST" }
     );
 
     if (!response.ok) {

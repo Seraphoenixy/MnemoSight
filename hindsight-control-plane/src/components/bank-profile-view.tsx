@@ -1,11 +1,11 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
 import { useTranslations } from "next-intl";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { useRouter } from "next/navigation";
-import { client } from "@/lib/api";
+import { client, type BankStats } from "@/lib/api";
 import { useBank } from "@/lib/bank-context";
 import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
@@ -55,29 +55,6 @@ interface BankProfile {
   name: string;
   disposition: DispositionTraits;
   mission: string;
-}
-
-interface BankStats {
-  bank_id: string;
-  total_nodes: number;
-  total_links: number;
-  total_documents: number;
-  nodes_by_fact_type: {
-    world?: number;
-    experience?: number;
-    opinion?: number;
-  };
-  links_by_link_type: {
-    temporal?: number;
-    semantic?: number;
-    entity?: number;
-  };
-  pending_operations: number;
-  failed_operations: number;
-  // Consolidation stats
-  last_consolidated_at: string | null;
-  pending_consolidation: number;
-  total_observations: number;
 }
 
 interface Directive {
@@ -158,42 +135,45 @@ export function BankProfileView({ hideReflectFields = false }: { hideReflectFiel
   const [showClearObservationsDialog, setShowClearObservationsDialog] = useState(false);
   const [isClearingObservations, setIsClearingObservations] = useState(false);
 
-  const loadData = async (isPolling = false) => {
-    if (!currentBank) return;
+  const loadData = useCallback(
+    async (isPolling = false) => {
+      if (!currentBank) return;
 
-    // During polling, only refresh read-only profile data to avoid overwriting form edits.
-    // Use ref to get current value (avoids stale closure in setInterval)
-    if (isPolling) {
+      // During polling, only refresh read-only profile data to avoid overwriting form edits.
+      // Use ref to get current value (avoids stale closure in setInterval)
+      if (isPolling) {
+        try {
+          const [statsData, directivesData] = await Promise.all([
+            client.getBankStats(currentBank),
+            // The view lists every directive, so page past the endpoint's cap.
+            client.listAllDirectives(currentBank),
+          ]);
+          setStats(statsData);
+          setDirectives(directivesData);
+        } catch (error) {
+          console.error("Error refreshing stats:", error);
+        }
+        return;
+      }
+
+      setLoading(true);
       try {
-        const [statsData, directivesData] = await Promise.all([
+        const [profileData, statsData, directivesData] = await Promise.all([
+          client.getBankProfile(currentBank),
           client.getBankStats(currentBank),
-          // The view lists every directive, so page past the endpoint's cap.
           client.listAllDirectives(currentBank),
         ]);
-        setStats(statsData as BankStats);
+        setProfile(profileData);
+        setStats(statsData);
         setDirectives(directivesData);
-      } catch (error) {
-        console.error("Error refreshing stats:", error);
+      } catch {
+        // Error toast is shown automatically by the API client interceptor
+      } finally {
+        setLoading(false);
       }
-      return;
-    }
-
-    setLoading(true);
-    try {
-      const [profileData, statsData, directivesData] = await Promise.all([
-        client.getBankProfile(currentBank),
-        client.getBankStats(currentBank),
-        client.listAllDirectives(currentBank),
-      ]);
-      setProfile(profileData);
-      setStats(statsData as BankStats);
-      setDirectives(directivesData);
-    } catch {
-      // Error toast is shown automatically by the API client interceptor
-    } finally {
-      setLoading(false);
-    }
-  };
+    },
+    [currentBank]
+  );
 
   const handleDeleteBank = async () => {
     if (!currentBank) return;
@@ -253,7 +233,7 @@ export function BankProfileView({ hideReflectFields = false }: { hideReflectFiel
       const interval = setInterval(() => loadData(true), 5000);
       return () => clearInterval(interval);
     }
-  }, [currentBank]);
+  }, [currentBank, loadData]);
 
   // Close directive detail panel on Escape
   useEffect(() => {

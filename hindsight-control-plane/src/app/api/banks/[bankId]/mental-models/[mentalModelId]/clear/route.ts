@@ -1,6 +1,7 @@
+import { fetchDataplane } from "@/lib/dataplane-fetch";
 import { NextResponse } from "next/server";
 import { localizeApiErrorPayload } from "@/lib/i18n/api-errors";
-import { dataplaneBankUrl, getDataplaneHeaders } from "@/lib/hindsight-client";
+import { dataplaneBankUrl } from "@/lib/hindsight-client";
 
 export async function POST(
   request: Request,
@@ -19,9 +20,9 @@ export async function POST(
       );
     }
 
-    const response = await fetch(
+    const response = await fetchDataplane(
       dataplaneBankUrl(bankId, `/mental-models/${encodeURIComponent(mentalModelId)}/clear`),
-      { method: "POST", headers: getDataplaneHeaders() }
+      { method: "POST" }
     );
 
     if (!response.ok) {

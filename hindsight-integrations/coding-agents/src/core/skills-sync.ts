@@ -8,6 +8,7 @@ export interface ManagedSkillSummary {
   title: string;
   trigger_description: string;
   target_scope: string;
+  project_id?: string | null;
   version: number;
 }
 
@@ -48,6 +49,7 @@ export async function syncBankSkillsForHarness(options: {
   bankId: string;
   harness: string;
   cwd: string;
+  projectId?: string;
   home?: string;
   apiToken?: string;
   apiHeaders?: Record<string, string>;
@@ -72,29 +74,39 @@ export async function syncBankSkillsForHarness(options: {
     }
 
     const listUrl = `${baseUrl}/v1/default/banks/${encodeURIComponent(options.bankId)}/skills`;
-    const listRes = await fetchFn(listUrl, {
-      headers,
-      signal: AbortSignal.timeout(timeoutMs),
-    });
-    if (!listRes.ok) {
-      return { synced, skipped };
+    const scopedQuery = options.projectId
+      ? `?project_id=${encodeURIComponent(options.projectId)}`
+      : "";
+    const skills: ManagedSkillSummary[] = [];
+    for (let offset = 0; ; ) {
+      const pageUrl = new URL(listUrl + scopedQuery);
+      if (offset > 0) pageUrl.searchParams.set("offset", String(offset));
+      const listRes = await fetchFn(pageUrl.toString(), {
+        headers,
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+      if (!listRes.ok) break;
+      const page = (await listRes.json()) as { skills?: ManagedSkillSummary[]; total?: number };
+      const items = page.skills ?? [];
+      skills.push(...items);
+      offset += items.length;
+      if (!items.length || offset >= (page.total ?? offset)) break;
     }
-    const listData = (await listRes.json()) as { skills?: ManagedSkillSummary[] };
-    const skills = listData.skills ?? [];
 
     for (const skill of skills) {
       if (
-        !skill.slug ||
-        skill.slug.includes("..") ||
-        skill.slug.includes("/") ||
-        skill.slug.includes("\\")
+        !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(skill.slug) ||
+        (skill.target_scope !== "global" &&
+          (skill.target_scope !== "project" ||
+            !skill.project_id ||
+            skill.project_id !== options.projectId))
       ) {
         skipped.push(skill.slug || "invalid");
         continue;
       }
       const targetRoot = resolveTargetSkillDir({
         harness: options.harness,
-        scope: skill.target_scope || "project",
+        scope: skill.target_scope,
         cwd: options.cwd,
         home,
       });
@@ -103,7 +115,7 @@ export async function syncBankSkillsForHarness(options: {
         continue;
       }
 
-      const bundleUrl = `${listUrl}/${encodeURIComponent(skill.slug)}/bundle`;
+      const bundleUrl = `${listUrl}/${encodeURIComponent(skill.slug)}/bundle${skill.target_scope === "project" ? scopedQuery : ""}`;
       const bundleRes = await fetchFn(bundleUrl, {
         headers,
         signal: AbortSignal.timeout(timeoutMs),
@@ -113,7 +125,10 @@ export async function syncBankSkillsForHarness(options: {
         continue;
       }
       const bundle = (await bundleRes.json()) as ManagedSkillBundle;
-      if (!bundle.content_markdown) {
+      if (
+        !bundle.content_markdown ||
+        (skill.target_scope === "project" && bundle.project_id !== skill.project_id)
+      ) {
         skipped.push(skill.slug);
         continue;
       }

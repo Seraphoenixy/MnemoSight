@@ -3,7 +3,6 @@ Pytest configuration and shared fixtures.
 """
 
 import asyncio
-import importlib.util
 import inspect
 import os
 from pathlib import Path
@@ -13,50 +12,9 @@ import pytest
 import pytest_asyncio
 from dotenv import load_dotenv
 
-# Force torch to initialize exactly once, in the main thread, at conftest import
-# time — before any fixture spins up an event loop or sentence-transformers'
-# thread pools. torch's C-level `_add_docstr(_has_torch_function, ...)` in
-# torch/overrides.py is not re-entrancy-safe: when the first `import torch`
-# happens lazily from inside concurrent/async code (e.g.
-# embeddings.initialize() -> sentence_transformers -> transformers -> torch, or
-# cross_encoder's ThreadPoolExecutor), torch/overrides.py can execute twice and
-# raise "RuntimeError: function '_has_torch_function' already has a docstring",
-# failing collection of every test on the pytest-xdist shard. Importing it here
-# (single-threaded, before any concurrency) makes that registration happen once
-# per worker process. Guarded so slim/no-torch environments still collect.
-try:
-    import sentence_transformers  # noqa: F401
-    import torch  # noqa: F401  # eager one-time init; see comment above
-
-    # Same class of problem, different torch module. transformers' lazy loader
-    # imports `torch._inductor.test_operators` while resolving classes such as
-    # AutoModelForSequenceClassification / GenerationMixin (exercised by the
-    # cross-encoder / reranker tests). That module registers an `_inductor_test`
-    # TORCH_LIBRARY namespace at module-body level, and under pytest-xdist its
-    # body can execute twice, raising "Only a single TORCH_LIBRARY can be used
-    # to register the namespace _inductor_test". The failure surfaces on
-    # whichever shard runs the reranker tests, masked by transformers as a
-    # misleading "sentence-transformers is required for LocalSTEmbeddings"
-    # ImportError. Seed it once here so the later lazy import is a sys.modules
-    # cache hit and the body never re-executes.
-    import torch._inductor.test_operators  # noqa: F401  # see comment above
-
-    # Seed the rest of the native embedding/reranker stack the same way, and for
-    # the same reason. transformers and safetensors/tokenizers ship PyO3/Rust
-    # and C extensions whose module bodies are not safe to execute twice
-    # (safetensors raises "PyO3 modules ... may only be initialized once per
-    # interpreter process"). When these are first imported lazily from inside a
-    # fixture's event loop / sentence-transformers' thread pools, or re-executed
-    # by transformers' lazy-loader retry path, the second init aborts and — like
-    # the torch cases above — is re-raised as a misleading
-    # "sentence-transformers is required" ImportError on the reranker shard.
-    # Importing the whole chain here (single-threaded, at collection time) puts
-    # every submodule in sys.modules so later imports are cache hits.
-    import transformers  # noqa: F401  # seeds safetensors/tokenizers once
-except ImportError:
-    pass
-
 from hindsight_api import LLMConfig, MemoryEngine, RequestContext
+from hindsight_api.engine.cross_encoder import create_cross_encoder_from_env
+from hindsight_api.engine.embeddings import create_embeddings_from_env
 from hindsight_api.engine.query_analyzer import DateparserQueryAnalyzer, Text2DateQueryAnalyzer
 from hindsight_api.engine.task_backend import SyncTaskBackend
 from hindsight_api.pg0 import EmbeddedPostgres
@@ -632,86 +590,23 @@ def llm_config():
     return LLMConfig.from_env()
 
 
-def _skip_without_local_ml(what: str) -> None:
-    """Skip rather than error when the local ML stack is not installed.
-
-    The ``local-ml`` extra (sentence-transformers, transformers, torch) is optional: a
-    deployment using TEI/OpenAI/Cohere for embeddings and reranking never installs it.
-
-    Without this, every DB-backed test collapses into an ImportError from deep inside
-    fixture setup ("sentence-transformers is required for LocalSTEmbeddings"), which
-    reads as 1495 broken tests rather than one absent optional dependency.
-    """
-    if importlib.util.find_spec("sentence_transformers") is None:
-        pytest.skip(
-            f"local ML stack not installed; {what} fixture needs the 'local-ml' extra "
-            "(pip install 'hindsight-api-slim[local-ml]')",
-            allow_module_level=False,
-        )
+def _require_real_models() -> None:
+    if os.getenv("HINDSIGHT_TEST_REAL_MODELS") != "1":
+        pytest.skip("requires configured inference providers; set HINDSIGHT_TEST_REAL_MODELS=1")
 
 
 @pytest.fixture(scope="session")
-def embeddings(tmp_path_factory, worker_id):
-    """
-    Session-scoped embeddings fixture with filelock to prevent race conditions.
-
-    When pytest-xdist runs multiple workers in parallel, they all try to load
-    models from the HuggingFace cache simultaneously, which can cause race
-    conditions and meta tensor errors. We use a filelock to serialize model
-    initialization across workers.
-    """
-    # Get shared temp dir for coordination between xdist workers
-    if worker_id == "master":
-        root_tmp_dir = tmp_path_factory.getbasetemp()
-    else:
-        root_tmp_dir = tmp_path_factory.getbasetemp().parent
-
-    lock_file = root_tmp_dir / "embeddings_init.lock"
-
-    _skip_without_local_ml("embeddings")
-    emb = LocalSTEmbeddings()
-
-    # Serialize model initialization across workers
-    with filelock.FileLock(str(lock_file)):
-        loop = asyncio.new_event_loop()
-        try:
-            loop.run_until_complete(emb.initialize())
-        finally:
-            loop.close()
-
-    return emb
+def embeddings():
+    """Use the configured embedding provider for tests needing real model semantics."""
+    _require_real_models()
+    return create_embeddings_from_env()
 
 
 @pytest.fixture(scope="session")
-def cross_encoder(tmp_path_factory, worker_id):
-    """
-    Session-scoped cross-encoder fixture with filelock to prevent race conditions.
-
-    When pytest-xdist runs multiple workers in parallel, they all try to load
-    models from the HuggingFace cache simultaneously, which can cause race
-    conditions and meta tensor errors. We use a filelock to serialize model
-    initialization across workers.
-    """
-    # Get shared temp dir for coordination between xdist workers
-    if worker_id == "master":
-        root_tmp_dir = tmp_path_factory.getbasetemp()
-    else:
-        root_tmp_dir = tmp_path_factory.getbasetemp().parent
-
-    lock_file = root_tmp_dir / "cross_encoder_init.lock"
-
-    _skip_without_local_ml("cross_encoder")
-    ce = LocalSTCrossEncoder()
-
-    # Serialize model initialization across workers
-    with filelock.FileLock(str(lock_file)):
-        loop = asyncio.new_event_loop()
-        try:
-            loop.run_until_complete(ce.initialize())
-        finally:
-            loop.close()
-
-    return ce
+def cross_encoder():
+    """Use the configured reranker for tests needing real model semantics."""
+    _require_real_models()
+    return create_cross_encoder_from_env()
 
 
 @pytest.fixture(scope="session")

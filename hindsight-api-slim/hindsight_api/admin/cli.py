@@ -22,7 +22,7 @@ import asyncpg
 import typer
 from filelock import Timeout
 
-from ..config import DEFAULT_DATABASE_SCHEMA, HindsightConfig, load_dotenv_for_entrypoint
+from ..config import DEFAULT_DATABASE_SCHEMA, HindsightConfig, get_explicit_database_url, load_dotenv_for_entrypoint
 from ..db_url import is_oracle_url
 from ..engine.memories import get_memories, sql_memories
 from ..engine.retain.attachment_store import ATTACHMENT_SWEEP_GRACE, reclaim_unreferenced_attachments
@@ -50,6 +50,8 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 app = typer.Typer(name="hindsight-admin", help="Hindsight administrative commands")
+
+DREAM_BACKUP_TABLES = ("dream_runs", "dream_proposals", "managed_skills")
 
 # Tables to backup/restore in foreign-key dependency order (parents first).
 # Restore COPYs in this order and TRUNCATEs in reverse, so every child must
@@ -84,6 +86,7 @@ BACKUP_TABLES = [
     "directives",
     "working_rules",
     "async_operations",
+    *DREAM_BACKUP_TABLES,
     "webhooks",
     "file_storage",
     # Knowledge banks: documents FK to banks, passages FK to documents.
@@ -429,6 +432,8 @@ async def _restore(
     input_path: Path,
     schema: str = "public",
     backup_tables: list[str] | None = None,
+    *,
+    allow_missing_dream: bool = False,
 ) -> dict[str, Any]:
     """Restore all tables from a zip file using binary COPY protocol.
 
@@ -453,6 +458,21 @@ async def _restore(
                 restore_plans = await _validate_restore_schema(conn, manifest, schema)
                 if "working_rules" not in restore_plans:
                     backup_tables = [table for table in backup_tables if table != "working_rules"]
+                if not allow_missing_dream:
+                    missing_dream = [
+                        table
+                        for table in DREAM_BACKUP_TABLES
+                        if table in backup_tables
+                        and (table not in restore_plans or f"{table}.bin" not in zf.namelist())
+                    ]
+                    if missing_dream:
+                        await sql_memories().admin_lock_tables(conn=conn, schema=schema, tables=missing_dream)
+                    for table in missing_dream:
+                        if await conn.fetchval(f"SELECT EXISTS (SELECT 1 FROM {_fq_table(table, schema)})"):
+                            raise ValueError(
+                                f"Backup has no {table} data and restore would delete existing rows. "
+                                "Use a complete backup or pass --allow-missing-dream to discard those rows."
+                            )
 
                 typer.echo("  Clearing existing data...")
                 await sql_memories().admin_truncate_tables(
@@ -500,14 +520,22 @@ async def _run_backup(db_url: str, output: Path, schema: str = "public") -> dict
     return await _backup(resolved_url, output, schema, backup_tables=_effective_backup_tables())
 
 
-async def _run_restore(db_url: str, input_file: Path, schema: str = "public") -> dict[str, Any]:
+async def _run_restore(
+    db_url: str, input_file: Path, schema: str = "public", *, allow_missing_dream: bool = False
+) -> dict[str, Any]:
     """Resolve database URL and run restore."""
     _pg0 = parse_pg0_url(db_url)
     is_pg0, instance_name = _pg0.is_pg0, _pg0.instance_name
     if is_pg0:
         typer.echo(f"Starting embedded PostgreSQL (instance: {instance_name})...")
     resolved_url = await resolve_database_url(db_url)
-    return await _restore(resolved_url, input_file, schema, backup_tables=_effective_backup_tables())
+    return await _restore(
+        resolved_url,
+        input_file,
+        schema,
+        backup_tables=_effective_backup_tables(),
+        allow_missing_dream=allow_missing_dream,
+    )
 
 
 @app.command()
@@ -540,6 +568,7 @@ def restore(
     input_file: Path = typer.Argument(..., help="Input backup file (.zip)"),
     schema: str = typer.Option("public", "--schema", "-s", help="Database schema to restore to"),
     yes: bool = typer.Option(False, "--yes", "-y", help="Skip confirmation prompt"),
+    allow_missing_dream: bool = typer.Option(False, help="Allow legacy backups to discard existing Dream data."),
 ):
     """Restore the database from a backup file. WARNING: This deletes all existing data."""
     config = HindsightConfig.from_env()
@@ -561,7 +590,9 @@ def restore(
 
     typer.echo(f"Restoring database (schema: {schema}) from {input_file}...")
 
-    manifest = asyncio.run(_run_restore(config.database_url, input_file, schema))
+    manifest = asyncio.run(
+        _run_restore(config.database_url, input_file, schema, allow_missing_dream=allow_missing_dream)
+    )
 
     total_rows = sum(t["rows"] for t in manifest["tables"].values())
     typer.echo(f"Restored {total_rows} rows across {len(manifest['tables'])} tables")
@@ -585,7 +616,7 @@ def sync(
     from ..engine.sync_service import SyncAuthError, SyncError, SyncManualChoiceRequired, synchronize_v3
 
     config = HindsightConfig.from_env()
-    database_url = os.getenv("HINDSIGHT_API_DATABASE_URL")
+    database_url = get_explicit_database_url()
     if not database_url:
         typer.echo("Error: Explicitly set HINDSIGHT_API_DATABASE_URL to the local replica", err=True)
         raise typer.Exit(1)
@@ -594,7 +625,7 @@ def sync(
         or is_oracle_url(database_url)
         or config.file_storage_type != "native"
         or config.file_storage_extension
-        or os.getenv("HINDSIGHT_API_MEMORIES_EXTENSION")
+        or config.memories_extension
         or config.kb_store_extension
     ):
         typer.echo("Error: Sync requires the built-in PostgreSQL stores and native file storage", err=True)
@@ -669,7 +700,7 @@ def sync_conflicts(
 
     config = HindsightConfig.from_env()
     target_schema = schema or config.database_schema
-    resolved_db = database_url or os.getenv("HINDSIGHT_API_DATABASE_URL")
+    resolved_db = database_url or get_explicit_database_url()
 
     async def _db_action() -> bool:
         if not resolved_db or is_oracle_url(resolved_db):

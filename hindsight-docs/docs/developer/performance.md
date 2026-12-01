@@ -159,32 +159,17 @@ See [Built-in llama.cpp](./configuration#built-in-llamacpp) for the full option 
 
 ### Reranker on CPU
 
-Recall's bottleneck on a machine without a GPU is the cross-encoder reranker. The local reranker has several CPU/Apple-Silicon knobs that are quality-neutral but materially faster:
+The managed llama.cpp reranker supports a concurrency limit and CPU-only mode.
 
 ```bash
-# Apple Silicon (MPS): half precision is 27–36% faster, quality-identical
-export HINDSIGHT_API_RERANKER_LOCAL_FP16=true
-
-# Sort pairs by length before batching — 36–54% faster, quality-identical by construction
-export HINDSIGHT_API_RERANKER_LOCAL_BUCKET_BATCHING=true
-
-# Cap reranker parallelism so it doesn't thrash a small CPU under load (default 4)
 export HINDSIGHT_API_RERANKER_LOCAL_MAX_CONCURRENT=2
-
-# On macOS, force CPU if MPS/XPC causes instability
-# export HINDSIGHT_API_RERANKER_LOCAL_FORCE_CPU=true
+export HINDSIGHT_API_RERANKER_LOCAL_FORCE_CPU=true
 ```
 
 The biggest single win on CPU is reranking fewer candidates. By default Hindsight reranks up to 300 candidates per recall — shrink that pool to cut cross-encoder work proportionally:
 
 ```bash
 export HINDSIGHT_API_RERANKER_MAX_CANDIDATES=100   # default 300; RRF pre-filters the rest
-```
-
-For a pure-CPU box that struggles with the cross-encoder, `flashrank` is a lighter ONNX-based reranker:
-
-```bash
-export HINDSIGHT_API_RERANKER_PROVIDER=flashrank
 ```
 
 You can also reduce recall work directly: use a lower `budget` (`low`/`mid`) for everyday queries and reserve `high` for comprehensive reasoning. See [Recall Performance](#recall-performance) below.

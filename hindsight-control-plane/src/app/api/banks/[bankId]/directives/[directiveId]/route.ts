@@ -1,6 +1,7 @@
+import { fetchDataplane } from "@/lib/dataplane-fetch";
 import { NextResponse } from "next/server";
 import { localizeApiErrorPayload } from "@/lib/i18n/api-errors";
-import { dataplaneBankUrl, getDataplaneHeaders } from "@/lib/hindsight-client";
+import { dataplaneBankUrl } from "@/lib/hindsight-client";
 
 export async function GET(
   request: Request,
@@ -19,9 +20,9 @@ export async function GET(
       );
     }
 
-    const response = await fetch(
+    const response = await fetchDataplane(
       dataplaneBankUrl(bankId, `/directives/${encodeURIComponent(directiveId)}`),
-      { method: "GET", headers: getDataplaneHeaders() }
+      { method: "GET" }
     );
 
     if (!response.ok) {
@@ -69,11 +70,11 @@ export async function PATCH(
 
     const body = await request.json();
 
-    const response = await fetch(
+    const response = await fetchDataplane(
       dataplaneBankUrl(bankId, `/directives/${encodeURIComponent(directiveId)}`),
       {
         method: "PATCH",
-        headers: getDataplaneHeaders({ "Content-Type": "application/json" }),
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
       }
     );
@@ -121,9 +122,9 @@ export async function DELETE(
       );
     }
 
-    const response = await fetch(
+    const response = await fetchDataplane(
       dataplaneBankUrl(bankId, `/directives/${encodeURIComponent(directiveId)}`),
-      { method: "DELETE", headers: getDataplaneHeaders() }
+      { method: "DELETE" }
     );
 
     if (!response.ok) {

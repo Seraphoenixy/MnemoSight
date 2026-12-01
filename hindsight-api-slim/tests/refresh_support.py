@@ -1,4 +1,4 @@
-"""Deterministic vector backends for refresh plumbing tests, without optional ML."""
+"""Deterministic vector fixtures for database and request plumbing tests."""
 
 import pytest
 

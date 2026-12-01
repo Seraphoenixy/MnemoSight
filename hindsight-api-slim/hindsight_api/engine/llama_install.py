@@ -28,6 +28,8 @@ from typing import Any
 
 import aiohttp
 
+from ..config import managed_llama_auto_install, managed_llama_backend, managed_llama_directory
+
 logger = logging.getLogger(__name__)
 
 RELEASES_API = "https://api.github.com/repos/ggml-org/llama.cpp/releases"
@@ -57,7 +59,7 @@ _PROGRESS_STEP = 128 * 1024 * 1024
 
 def get_llama_root() -> Path:
     """Return the root directory for managed llama.cpp binaries and metadata."""
-    env_dir = os.getenv("HINDSIGHT_API_LLAMACPP_DIR")
+    env_dir = managed_llama_directory()
     if env_dir:
         return Path(env_dir)
     if os.name == "nt":
@@ -624,13 +626,13 @@ async def ensure_llama_binaries_async(
     if is_installed() and not force:
         return True
     if auto_install is None:
-        auto_install = os.getenv("HINDSIGHT_API_LLAMACPP_AUTO_INSTALL", "true").lower() in ("1", "true", "yes")
+        auto_install = managed_llama_auto_install()
     if not auto_install:
         raise RuntimeError(
             f"llama-server not found at {get_server_exe()} and HINDSIGHT_API_LLAMACPP_AUTO_INSTALL is disabled. "
             "Run `python -m hindsight_api.engine.llama_install` to install it."
         )
-    chosen_backend = backend or os.getenv("HINDSIGHT_API_LLAMACPP_BACKEND", "auto")
+    chosen_backend = backend or managed_llama_backend()
     await install_async(backend=chosen_backend, build=build, force=force)
     return is_installed()
 

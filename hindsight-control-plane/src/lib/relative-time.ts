@@ -1,6 +1,6 @@
-export function formatRelativeTime(dateStr: string): string {
+export function formatRelativeTime(dateStr: string, now = Date.now()): string {
   const then = new Date(dateStr).getTime();
-  const diffSec = Math.round((Date.now() - then) / 1000);
+  const diffSec = Math.round((now - then) / 1000);
   const abs = Math.abs(diffSec);
   if (abs < 60) return diffSec >= 0 ? "just now" : "in a moment";
   // value starts in seconds; each step divides by `factor` to reach `nextUnit`.

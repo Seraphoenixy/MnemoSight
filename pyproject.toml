@@ -1,5 +1,5 @@
 [tool.uv.workspace]
-members = ["hindsight-api-slim", "hindsight-dev", "hindsight-mcp-server", "hindsight-embed"]
+members = ["hindsight-api-slim", "hindsight-dev", "hindsight-embed"]
 
 [tool.uv]
 # Allow uv to search all configured indexes for packages, not just the first one

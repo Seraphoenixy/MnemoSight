@@ -3,7 +3,7 @@
 import { useEffect, useState, useMemo, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import { useTranslations } from "next-intl";
-import { client, type PageNode } from "@/lib/api";
+import { type BankStats, client, type PageNode } from "@/lib/api";
 import { bankRoute } from "@/lib/bank-url";
 import { Constellation } from "./constellation";
 import type { GraphData, GraphNode, GraphLink } from "./graph-data";
@@ -19,7 +19,7 @@ import {
 } from "lucide-react";
 import { Spinner } from "@/components/ui/spinner";
 import { formatRelativeTime, formatAbsoluteDateTime } from "@/lib/relative-time";
-import { MemoryStoreCard, MemoriesActivityChart, type BankStats } from "./bank-stats-view";
+import { MemoryStoreCard, MemoriesActivityChart } from "./bank-stats-view";
 import { TreeRow } from "./pages-view";
 import { MemoryPageHeader, MemoryPageStat } from "./memory-page-header";
 import { useFeatures } from "@/lib/features-context";
@@ -99,7 +99,7 @@ export function HomeView({
       client.listDocuments({ bank_id: bankId, limit: 6 }),
     ]).then(([s, k, d]) => {
       if (cancelled) return;
-      if (s.status === "fulfilled") setStats(s.value as BankStats);
+      if (s.status === "fulfilled") setStats(s.value);
       if (k.status === "fulfilled") {
         const r = (k.value as { roots?: PageNode[] }).roots || [];
         setRoots(r);

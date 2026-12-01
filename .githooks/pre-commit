@@ -18,7 +18,11 @@ echo ""
 for hook in "$HOOKS_DIR"/*.sh; do
     if [ -x "$hook" ]; then
         echo "[hook] $(basename "$hook")"
-        (cd "$REPO_ROOT" && "$hook")
+        if [ "${hook##*/}" = "lint.sh" ]; then
+            (cd "$REPO_ROOT" && "$hook" --staged)
+        else
+            (cd "$REPO_ROOT" && "$hook")
+        fi
     fi
 done
 

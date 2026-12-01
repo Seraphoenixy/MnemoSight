@@ -55,7 +55,7 @@ def _strings(node: ast.AST) -> list[str]:
 
 def _violations(path: Path) -> list[str]:
     rel = path.relative_to(PKG).as_posix()
-    tree = ast.parse(path.read_text(), filename=rel)
+    tree = ast.parse(path.read_text(encoding="utf-8"), filename=rel)
     out: list[str] = []
     for node in ast.walk(tree):
         if isinstance(node, ast.ImportFrom) and any(a.name in _PRIVILEGED for a in node.names):
@@ -121,7 +121,7 @@ def test_no_postgres_store_imports_outside_the_store() -> None:
         rel = path.relative_to(PKG).as_posix()
         if rel.startswith(_PG_IMPORTERS):
             continue
-        found.extend(_pg_imports(rel, path.read_text()))
+        found.extend(_pg_imports(rel, path.read_text(encoding="utf-8")))
     assert not found, "Imports of engine.memories.pg outside the Postgres store (go through get_memories()):\n" + (
         "\n".join(found)
     )

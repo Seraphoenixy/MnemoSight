@@ -1,3 +1,4 @@
+import Image from "next/image";
 import { withBasePath } from "@/lib/base-path";
 import { cn } from "@/lib/utils";
 import { resolveHarnessLogo } from "@/lib/harness-logo";
@@ -36,9 +37,8 @@ export function HarnessLogo({
   if (!logo) return null;
 
   return (
-    // A plain <img>, not next/image: these are static local assets a few KB
-    // each, and the loader plus layout wrapper buy nothing at 16px.
-    <img
+    <Image
+      unoptimized
       src={withBasePath(logo.src)}
       alt={logo.label}
       title={titlePrefix ? `${titlePrefix}: ${logo.label}` : logo.label}

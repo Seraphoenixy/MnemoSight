@@ -13,7 +13,7 @@ export interface GraphNode {
   color?: string;
   size?: number;
   group?: string;
-  metadata?: Record<string, any>;
+  metadata?: Record<string, unknown>;
 }
 
 export interface GraphLink {
@@ -24,7 +24,7 @@ export interface GraphLink {
   type?: string;
   entity?: string;
   weight?: number;
-  metadata?: Record<string, any>;
+  metadata?: Record<string, unknown>;
 }
 
 export interface GraphData {
@@ -37,20 +37,20 @@ export interface GraphData {
 // ============================================================================
 
 export function convertHindsightGraphData(hindsightData: {
-  nodes?: Array<{ data: { id: string; label?: string; color?: string } }>;
+  nodes?: Array<{ data: { id: string; label?: string | null; color?: string | null } }>;
   edges?: Array<{
     data: {
       source: string;
       target: string;
-      color?: string;
-      lineStyle?: string;
+      color?: string | null;
+      lineStyle?: string | null;
       linkType?: string;
       entityName?: string;
       weight?: number;
       similarity?: number;
     };
   }>;
-  table_rows?: Array<{ id: string; text: string; entities?: string; context?: string }>;
+  table_rows?: Array<{ id: string; text?: string; entities?: string; context?: string }>;
 }): GraphData {
   const rowsById = new Map((hindsightData.table_rows || []).map((r) => [r.id, r]));
   const nodes: GraphNode[] = (hindsightData.nodes || []).map((n) => {
@@ -66,7 +66,7 @@ export function convertHindsightGraphData(hindsightData: {
     return {
       id: n.data.id,
       label,
-      color: n.data.color,
+      color: n.data.color ?? undefined,
       metadata: tableRow,
     };
   });
@@ -74,7 +74,7 @@ export function convertHindsightGraphData(hindsightData: {
   const links: GraphLink[] = (hindsightData.edges || []).map((e) => ({
     source: e.data.source,
     target: e.data.target,
-    color: e.data.color,
+    color: e.data.color ?? undefined,
     // Use linkType directly from API, fallback to lineStyle check, default to semantic
     type: e.data.linkType || (e.data.lineStyle === "dashed" ? "temporal" : "semantic"),
     entity: e.data.entityName, // API returns entityName

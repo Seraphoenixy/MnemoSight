@@ -22,12 +22,38 @@ import {
   type KnowledgeBankConfigUpdates,
 } from "./knowledge-banks";
 import type {
+  DocumentResponse,
+  ListDocumentsResponse,
+  RecallResponse,
+  ReflectResponse,
+  sdk,
   KnowledgeBankListResponse,
   KnowledgeDeletedResponse,
   KnowledgeDocumentListResponse,
   KnowledgeTagsResponse,
   KnowledgeTimeseriesResponse,
 } from "@mnemosight/client";
+
+type SdkData<T> = NonNullable<
+  Awaited<T> extends infer R ? (R extends { data?: infer D } ? D : never) : never
+>;
+
+export type MemoryGraphResponse = SdkData<ReturnType<typeof sdk.getGraph>>;
+export type BankListItem = SdkData<ReturnType<typeof sdk.listBanks>>["banks"][number];
+export type MemoryDocument = Omit<DocumentResponse, "retain_params"> & {
+  retain_params?: import("./edited-retain-item").StoredRetainParams | null;
+};
+export type MemoryChunk = SdkData<ReturnType<typeof sdk.getChunk>>;
+
+class ApiResponseError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+    readonly details?: unknown
+  ) {
+    super(message);
+  }
+}
 
 /**
  * Reduce an API error `details` value to a string safe to render in a toast.
@@ -75,6 +101,38 @@ export type RetainContentBlock =
   | { type: "file"; source: RetainAttachmentSource; filename?: string };
 
 /** `GET /banks/{id}/stats/summary`: one bank's window, summed up by the server. */
+export interface BankStats {
+  bank_id: string;
+  total_nodes: number;
+  total_links: number;
+  total_documents: number;
+  nodes_by_fact_type: {
+    world?: number;
+    experience?: number;
+    opinion?: number;
+  };
+  links_by_link_type: {
+    temporal?: number;
+    semantic?: number;
+    entity?: number;
+    caused_by?: number;
+    causes?: number;
+    enables?: number;
+    prevents?: number;
+  };
+  pending_operations: number;
+  failed_operations: number;
+  operations_by_status?: Record<string, number>;
+  last_consolidated_at: string | null;
+  /** Last time a memory was stored, edited or consolidated. Null on an empty bank. */
+  last_memory_write_at: string | null;
+  pending_consolidation: number;
+  failed_consolidation: number;
+  total_observations: number;
+  storage_bytes?: number;
+  storage_by_category?: Record<string, number>;
+}
+
 export interface StatsSummary {
   bank_id: string;
   start_date: string;
@@ -361,7 +419,15 @@ export interface MentalModel {
   /** Newest in-scope memory this model has seen. Staleness compares against this. */
   last_memory_seen_at: string | null;
   created_at: string;
-  reflect_response?: any;
+  reflect_response?: {
+    text: string;
+    based_on: Record<
+      string,
+      Array<{ id: string; text: string; type: string; attachments?: MemoryChunk["attachments"] }>
+    >;
+    structured_output?: Record<string, unknown> | null;
+    trace?: MentalModelRefreshTrace | null;
+  };
   is_stale?: boolean | null;
   /** True when this model holds a page's content (not a standalone model). */
   is_page?: boolean | null;
@@ -422,8 +488,8 @@ export interface MentalModelFactCounts {
 }
 
 export interface MentalModelDeltaOperations {
-  applied: Array<Record<string, any>>;
-  skipped: Array<Record<string, any>>;
+  applied: Array<Record<string, unknown>>;
+  skipped: Array<Record<string, unknown>>;
 }
 
 /**
@@ -439,9 +505,9 @@ export interface MentalModelRefreshTrace {
   tool_calls: Array<{
     tool: string;
     reason?: string | null;
-    input: Record<string, any>;
+    input: Record<string, unknown>;
     /** Only present on a dry run; the persisted trace keeps result_count instead. */
-    output?: Record<string, any> | null;
+    output?: Record<string, unknown> | null;
     /** The delta watermark given to this call; null when the tool applies no time bound. */
     updated_at?: string | null;
     result_count?: number | null;
@@ -636,18 +702,15 @@ export class ControlPlaneClient {
         }
 
         // Still throw error for callers that want to handle it
-        const error = new Error(description || errorMessage);
-        (error as any).status = response.status;
-        (error as any).details = errorDetails;
-        throw error;
+        throw new ApiResponseError(description || errorMessage, response.status, errorDetails);
       }
 
       return response.json();
     } catch (error) {
       // If it's not a response error (network error, etc.), show toast. A request
       // the caller cancelled is not an error worth telling anyone about.
-      const aborted = (error as any)?.name === "AbortError";
-      if (!(error as any).status && !suppressErrorToast && !aborted) {
+      const aborted = error instanceof Error && error.name === "AbortError";
+      if (!(error instanceof ApiResponseError) && !suppressErrorToast && !aborted) {
         toast.error("Network Error", {
           description: error instanceof Error ? error.message : "Failed to connect to server",
           duration: 5000,
@@ -666,7 +729,7 @@ export class ControlPlaneClient {
     if (params?.limit !== undefined) search.set("limit", String(params.limit));
     if (params?.offset !== undefined) search.set("offset", String(params.offset));
     const query = search.toString();
-    return this.fetchApi<{ banks: any[]; total: number; limit: number; offset: number }>(
+    return this.fetchApi<{ banks: BankListItem[]; total: number; limit: number; offset: number }>(
       `/api/banks${query ? `?${query}` : ""}`,
       { cache: "no-store" as RequestCache }
     );
@@ -761,7 +824,7 @@ export class ControlPlaneClient {
     /** Window for the temporal retrieval arm, used instead of extracting dates from the query text. Ranks memories dated inside it higher; does not drop memories dated outside it. */
     temporal_window?: { start: string; end: string };
   }) {
-    return this.fetchApi("/api/recall", {
+    return this.fetchApi<RecallResponse>("/api/recall", {
       method: "POST",
       body: JSON.stringify(params),
     });
@@ -790,7 +853,7 @@ export class ControlPlaneClient {
     reflect_search_observations_include_entities?: boolean;
     reflect_search_mental_models_max_tokens?: number;
   }) {
-    return this.fetchApi("/api/reflect", {
+    return this.fetchApi<ReflectResponse>("/api/reflect", {
       method: "POST",
       body: JSON.stringify(params),
     });
@@ -831,7 +894,7 @@ export class ControlPlaneClient {
    * Get bank statistics
    */
   async getBankStats(bankId: string) {
-    return this.fetchApi(bankStatsApi(bankId));
+    return this.fetchApi<BankStats>(bankStatsApi(bankId));
   }
 
   async getMemoriesTimeseries(
@@ -894,7 +957,7 @@ export class ControlPlaneClient {
     if (params.tags_match) queryParams.append("tags_match", params.tags_match);
     if (params.document_id) queryParams.append("document_id", params.document_id);
     if (params.chunk_id) queryParams.append("chunk_id", params.chunk_id);
-    return this.fetchApi(`/api/graph?${queryParams}`, { signal });
+    return this.fetchApi<MemoryGraphResponse>(`/api/graph?${queryParams}`, { signal });
   }
 
   /**
@@ -1004,7 +1067,7 @@ export class ControlPlaneClient {
     if (params.offset) queryParams.append("offset", params.offset.toString());
     appendTagFilter(queryParams, params);
     return this.fetchApi<{
-      items: any[];
+      items: SdkData<ReturnType<typeof sdk.listEntities>>["items"];
       total: number;
       limit: number;
       offset: number;
@@ -1186,7 +1249,9 @@ export class ControlPlaneClient {
     const queryParams = new URLSearchParams();
     queryParams.append("bank_id", bankId);
     appendTagFilter(queryParams, filter);
-    return this.fetchApi(`/api/entities/${encodeURIComponent(entityId)}?${queryParams}`);
+    return this.fetchApi<SdkData<ReturnType<typeof sdk.getEntity>>>(
+      `/api/entities/${encodeURIComponent(entityId)}?${queryParams}`
+    );
   }
 
   /**
@@ -1218,14 +1283,14 @@ export class ControlPlaneClient {
     if (params.end_date) queryParams.append("end_date", params.end_date);
     if (params.limit) queryParams.append("limit", params.limit.toString());
     if (params.offset) queryParams.append("offset", params.offset.toString());
-    return this.fetchApi(`/api/documents?${queryParams}`);
+    return this.fetchApi<ListDocumentsResponse>(`/api/documents?${queryParams}`);
   }
 
   /**
    * Get document
    */
   async getDocument(documentId: string, bankId: string) {
-    return this.fetchApi(documentApi(documentId, bankId));
+    return this.fetchApi<MemoryDocument>(documentApi(documentId, bankId));
   }
 
   /**
@@ -1268,6 +1333,7 @@ export class ControlPlaneClient {
         bank_id: string;
         chunk_index: number;
         chunk_text: string;
+        attachments?: MemoryChunk["attachments"];
         created_at: string;
       }>;
       total: number;
@@ -1504,7 +1570,7 @@ export class ControlPlaneClient {
    * Get chunk
    */
   async getChunk(chunkId: string) {
-    return this.fetchApi(chunkApi(chunkId));
+    return this.fetchApi<MemoryChunk>(chunkApi(chunkId));
   }
 
   /**
@@ -1580,7 +1646,7 @@ export class ControlPlaneClient {
   async getBankProfile(bankId: string) {
     const [configResp, banksResp] = await Promise.all([
       this.getBankConfig(bankId),
-      this.listBanks({ q: bankId, limit: 100 }).catch(() => ({ banks: [] as any[] })),
+      this.listBanks({ q: bankId, limit: 100 }).catch(() => ({ banks: [] as BankListItem[] })),
     ]);
     const config = configResp.config ?? {};
     const trait = (key: string) => Number(config[key] ?? 3);
@@ -1804,7 +1870,7 @@ export class ControlPlaneClient {
         total_tokens?: number;
         num_sub_batches?: number;
         is_parent?: boolean;
-        [key: string]: any;
+        [key: string]: unknown;
       } | null;
       /** Typed, per-operation-type outcome payload, discriminated by its own
        *  operation_type. Null for types that report none and for operations
@@ -2287,9 +2353,7 @@ export class ControlPlaneClient {
       } catch {
         // Ignore parse errors
       }
-      const error = new Error(errorMessage);
-      (error as any).status = response.status;
-      throw error;
+      throw new ApiResponseError(errorMessage, response.status);
     }
     return response.blob();
   }
@@ -2320,9 +2384,7 @@ export class ControlPlaneClient {
       } catch {
         // Ignore parse errors
       }
-      const error = new Error(errorMessage);
-      (error as any).status = response.status;
-      throw error;
+      throw new ApiResponseError(errorMessage, response.status);
     }
     return response.json();
   }
@@ -2340,7 +2402,7 @@ export class ControlPlaneClient {
     files_metadata?: Array<{
       document_id?: string;
       context?: string;
-      metadata?: Record<string, any>;
+      metadata?: Record<string, unknown>;
       tags?: string[];
       timestamp?: string;
       strategy?: string;
@@ -2354,12 +2416,12 @@ export class ControlPlaneClient {
     });
 
     // Add request JSON (including bank_id)
-    const requestData: any = {
+    const requestData = {
       bank_id: params.bank_id,
       async: params.async ?? true,
+      document_tags: params.document_tags,
+      files_metadata: params.files_metadata,
     };
-    if (params.document_tags) requestData.document_tags = params.document_tags;
-    if (params.files_metadata) requestData.files_metadata = params.files_metadata;
 
     formData.append("request", JSON.stringify(requestData));
 
@@ -2378,9 +2440,7 @@ export class ControlPlaneClient {
       } catch {
         // Ignore parse errors
       }
-      const error = new Error(errorMessage);
-      (error as any).status = response.status;
-      throw error;
+      throw new ApiResponseError(errorMessage, response.status);
     }
 
     return response.json();
@@ -2389,11 +2449,11 @@ export class ControlPlaneClient {
   /**
    * Get bank configuration (resolved with hierarchy)
    */
-  async getBankConfig(bankId: string) {
+  async getBankConfig<T extends Record<string, unknown> = Record<string, unknown>>(bankId: string) {
     return this.fetchApi<{
       bank_id: string;
-      config: Record<string, any>;
-      overrides: Record<string, any>;
+      config: T;
+      overrides: T;
     }>(bankApi(bankId, "/config"));
   }
 
@@ -2509,11 +2569,14 @@ export class ControlPlaneClient {
   /**
    * Update bank configuration overrides
    */
-  async updateBankConfig(bankId: string, updates: Record<string, any>) {
+  async updateBankConfig<T extends Record<string, unknown> = Record<string, unknown>>(
+    bankId: string,
+    updates: Record<string, unknown>
+  ) {
     return this.fetchApi<{
       bank_id: string;
-      config: Record<string, any>;
-      overrides: Record<string, any>;
+      config: T;
+      overrides: T;
     }>(bankApi(bankId, "/config"), {
       method: "PATCH",
       body: JSON.stringify({ updates }),
@@ -2731,8 +2794,8 @@ export class ControlPlaneClient {
   async resetBankConfig(bankId: string) {
     return this.fetchApi<{
       bank_id: string;
-      config: Record<string, any>;
-      overrides: Record<string, any>;
+      config: Record<string, unknown>;
+      overrides: Record<string, unknown>;
     }>(bankApi(bankId, "/config"), {
       method: "DELETE",
     });

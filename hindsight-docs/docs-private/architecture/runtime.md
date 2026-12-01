@@ -102,26 +102,26 @@ Coding Agents 的自动注入只走检索路径：`autoInject` 默认 `recall`�
 
 ## Dream 整理与托管技能
 
-Dream 在 `hindsight-api-slim/hindsight_api/engine/dream/` 中扫描当前记忆库，以 LLM 对候选进行判定，并把结果保存为待审核提案。手动触发接口是 `POST /v1/default/banks/{bank_id}/dream`；后台维护循环每小时检查一次，为过去 24 小时没有运行且没有进行中 Dream 的记忆库提交异步任务。默认四阶段是 `compact`、`prune`、`promote_rules` 和 `promote_skills`，可通过请求中的 `modes` 选择，LLM 调用预算由 `max_llm_calls` 限制。
+Dream 在 `hindsight-api-slim/hindsight_api/engine/dream/` 中扫描当前记忆库，以 LLM 对候选进行判定，并把结果保存为待审核提案。默认覆盖库内各项目；手动触发接口 `POST /v1/default/banks/{bank_id}/dream` 可传入 `project_id` 限定来源范围。后台维护每小时检查过去 24 小时的全库运行记录。默认四阶段为 `compact`、`prune`、`promote_rules` 和 `promote_skills`。请求中的 `modes` 选择阶段，`max_llm_calls` 限制模型调用次数。
 
-- `compact`：合并表达同一结论、适用范围和条件的 Observation，或在有明确替代证据时保留较新条目并清理被取代条目。
-- `prune`：对长期未召回且显著性低的候选批量判定，只生成清理提案。
-- `promote_rules`：把稳定、可执行的约束转成项目级或全局 Working Rule。
-- `promote_skills`：把重复出现的排障和工作流经历整理为托管 `SKILL.md`，也可以细化已有技能。
+- `compact` 在同一记忆作用域和事实类型内比较重复或被替代的条目。扫描使用有界窗口，完成后记录下一批的位置。
+- `prune` 独立扫描较早且未被召回的低显著性记忆，生成待审核清理提案。
+- `promote_rules` 从记忆中提取跨工作区适用的行为准则，采纳后写入全局规则池。
+- `promote_skills` 根据流程的适用条件生成或细化托管 `SKILL.md`。单个项目和多个项目的来源都可以支持全局 Skill。依赖特定项目的 Skill 记录所属项目。
 
-提案保存在 `dream_proposals`，默认有效期为 14 天；拒绝后可设置冷却天数，默认 30 天。控制平面记忆库的 Dream 页面展示待审核提案和托管技能，并调用 apply/reject 接口。`auto_apply_high_confidence` 只允许高置信度的精确或近似重复合并自动应用；`dry_run` 不写入提案。
+提案保存在 `dream_proposals`，默认有效期为 14 天。拒绝后的默认冷却期为 30 天。应用时检查提案有效期、来源是否仍与审核快照一致，以及合并或删除的作用域。控制平面轮询任务到达终态后刷新提案。`auto_apply_high_confidence` 只允许文本、上下文和标签一致的高置信度重复合并自动应用。`dry_run` 记录运行结果而不写入提案。
 
-Coding Agents 在 SessionStart 并行请求 `/skills` 与各技能的 `/bundle`，把已批准技能写入宿主支持的全局或项目技能目录。同步使用短超时并采用 best-effort 行为，失败不会阻塞会话启动。相关表为 `dream_runs`、`dream_proposals` 和 `managed_skills`；`memory_units` 同时保存 `recall_count` 与 `last_recalled_at`，供 Dream 显著性扫描使用。迁移为 `m1a2b3c4d5e6`。
+Coding Agents 在 SessionStart 查询全局和当前项目的已批准 Skill，并同步到对应的宿主技能目录。采纳全局 Skill 时保留来源记忆。缺少项目归属的历史项目 Skill 可以在控制平面查看，客户端不会将其自动写入当前项目。项目归属列由迁移 `q2b3c4d5e6f7` 添加。
 
 ## 工作准则（Working Rules）
 
-Working Rules 独立于按库隔离的 `directives`（后者仅用于服务端 `reflect`），存储全局（`global`）及项目级（`project`）持久行为准则，对应数据表 `working_rules`（Alembic 迁移 `e7a1b2c3d4f5`）与服务接口 `/v1/default/working-rules`。
+Working Rules 为租户级全局行为准则，对应数据表 `working_rules` 与服务接口 `/v1/default/working-rules`。按库隔离的 `directives` 用于服务端 `reflect`。
 
 - 容量与固定预算由 `HINDSIGHT_API_WORKING_RULES_LIMIT_BYTES`（默认 `14336`）、`HINDSIGHT_API_WORKING_RULES_PINNED_LIMIT_CHARS`（默认 `3072`）与 `HINDSIGHT_API_WORKING_RULES_ENTRY_MAX_BYTES`（默认 `8192`）控制。超出总量时仅归档非固定条目（`is_archived = TRUE`，`archive_reason = 'capacity_overflow'`），不会自动转存为记忆库事实。
 - 同一租户的规则写入在事务中串行执行，容量和正文去重基于锁内的规则状态。PostgreSQL 迁移 `f42c9a8e613b` 会移除限制规则正文长度的旧索引。
 - PostgreSQL 整库备份包含工作准则。恢复旧备份时保留目标库已有规则。
 - 服务端数据库与 Control Plane 全局页 `/[locale]/working-rules` 为唯一管理入口；不维护本地 Markdown 双写文件，仅通过 `/v1/default/working-rules/export` 按需导出 Markdown。已归档条目可在 Control Plane 中恢复（Restore）或显式转存到指定记忆库（Promote）。
 - Control Plane 提供“AI 整理”页签，调用 `/organize/preview` 与 `/organize/apply`。应用时在同一事务中校验 `expected_revision` 并执行选中的提案。
-- Coding Agents 在 `SessionStart` 注入按 `project_id` 和 Git 分支过滤后的规则。后续提示钩子在投影 `revision` 变更时注入替代规则块，也会明确清除已变为空的规则集。MCP/DSH 暴露 `hindsight_working_rules` 与 `hindsight_manage_working_rules`。
+- Coding Agents 在 `SessionStart` 注入全局活跃规则。后续提示钩子在投影 `revision` 变更时更新规则块，并清除已变为空的规则集。MCP/DSH 暴露 `hindsight_working_rules` 与 `hindsight_manage_working_rules`。
 
 详见 [ADR-008：工作准则独立子系统](decisions/008-working-rules.md)。

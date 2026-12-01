@@ -2,6 +2,7 @@
 
 import { useState, type ReactNode } from "react";
 import { useTranslations } from "next-intl";
+import type { ReflectResponse } from "@mnemosight/client";
 import { client } from "@/lib/api";
 import { useBank } from "@/lib/bank-context";
 import { Button } from "@/components/ui/button";
@@ -18,7 +19,7 @@ import {
 import { FactType, FactTypeFilter } from "@/components/fact-type-filter";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Sparkles, Info, Tag, Clock, Database, Brain, MessageSquare, X, Play } from "lucide-react";
-import { AttachmentStrip } from "@/components/ui/inline-attachment-text";
+import { AttachmentStrip, type RetainedAttachment } from "@/components/ui/inline-attachment-text";
 import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
 import JsonView from "react18-json-view";
@@ -43,15 +44,45 @@ type BasedOnTab =
 
 type KnowledgeDocument = { source?: string; document_id: string; text?: string };
 
+type StoredObservation = Awaited<ReturnType<typeof client.listObservations>>["items"][number];
+type ReflectObservation = Pick<StoredObservation, "id"> &
+  Partial<Pick<StoredObservation, "text" | "tags" | "source_memories">> & {
+    name?: string;
+    subtype?: string;
+  };
+type ThinkResponse = Omit<ReflectResponse, "based_on"> & {
+  based_on?:
+    | (NonNullable<ReflectResponse["based_on"]> & { observations?: ReflectObservation[] })
+    | null;
+  observations_created?: Array<{ id?: string; name?: string; description?: string }>;
+};
+
 /**
  * The linked knowledge banks' passages reflect read. They reach the agent inside the recall
  * tool's output (`documents`), not in `based_on`, so they are read from the trace.
  */
-export function knowledgeDocuments(trace: any): KnowledgeDocument[] {
+type TraceToolCall = NonNullable<NonNullable<ReflectResponse["trace"]>["tool_calls"]>[number];
+type EvidenceCard = {
+  id?: string | null;
+  name?: string;
+  text?: string;
+  content?: string;
+  context?: string | null;
+  source?: string;
+  document_id?: string | null;
+  attachments?: RetainedAttachment[] | null;
+};
+
+export function knowledgeDocuments(
+  trace?: { tool_calls?: Pick<TraceToolCall, "tool" | "output">[] } | null
+): KnowledgeDocument[] {
   const seen = new Set<string>();
   return (trace?.tool_calls ?? [])
-    .filter((tc: any) => tc.tool === "recall")
-    .flatMap((tc: any) => (tc.output?.documents ?? []) as KnowledgeDocument[])
+    .filter((tc) => tc.tool === "recall")
+    .flatMap((tc) => {
+      const docs = tc.output?.documents;
+      return Array.isArray(docs) ? (docs as KnowledgeDocument[]) : [];
+    })
     .filter((d: KnowledgeDocument) => {
       const key = `${d.document_id}|${d.text ?? ""}`;
       if (seen.has(key)) return false;
@@ -79,7 +110,7 @@ export function ThinkView() {
   const [includeFacts, setIncludeFacts] = useState(true);
   const [includeToolCalls, setIncludeToolCalls] = useState(true);
   const [viewMode, setViewMode] = useState<ViewMode>("answer");
-  const [result, setResult] = useState<any>(null);
+  const [result, setResult] = useState<ThinkResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [tags, setTags] = useState("");
   const [tagsMatch, setTagsMatch] = useState<TagsMatch>("any");
@@ -92,8 +123,8 @@ export function ThinkView() {
   const [feedbackSubmitting, setFeedbackSubmitting] = useState(false);
   const [feedbackSubmitted, setFeedbackSubmitted] = useState(false);
   const [selectedMemoryId, setSelectedMemoryId] = useState<string | null>(null);
-  const [selectedObservation, setSelectedObservation] = useState<any | null>(null);
-  const [fullObservation, setFullObservation] = useState<any | null>(null);
+  const [selectedObservation, setSelectedObservation] = useState<ReflectObservation | null>(null);
+  const [fullObservation, setFullObservation] = useState<ReflectObservation | null>(null);
   const [loadingObservation, setLoadingObservation] = useState(false);
   const [selectedMentalModelId, setSelectedMentalModelId] = useState<string | null>(null);
   const [activeBasedOnTab, setActiveBasedOnTab] = useState<BasedOnTab>("world");
@@ -113,7 +144,7 @@ export function ThinkView() {
   ].filter(Boolean).length;
 
   // Load full observation data when one is selected
-  const handleSelectObservation = async (observation: any) => {
+  const handleSelectObservation = async (observation: ReflectObservation) => {
     setSelectedObservation(observation);
     setFullObservation(null);
     if (!currentBank || !observation?.id) return;
@@ -121,7 +152,7 @@ export function ThinkView() {
     setLoadingObservation(true);
     try {
       const observations = await client.listObservations(currentBank);
-      const fullObs = observations.items?.find((o: any) => o.id === observation.id);
+      const fullObs = observations.items?.find((o) => o.id === observation.id);
       setFullObservation(fullObs || observation);
     } catch (error) {
       console.error("Failed to load observation:", error);
@@ -188,7 +219,7 @@ export function ThinkView() {
       const schemaText = responseSchema.trim();
       const parsedSchema = schemaText ? JSON.parse(schemaText) : undefined;
 
-      const data: any = await client.reflect({
+      const data: ThinkResponse = await client.reflect({
         bank_id: currentBank,
         query,
         budget,
@@ -427,11 +458,7 @@ export function ThinkView() {
                 <span className="text-muted-foreground">{t("toolCallsLabel")}</span>
                 <span className="font-semibold">{result.trace.tool_calls.length}</span>
                 <span className="text-muted-foreground">
-                  (
-                  {result.trace.tool_calls.reduce(
-                    (sum: number, tc: any) => sum + tc.duration_ms,
-                    0
-                  )}
+                  ({result.trace.tool_calls.reduce((sum: number, tc) => sum + tc.duration_ms, 0)}
                   ms)
                 </span>
               </div>
@@ -441,8 +468,7 @@ export function ThinkView() {
                 <span className="text-muted-foreground">{t("llmCallsLabel")}</span>
                 <span className="font-semibold">{result.trace.llm_calls.length}</span>
                 <span className="text-muted-foreground">
-                  (
-                  {result.trace.llm_calls.reduce((sum: number, lc: any) => sum + lc.duration_ms, 0)}
+                  ({result.trace.llm_calls.reduce((sum: number, lc) => sum + lc.duration_ms, 0)}
                   ms)
                 </span>
               </div>
@@ -569,7 +595,7 @@ export function ThinkView() {
                   </CardHeader>
                   <CardContent className="pt-4">
                     <div className="space-y-2">
-                      {result.observations_created.map((obs: any, i: number) => (
+                      {result.observations_created.map((obs, i: number) => (
                         <div
                           key={i}
                           className="p-3 bg-emerald-50 dark:bg-emerald-950/50 rounded-lg border border-emerald-200 dark:border-emerald-800"
@@ -649,7 +675,7 @@ export function ThinkView() {
                                       : t("executingTools", { count: item.tools.length })}
                                     <span className="font-mono"> · +{item.offset_ms}ms</span>
                                   </div>
-                                  {item.tools.map((tc: any, tcIdx: number) => (
+                                  {item.tools.map((tc, tcIdx: number) => (
                                     <div
                                       key={tcIdx}
                                       className="border border-border rounded-lg overflow-hidden"
@@ -721,9 +747,8 @@ export function ThinkView() {
                       {t("basedOnDescription", {
                         count:
                           (result.based_on?.memories?.length || 0) +
-                          (result.based_on?.observations?.filter(
-                            (o: any) => o.subtype !== "directive"
-                          )?.length || 0) +
+                          (result.based_on?.observations?.filter((o) => o.subtype !== "directive")
+                            ?.length || 0) +
                           (result.based_on?.directives?.length || 0) +
                           knowledgeDocuments(result.trace).length,
                       })}
@@ -750,14 +775,12 @@ export function ThinkView() {
                       knowledgeDocuments(result.trace).length > 0 ? (
                       (() => {
                         const memories = result.based_on?.memories || [];
-                        const worldFacts = memories.filter((f: any) => f.type === "world");
-                        const experienceFacts = memories.filter(
-                          (f: any) => f.type === "experience"
-                        );
+                        const worldFacts = memories.filter((f) => f.type === "world");
+                        const experienceFacts = memories.filter((f) => f.type === "experience");
                         // Mental models are in based_on.mental_models
                         const mentalModelFacts = result.based_on?.mental_models || [];
                         const observations = (result.based_on?.observations || []).filter(
-                          (o: any) => o.subtype !== "directive"
+                          (o) => o.subtype !== "directive"
                         );
                         // Directives are in based_on.directives
                         const directives = result.based_on?.directives || [];
@@ -795,7 +818,7 @@ export function ThinkView() {
                           ? activeBasedOnTab
                           : (tabs.find((tab) => tab.count > 0)?.id ?? activeBasedOnTab);
 
-                        const getCurrentFacts = () => {
+                        const getCurrentFacts = (): EvidenceCard[] => {
                           switch (currentTab) {
                             case "directives":
                               return directives;
@@ -839,7 +862,7 @@ export function ThinkView() {
                             {/* Tab Content */}
                             {currentFacts.length > 0 ? (
                               <div className="max-h-[400px] overflow-y-auto pr-2 space-y-3">
-                                {currentFacts.map((item: any, i: number) => (
+                                {currentFacts.map((item, i: number) => (
                                   <div
                                     key={item.id || i}
                                     className={`p-4 bg-muted/50 rounded-lg border border-border/50 ${
@@ -850,8 +873,9 @@ export function ThinkView() {
                                     onClick={() => {
                                       if (currentTab === "directives" || currentTab === "documents")
                                         return; // Not clickable
+                                      if (!item.id) return;
                                       if (currentTab === "observations")
-                                        handleSelectObservation(item);
+                                        void handleSelectObservation({ ...item, id: item.id });
                                       else if (currentTab === "mental_models")
                                         setSelectedMentalModelId(item.id);
                                       else setSelectedMemoryId(item.id);
@@ -883,7 +907,7 @@ export function ThinkView() {
                                       (() => {
                                         const colonIdx = item.text?.indexOf(": ") ?? -1;
                                         const name =
-                                          colonIdx > 0 ? item.text.slice(0, colonIdx) : item.id;
+                                          colonIdx > 0 ? item.text?.slice(0, colonIdx) : item.id;
                                         return (
                                           <>
                                             <div className="font-medium text-sm">{name}</div>
@@ -903,7 +927,7 @@ export function ThinkView() {
                                             {item.context}
                                           </div>
                                         )}
-                                        {item.attachments?.length > 0 && currentBank && (
+                                        {(item.attachments?.length ?? 0) > 0 && currentBank && (
                                           // Each attachment links to its own bytes; stop the click
                                           // so it does not also open the memory dialog.
                                           <div
@@ -1043,7 +1067,7 @@ export function ThinkView() {
                       })}
                     </h3>
                     <div className="space-y-2">
-                      {fullObservation.source_memories.map((mem: any, i: number) => (
+                      {fullObservation.source_memories.map((mem, i: number) => (
                         <div key={i} className="p-3 bg-muted rounded-lg">
                           <div className="text-sm text-muted-foreground whitespace-pre-wrap">
                             {mem.text || (typeof mem === "string" ? mem : "")}

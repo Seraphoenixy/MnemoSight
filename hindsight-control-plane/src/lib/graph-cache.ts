@@ -1,4 +1,4 @@
-import { client } from "@/lib/api";
+import { client, type MemoryGraphResponse } from "@/lib/api";
 
 /**
  * Last graph read per query, kept across tab switches so the Memories tabs
@@ -9,7 +9,7 @@ import { client } from "@/lib/api";
 
 export type GraphParams = Parameters<typeof client.getGraph>[0];
 
-type Entry = { data: unknown; at: number };
+type Entry = { data: MemoryGraphResponse; at: number };
 
 // Younger than this, a cached read is shown as-is; older, it is shown and
 // refreshed in the background.
@@ -18,7 +18,7 @@ export const GRAPH_FRESH_MS = 30_000;
 const MAX_ENTRIES = 9;
 
 const results = new Map<string, Entry>();
-const inflight = new Map<string, Promise<unknown>>();
+const inflight = new Map<string, Promise<MemoryGraphResponse>>();
 let globalGeneration = 0;
 const bankGenerations = new Map<string, number>();
 
@@ -69,7 +69,7 @@ export function isFresh(entry: Entry, now = Date.now()): boolean {
   return now - entry.at < GRAPH_FRESH_MS;
 }
 
-export function storeGraph(p: GraphParams, data: unknown, now = Date.now()): void {
+export function storeGraph(p: GraphParams, data: MemoryGraphResponse, now = Date.now()): void {
   const key = graphKey(p);
   results.delete(key);
   results.set(key, { data, at: now });
@@ -79,7 +79,7 @@ export function storeGraph(p: GraphParams, data: unknown, now = Date.now()): voi
 }
 
 /** Read the graph, joining a read of the same query that is already running. */
-export function fetchGraph(p: GraphParams, signal?: AbortSignal): Promise<unknown> {
+export function fetchGraph(p: GraphParams, signal?: AbortSignal): Promise<MemoryGraphResponse> {
   const running = inflight.get(graphKey(p));
   if (running) return running;
   return client.getGraph(p, signal);
@@ -103,7 +103,10 @@ export function prefetchGraph(p: GraphParams): Promise<void> {
       }
       return data;
     })
-    .finally(() => inflight.delete(key));
+    .finally(() => {
+      // An invalidation can start a new read before this request finishes.
+      if (inflight.get(key) === read) inflight.delete(key);
+    });
   inflight.set(key, read);
   return read.then(
     () => undefined,
@@ -113,20 +116,25 @@ export function prefetchGraph(p: GraphParams): Promise<void> {
 
 type GraphShape = {
   total_units?: number;
-  edges?: unknown[];
-  table_rows?: { id: string; text?: string }[];
+  nodes?: MemoryGraphResponse["nodes"];
+  edges?: MemoryGraphResponse["edges"];
+  table_rows?: MemoryGraphResponse["table_rows"];
 };
 
-/** Same memories, same text, same edge count: nothing on screen would change. */
-export function sameGraph(a: unknown, b: unknown): boolean {
+/** A background refresh reuses the graph only if its displayed data matches. */
+export function sameGraph(a: GraphShape | null, b: GraphShape | null): boolean {
   if (a === b) return true;
-  const x = a as GraphShape | null;
-  const y = b as GraphShape | null;
-  if (!x || !y) return false;
-  if (x.total_units !== y.total_units) return false;
-  if (x.edges?.length !== y.edges?.length) return false;
-  const rx = x.table_rows ?? [];
-  const ry = y.table_rows ?? [];
-  if (rx.length !== ry.length) return false;
-  return rx.every((r, i) => r.id === ry[i].id && r.text === ry[i].text);
+  if (!a || !b || a.total_units !== b.total_units) return false;
+  // Compare one item at a time so unchanged large graphs do not require a second full serialization.
+  function sameItems<T>(left: T[] = [], right: T[] = []): boolean {
+    return (
+      left.length === right.length &&
+      left.every((item, i) => JSON.stringify(item) === JSON.stringify(right[i]))
+    );
+  }
+  return (
+    sameItems(a.table_rows, b.table_rows) &&
+    sameItems(a.nodes, b.nodes) &&
+    sameItems(a.edges, b.edges)
+  );
 }

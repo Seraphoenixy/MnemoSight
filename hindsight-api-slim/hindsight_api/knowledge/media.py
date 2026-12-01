@@ -147,14 +147,6 @@ def media_type_of(kind: Kind, filename: str | None) -> MediaType:
 # --- images ------------------------------------------------------------------------------------
 
 
-def open_image(data: bytes):
-    from PIL import Image
-
-    image = Image.open(io.BytesIO(data))
-    image.load()
-    return image.convert("RGB")
-
-
 def sniff_image_mime(data: bytes) -> str:
     if data[:8] == b"\x89PNG\r\n\x1a\n":
         return "image/png"

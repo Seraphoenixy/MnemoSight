@@ -179,6 +179,8 @@ class TestEveryRemoteRerankerRetries:
             and issubclass(obj, CrossEncoderModel)
             and obj is not CrossEncoderModel
             and obj is not MultiCrossEncoder  # a chain, not a backend
+            # The managed local backend implements per-candidate timeout and fallback.
+            and obj is not cross_encoder_module.LlamaCppCrossEncoder
         ]
 
     def test_every_backend_implements_predict_via_the_shared_entry_point(self):
@@ -216,7 +218,6 @@ class TestEveryRemoteRerankerRetries:
             ("alibaba", {"reranker_alibaba_api_key": "k"}),
             ("google", {"reranker_google_project_id": "p"}),
             ("litellm", {"reranker_litellm_api_base": "https://example.invalid"}),
-            ("litellm-sdk", {"reranker_litellm_sdk_api_key": "k"}),
         ],
     )
     def test_factory_gives_every_remote_provider_a_policy(self, provider, extra):

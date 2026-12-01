@@ -24,7 +24,6 @@ from sqlalchemy import Connection, engine_from_config, pool
 from sqlalchemy.engine import Engine
 
 from hindsight_api.db_url import is_oracle_url, to_libpq_url
-from hindsight_api.models import Base
 
 
 def load_env() -> None:
@@ -42,7 +41,8 @@ def load_env() -> None:
 load_env()
 
 config = context.config
-target_metadata = Base.metadata
+# Both dialect schemas are defined by the migration history.
+target_metadata = None
 
 
 def _normalize_oracle_url(url: str) -> str:

@@ -15,7 +15,7 @@ export type RetainStrategy<TLabels = unknown> = {
 };
 
 export function deserializeRetainStrategies<TLabels>(
-  dict: Record<string, Record<string, any>> | null,
+  dict: Record<string, Partial<RetainStrategyValues<TLabels>>> | null,
   parseEntityLabels: (raw: unknown) => TLabels | null
 ): RetainStrategy<TLabels>[] {
   if (!dict) return [];
@@ -38,11 +38,11 @@ export function deserializeRetainStrategies<TLabels>(
 
 export function serializeRetainStrategies<TLabels>(
   local: RetainStrategy<TLabels>[]
-): Record<string, Record<string, any>> | null {
-  const dict: Record<string, Record<string, any>> = {};
+): Record<string, Partial<RetainStrategyValues<TLabels>>> | null {
+  const dict: Record<string, Partial<RetainStrategyValues<TLabels>>> = {};
   for (const s of local) {
     if (!s.name.trim()) continue;
-    const overrides: Record<string, any> = {};
+    const overrides: Partial<RetainStrategyValues<TLabels>> = {};
     if (s.values.retain_extraction_mode !== null)
       overrides.retain_extraction_mode = s.values.retain_extraction_mode;
     if (s.values.retain_chunk_size !== null)

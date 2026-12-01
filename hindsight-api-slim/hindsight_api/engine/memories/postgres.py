@@ -1810,20 +1810,15 @@ class PostgresMemories(MemoriesExtension):
     async def record_recall_hits(self, *, conn, fq_table, bank_id: str, unit_ids: list[str]) -> None:
         await pg_writes.record_recall_hits(conn=conn, fq_table=fq_store_table, bank_id=bank_id, unit_ids=unit_ids)
 
-    async def load_dream_units(self, *, conn, bank_id: str, limit: int = 800) -> list[dict[str, Any]]:
+    async def load_dream_units(self, *, conn, bank_id: str, **kwargs: Any) -> list[dict[str, Any]]:
         from .pg import dream as pg_dream
 
-        return await pg_dream.load_dream_units(conn, bank_id=bank_id, limit=limit)
+        return await pg_dream.load_dream_units(conn, bank_id=bank_id, **kwargs)
 
-    async def verify_dream_sources(self, *, conn, bank_id: str, unit_ids: list[str]) -> set[str]:
+    async def lock_dream_sources(self, *, conn, bank_id: str, unit_ids: list[str]) -> list[Any]:
         from .pg import dream as pg_dream
 
-        return await pg_dream.verify_dream_sources(conn, bank_id=bank_id, unit_ids=unit_ids)
-
-    async def get_dream_unit_info(self, *, conn, bank_id: str, unit_id: str) -> dict[str, Any] | None:
-        from .pg import dream as pg_dream
-
-        return await pg_dream.get_dream_unit_info(conn, bank_id=bank_id, unit_id=unit_id)
+        return await pg_dream.lock_dream_sources(conn, bank_id=bank_id, unit_ids=unit_ids)
 
     async def rewrite_dream_unit_text(
         self,

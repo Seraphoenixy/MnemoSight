@@ -407,16 +407,6 @@ SETTING_GROUPS: tuple[SettingGroup, ...] = (
                 ),
             ),
             SettingField(
-                key="HINDSIGHT_API_EMBEDDINGS_LOCAL_MAX_CONCURRENT",
-                label="Local concurrency",
-                kind="number",
-                default="4",
-                description="Threads running the local model at once. 1 is lowest memory on Windows.",
-                placeholder="4",
-                label_zh="本地并发数",
-                description_zh="同时运行本地模型的线程数。Windows 上设为 1 内存占用最低。",
-            ),
-            SettingField(
                 key="HINDSIGHT_API_EMBEDDINGS_OPENAI_MODEL",
                 label="OpenAI model",
                 kind="combo",

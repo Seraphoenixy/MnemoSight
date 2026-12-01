@@ -20,7 +20,6 @@ import {
   AttachmentStrip,
   InlineAttachmentText,
   countMatches,
-  hasInlineAttachment,
 } from "@/components/ui/inline-attachment-text";
 
 const IMAGE_ID = "c414cd0e204d";
@@ -35,21 +34,6 @@ const FILE = {
 };
 
 afterEach(cleanup);
-
-describe("hasInlineAttachment", () => {
-  it("detects a placeholder and is not confused by ordinary prose", () => {
-    expect(hasInlineAttachment(`see ⟦hs-att:${IMAGE_ID}⟧ here`)).toBe(true);
-    expect(hasInlineAttachment("no attachments in this article")).toBe(false);
-  });
-
-  it("does not leak regex state between calls", () => {
-    // A /g regex advances lastIndex; a shared one would return false on the
-    // second identical call and silently stop rendering attachments.
-    const text = `⟦hs-att:${IMAGE_ID}⟧`;
-    expect(hasInlineAttachment(text)).toBe(true);
-    expect(hasInlineAttachment(text)).toBe(true);
-  });
-});
 
 describe("InlineAttachmentText", () => {
   it("renders an image in the position its placeholder occupied", () => {
@@ -74,7 +58,11 @@ describe("InlineAttachmentText", () => {
 
   it("renders a non-image attachment as a downloadable card, not an image", () => {
     render(
-      <InlineAttachmentText bankId="bank-a" text={`policy: ⟦hs-att:${FILE_ID}⟧`} attachments={[FILE]} />
+      <InlineAttachmentText
+        bankId="bank-a"
+        text={`policy: ⟦hs-att:${FILE_ID}⟧`}
+        attachments={[FILE]}
+      />
     );
 
     expect(screen.queryByRole("img")).toBeNull();

@@ -1,19 +1,23 @@
 """Unit tests for the Dream engine (scanner, adjudicator, models)."""
 
+import json
 import threading
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
+from uuid import uuid4
 
+import asyncpg
 import numpy as np
 import pytest
 
-from hindsight_api.engine.dream import _pairwise, orchestrator
+from hindsight_api.engine.dream import _pairwise, executor, orchestrator
 from hindsight_api.engine.dream.adjudicator import DreamAdjudicator
 from hindsight_api.engine.dream.models import (
     DecayBatchDecision,
     DecayDecisionItem,
     DreamMode,
+    DreamScanCursor,
     ManagedSkillRecord,
     MergeDecision,
     RulePromotionCandidate,
@@ -21,7 +25,11 @@ from hindsight_api.engine.dream.models import (
     SkillEvolutionDecision,
     compute_proposal_fingerprint,
 )
+from hindsight_api.engine.dream.queries import list_dream_proposals, list_dream_runs
 from hindsight_api.engine.dream.scanner import DreamScanner
+from hindsight_api.engine.dream.skills import get_managed_skill_bundle, list_managed_skills
+from hindsight_api.engine.memories.pg.dream import load_dream_units
+from hindsight_api.models import RequestContext
 
 
 async def test_dream_runs_pairwise_scans_off_the_event_loop(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -40,7 +48,7 @@ async def test_dream_runs_pairwise_scans_off_the_event_loop(monkeypatch: pytest.
 
     pool = MagicMock()
     pool.acquire.return_value.__aenter__.return_value = SimpleNamespace(
-        execute=AsyncMock(), fetch=AsyncMock(return_value=[])
+        execute=AsyncMock(), fetch=AsyncMock(return_value=[]), fetchval=AsyncMock(return_value=None)
     )
     engine = SimpleNamespace(_pool=pool, _llm_config=None)
     monkeypatch.setattr(orchestrator, "gc_expired_dream_proposals", AsyncMock())
@@ -56,6 +64,32 @@ async def test_dream_runs_pairwise_scans_off_the_event_loop(monkeypatch: pytest.
     assert scans == ["redundant", "procedural"]
 
 
+async def test_pending_rule_source_is_deduplicated_before_model_call(monkeypatch: pytest.MonkeyPatch) -> None:
+    unit = _make_unit("a", "A global behavior from project evidence", proof_count=3, recall_count=4)
+    pool = MagicMock()
+    pool.acquire.return_value.__aenter__.return_value = SimpleNamespace(
+        execute=AsyncMock(),
+        fetchval=AsyncMock(return_value=None),
+        fetch=AsyncMock(
+            return_value=[
+                {
+                    "proposal_fingerprint": "legacy-fingerprint-with-different-wording",
+                    "status": "pending",
+                    "action_type": "PROMOTE_RULE",
+                    "source_memory_ids": ["a"],
+                    "payload": {"rule_content": "Existing recommendation"},
+                }
+            ]
+        ),
+    )
+    model_call = AsyncMock()
+    engine = SimpleNamespace(_pool=pool, _llm_config=SimpleNamespace(call=model_call))
+    monkeypatch.setattr(orchestrator, "load_bank_units", AsyncMock(return_value=[unit]))
+    result = await orchestrator.run_dream_job(engine, "test-bank", modes=["promote_rules"], dry_run=True)
+    assert result["stats"]["proposals_created"] == 0
+    model_call.assert_not_awaited()
+
+
 def _make_unit(
     uid: str,
     text: str,
@@ -66,6 +100,7 @@ def _make_unit(
     recall_count: int = 0,
     age_days: int = 10,
     entities: list[str] | None = None,
+    tags: list[str] | None = None,
 ) -> ScannedUnit:
     created = datetime.now(UTC) - timedelta(days=age_days)
     return ScannedUnit(
@@ -74,7 +109,7 @@ def _make_unit(
         fact_type=fact_type,
         text=text,
         context=None,
-        tags=[],
+        tags=tags or [],
         proof_count=proof_count,
         recall_count=recall_count,
         source_memory_ids=[],
@@ -98,6 +133,193 @@ def test_scanner_redundant_clusters_respects_type_and_similarity():
     clusters = scanner.scan_redundant_clusters([u1, u2, u3, u4], min_sim=0.80)
     assert len(clusters) == 1
     assert {u.id for u in clusters[0].units} == {u1.id, u2.id}
+
+
+def test_cross_project_evidence_can_form_skill_cluster_but_cannot_form_destructive_cluster():
+    scanner = DreamScanner()
+    left = _make_unit("a", "Portable procedure", fact_type="experience", emb=[1.0], tags=["project:alpha"])
+    right = _make_unit("b", "Portable procedure", fact_type="experience", emb=[1.0], tags=["project:beta"])
+    ambiguous = _make_unit(
+        "c", "Multiple project tags", fact_type="experience", emb=[1.0], tags=["project:alpha", "project:beta"]
+    )
+    assert scanner.scan_redundant_clusters([left, right, ambiguous]) == []
+    assert scanner.scan_procedural_clusters([left, right, ambiguous], []) == []
+    clusters = scanner.scan_procedural_clusters([left, right, ambiguous], [], cross_projects=True)
+    assert len(clusters) == 1
+    assert {unit.id for unit in clusters[0].units} == {"a", "b"}
+
+
+async def test_dream_store_prune_window_reaches_old_records_and_project_filter(pg0_db_url: str) -> None:
+    conn = await asyncpg.connect(pg0_db_url)
+    transaction = conn.transaction()
+    await transaction.start()
+    try:
+        bank = f"dream-{uuid4()}"
+        await conn.execute("INSERT INTO banks (bank_id) VALUES ($1)", bank)
+        await conn.execute(
+            """
+            INSERT INTO memory_units (bank_id, text, created_at, tags, observation_scopes)
+            VALUES ($1, 'recent', now(), ARRAY['project:alpha'], NULL),
+                   ($1, 'old alpha', now() - interval '60 days', ARRAY[]::text[], '[["project:alpha"]]'),
+                   ($1, 'old beta', now() - interval '70 days', ARRAY['project:beta'], NULL)
+            """,
+            bank,
+        )
+        current = await load_dream_units(conn, bank_id=bank, limit=1)
+        assert [row["text"] for row in current] == ["recent"]
+        old = await load_dream_units(conn, bank_id=bank, prune=True, limit=1)
+        assert [row["text"] for row in old] == ["old beta"]
+        cursor = DreamScanCursor(created_at=old[0]["created_at"], id=old[0]["id"])
+        rest = await load_dream_units(conn, bank_id=bank, prune=True, cursor=cursor)
+        assert [row["text"] for row in rest] == ["old alpha"]
+        alpha = await load_dream_units(conn, bank_id=bank, project_id="alpha")
+        assert [row["text"] for row in alpha] == ["recent", "old alpha"]
+    finally:
+        await transaction.rollback()
+        await conn.close()
+
+
+@pytest.mark.parametrize("second_project", ["alpha", "beta"])
+async def test_workflow_from_one_or_more_projects_can_become_global_skill(pg0_db_url: str, second_project: str) -> None:
+    conn = await asyncpg.connect(pg0_db_url)
+    transaction = conn.transaction()
+    await transaction.start()
+    try:
+        bank = f"dream-{uuid4()}"
+        await conn.execute("INSERT INTO banks (bank_id) VALUES ($1)", bank)
+        source_ids = [
+            await conn.fetchval(
+                """
+                INSERT INTO memory_units (bank_id, text, tags, fact_type, embedding)
+                VALUES ($1, $2, ARRAY[$3::varchar], 'experience', $4::vector) RETURNING id::text
+                """,
+                bank,
+                f"Collect a reproducible error report in {project}",
+                f"project:{project}",
+                json.dumps([1.0] + [0.0] * 383),
+            )
+            for project in ("alpha", second_project)
+        ]
+        decision = SkillEvolutionDecision(
+            action="create_skill",
+            target_scope="global",
+            confidence=0.95,
+            slug="collect-error-report",
+            content_markdown="---\nname: collect-error-report\n---\nCollect the error and reproduction steps.",
+            absorb_source_ids=source_ids,
+        )
+        pool = MagicMock()
+        pool.acquire.return_value.__aenter__.return_value = conn
+        engine = SimpleNamespace(
+            _pool=pool,
+            _llm_config=SimpleNamespace(call=AsyncMock(return_value=SimpleNamespace(content=decision))),
+            _authenticate_tenant=AsyncMock(),
+            _get_backend=AsyncMock(return_value=pool),
+            embeddings=None,
+        )
+        result = await orchestrator.run_dream_job(engine, bank, modes=["promote_skills"])
+        assert result["stats"]["skill_proposals_count"] == 1
+        rc = RequestContext(internal=True)
+        runs = await list_dream_runs(engine, bank_id=bank, limit=20, request_context=rc)
+        assert runs["runs"][0]["id"] == result["run_id"]
+        for action_type, expected in ((None, result["proposals"]), ("PRUNE", [])):
+            proposals = await list_dream_proposals(
+                engine,
+                bank_id=bank,
+                limit=20,
+                status="pending",
+                action_type=action_type,
+                offset=0,
+                request_context=rc,
+            )
+            assert [proposal["id"] for proposal in proposals["proposals"]] == expected
+        applied = await executor.apply_dream_proposals(engine, bank, result["proposals"], purge_promoted_sources=True)
+        assert applied["applied"] == result["proposals"]
+        assert applied["purged_memories"] == 0
+        assert await conn.fetchval("SELECT count(*) FROM memory_units WHERE bank_id = $1", bank) == 2
+
+        await conn.execute(
+            """
+            INSERT INTO managed_skills (bank_id, slug, title, trigger_description, content_markdown,
+                                        target_scope, project_id)
+            VALUES ($1, $2, 'Project variant', 'Within alpha', 'alpha procedure', 'project', 'alpha'),
+                   ($1, 'legacy', 'Unknown owner', 'Legacy', 'legacy procedure', 'project', NULL)
+            """,
+            bank,
+            decision.slug,
+        )
+        for project, expected_count in (("alpha", 2), ("beta", 1), (None, 1)):
+            page = await list_managed_skills(
+                engine,
+                bank_id=bank,
+                project_id=project,
+                include_all=False,
+                limit=20,
+                offset=0,
+                request_context=rc,
+            )
+            assert page.total == expected_count
+        bundle = await get_managed_skill_bundle(
+            engine,
+            bank_id=bank,
+            slug=decision.slug,
+            project_id=None,
+            request_context=rc,
+        )
+        assert bundle is not None and bundle.target_scope == "global"
+        project_bundle = await get_managed_skill_bundle(
+            engine,
+            bank_id=bank,
+            slug=decision.slug,
+            project_id="alpha",
+            request_context=rc,
+        )
+        assert project_bundle is not None and project_bundle.content_markdown == "alpha procedure"
+    finally:
+        await transaction.rollback()
+        await conn.close()
+
+
+@pytest.mark.parametrize(
+    ("missing", "edited", "different_project", "reason"),
+    [
+        (True, False, False, "sources_missing"),
+        (False, True, False, "sources_changed"),
+        (False, False, True, "scope_changed"),
+    ],
+)
+async def test_apply_checks_all_reviewed_sources_before_rewriting(
+    monkeypatch: pytest.MonkeyPatch, missing: bool, edited: bool, different_project: bool, reason: str
+) -> None:
+    left = _make_unit("a", "Original", tags=["project:alpha"])
+    right = _make_unit("b", "Duplicate", tags=["project:beta" if different_project else "project:alpha"])
+    snapshots = [left.to_snapshot(), right.to_snapshot()]
+    current = [dict(unit.to_snapshot(), project_id=None, observation_scopes=None) for unit in (left, right)]
+    if missing:
+        current.pop()
+    elif edited:
+        current[1]["text"] = "Edited after the proposal was generated"
+    store = SimpleNamespace(lock_dream_sources=AsyncMock(return_value=current), delete_memories=AsyncMock())
+    monkeypatch.setattr(executor, "get_memories", lambda: store)
+    pool = MagicMock()
+    conn = pool.acquire.return_value.__aenter__.return_value
+    conn.transaction = MagicMock()
+    conn.fetchrow = AsyncMock(
+        return_value={
+            "action_type": "MERGE_OBSERVATIONS",
+            "status": "pending",
+            "source_memory_ids": ["a", "b"],
+            "source_snapshot": snapshots,
+            "payload": {"survivor_id": "a", "absorb_or_purge_ids": ["b"], "merged_text": "Combined"},
+            "expires_at": datetime.now(UTC) + timedelta(days=1),
+        }
+    )
+    conn.execute = AsyncMock()
+    result = await executor.apply_dream_proposals(SimpleNamespace(_pool=pool), "test-bank", ["proposal"])
+    assert result["applied"] == []
+    assert result["skipped"] == [{"id": "proposal", "reason": reason}]
+    assert "SET status = 'expired'" in conn.execute.await_args.args[0]
+    store.delete_memories.assert_not_awaited()
 
 
 def test_scanner_decay_candidates_filters_recalled_and_observations():
@@ -124,10 +346,13 @@ def test_scanner_procedural_clusters_matches_existing_and_new_skills():
         description_embedding=[1.0, 0.0, 0.0],
         content_markdown="---\nname: debug-codex-hooks\n---\n",
         target_scope="project",
+        project_id="repo",
         version=1,
         source_memory_ids=[],
     )
-    e_match = _make_unit("e1", "Codex hook failed on Windows", fact_type="experience", emb=[0.98, 0.1, 0.0])
+    e_match = _make_unit(
+        "e1", "Codex hook failed on Windows", fact_type="experience", emb=[0.98, 0.1, 0.0], tags=["project:repo"]
+    )
     e_new1 = _make_unit(
         "e2", "Run pg0 migration check", fact_type="experience", emb=[0.0, 1.0, 0.0], entities=["alembic"]
     )
@@ -221,13 +446,14 @@ async def test_adjudicator_respects_budget_and_parses_actions():
                 parsed = RulePromotionCandidate(
                     should_promote=True,
                     confidence=0.88,
-                    scope="project",
+                    scope="global",
                     rule_content="Always run ruff before commit.",
                     rationale="High proof",
                 )
             else:
                 parsed = SkillEvolutionDecision(
                     action="create_skill",
+                    target_scope="global",
                     confidence=0.9,
                     slug="run-migrations",
                     title="Run Migrations",

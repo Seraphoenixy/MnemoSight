@@ -327,6 +327,7 @@ hindsight-admin restore INPUT [OPTIONS]
 |--------|-------------|---------|
 | `--schema`, `-s` | Database schema to restore to | `public` |
 | `--yes`, `-y` | Skip confirmation prompt | `false` |
+| `--allow-missing-dream` | Allow restoring an older archive that omits existing Dream runs, proposals, or managed skills | `false` |
 
 **Examples:**
 

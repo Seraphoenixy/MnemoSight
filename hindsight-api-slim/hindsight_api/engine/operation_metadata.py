@@ -90,17 +90,6 @@ class KnowledgeIngestChildMetadata:
 
 
 @dataclass
-class RetainMetadata:
-    """Metadata for regular retain operations (non-batched, deprecated async path)."""
-
-    items_count: int
-
-    def to_dict(self) -> dict[str, Any]:
-        """Convert to dict for JSON serialization."""
-        return asdict(self)
-
-
-@dataclass
 class RetainExtractionErrors:
     """Non-fatal fact extraction failures observed inside one retain operation."""
 
@@ -171,27 +160,6 @@ class RetainOutcomeAggregate:
             extraction_errors_count=self.extraction_errors.count,
             extraction_errors_sample=self.extraction_errors.sample,
         )
-
-
-@dataclass
-class ConsolidationMetadata:
-    """Metadata for consolidation operations."""
-
-    # Currently empty, but structure for future fields
-    def to_dict(self) -> dict[str, Any]:
-        """Convert to dict for JSON serialization."""
-        return asdict(self)
-
-
-@dataclass
-class RefreshMentalModelMetadata:
-    """Metadata for mental model refresh operations."""
-
-    mental_model_id: str
-
-    def to_dict(self) -> dict[str, Any]:
-        """Convert to dict for JSON serialization."""
-        return asdict(self)
 
 
 @dataclass

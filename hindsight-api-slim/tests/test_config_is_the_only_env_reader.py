@@ -93,7 +93,7 @@ def _env_constants(tree: ast.AST) -> dict[str, str]:
 
 @pytest.fixture(scope="module")
 def config_env_names() -> dict[str, str]:
-    return _env_constants(ast.parse(CONFIG_PATH.read_text()))
+    return _env_constants(ast.parse(CONFIG_PATH.read_text(encoding="utf-8")))
 
 
 def _modules() -> list[Path]:
@@ -106,7 +106,7 @@ def test_no_module_outside_config_reads_a_hindsight_env_var(config_env_names):
         rel = path.relative_to(PACKAGE_ROOT).as_posix()
         if rel in EXEMPT or rel.startswith("alembic/versions/"):
             continue
-        tree = ast.parse(path.read_text())
+        tree = ast.parse(path.read_text(encoding="utf-8"))
         for read in _env_reads(tree, _env_constants(tree), config_env_names):
             offenders.append(f"{rel}:{read.lineno} reads {read.name}")
 
@@ -132,7 +132,7 @@ def test_every_exemption_still_applies():
         if not path.exists():
             stale.append(f"{rel} (file is gone)")
             continue
-        source = path.read_text()
+        source = path.read_text(encoding="utf-8")
         if "os.environ" not in source and "os.getenv" not in source:
             stale.append(f"{rel} (no longer touches the environment)")
     assert not stale, "Stale entries in EXEMPT:\n  " + "\n  ".join(stale)

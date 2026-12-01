@@ -216,6 +216,8 @@
       "runsEmpty": "No Dream runs recorded yet.",
       "loadError": "Failed to load Dream data",
       "triggerError": "Failed to trigger Dream",
+      "runError": "Dream 실행에 실패했습니다.",
+      "applySkipped": "제안을 적용할 수 없습니다. 목록을 새로 고치거나 Dream을 다시 실행하세요.",
       "triggerSuccess": "Dream queued (op: {opId})",
       "applyError": "Failed to apply proposal",
       "applySuccess": "Proposal applied and redundant sources purged",

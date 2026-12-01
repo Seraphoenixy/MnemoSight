@@ -26,6 +26,7 @@ import pytest_asyncio
 
 from hindsight_api.api import create_app
 from hindsight_api.engine.bank_templates import BankTemplateConfig
+from tests.refresh_support import cross_encoder, embeddings  # noqa: F401 -- deterministic module fixtures
 
 # Each tuple is (field_name, applied_value). Values chosen to differ
 # visibly from defaults so round-trip bugs surface.

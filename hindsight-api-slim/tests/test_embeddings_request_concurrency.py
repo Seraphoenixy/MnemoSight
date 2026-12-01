@@ -32,7 +32,6 @@ from hindsight_api.engine.embeddings import (
 from hindsight_api.engine.retain.embedding_coalescer import resolve_max_batch_size
 from tests.aiohttp_stub import Handler, stub_server
 
-
 # How long a held request, or the wait for the bound to fill, may take. Generous: it only
 # guards against a hang, and a held handler that gave up first would close its request and
 # leave the bound one short of full (#6475).
@@ -402,11 +401,6 @@ def test_coalescer_and_backend_together_land_on_the_backends_bound() -> None:
 # written with. A per-provider test cannot catch the provider nobody wrote a test for,
 # so these two assert over the whole family, read straight from the module's source.
 
-# Backends that run the model in-process. They have no round trip to overlap, batch
-# internally (SentenceTransformers' own batching / a bounded ONNX forward pass), and must
-# keep the sequential default — an exemption, not an oversight.
-_IN_PROCESS_BACKENDS = {"LocalSTEmbeddings", "OnnxEmbeddings"}
-
 
 def _embeddings_module_ast() -> ast.Module:
     import hindsight_api.engine.embeddings as module
@@ -422,7 +416,7 @@ def test_every_remote_provider_batches_through_the_shared_fan_out() -> None:
         if not isinstance(node, ast.ClassDef) or not node.name.endswith("Embeddings"):
             continue
         # SplitEmbeddings is a router: each side it delegates to is checked here on its own.
-        if node.name in _IN_PROCESS_BACKENDS or node.name in ("Embeddings", "SplitEmbeddings"):
+        if node.name in ("Embeddings", "SplitEmbeddings"):
             continue
         # A provider that subclasses another provider (CodexOAuthEmbeddings only refreshes
         # an OAuth token and delegates) inherits the batching from its base.
@@ -451,7 +445,8 @@ def test_the_factory_gives_every_remote_provider_its_concurrency() -> None:
         call = node.value
         if not isinstance(call.func, ast.Name) or not call.func.id.endswith("Embeddings"):
             continue
-        # A bare `return SomeEmbeddings(...)` is only correct for the in-process backends.
-        if call.func.id not in _IN_PROCESS_BACKENDS:
-            unwrapped.append(call.func.id)
+        # Managed llama-server is local and keeps its own request limit.
+        if call.func.id == "LlamaCppEmbeddings":
+            continue
+        unwrapped.append(call.func.id)
     assert not unwrapped, f"providers returned without _with_request_concurrency: {unwrapped}"

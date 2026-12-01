@@ -5,6 +5,7 @@
 // page images in a grid (with a viewer), an image, one player per audio or video
 // window, or text passages.
 
+import Image from "next/image";
 import * as React from "react";
 import { useTranslations } from "next-intl";
 import {
@@ -178,12 +179,15 @@ function Passages({
                 highlightPassage === p.index && "ring-2 ring-primary"
               )}
             >
-              <img
-                src={proxiedMediaUrl(p.passage_url!)}
-                alt={`${label} — ${p.page ?? p.index + 1}`}
-                loading="lazy"
-                className="aspect-[3/4] w-full bg-white object-contain"
-              />
+              <div className="relative aspect-[3/4] w-full bg-white">
+                <Image
+                  src={proxiedMediaUrl(p.passage_url!)}
+                  alt={`${label} — ${p.page ?? p.index + 1}`}
+                  fill
+                  unoptimized
+                  className="object-contain"
+                />
+              </div>
               <div className="border-t border-border px-2.5 py-1.5 text-xs text-muted-foreground group-hover:text-foreground">
                 <PassageLocation passage={p} />
               </div>
@@ -249,6 +253,7 @@ function OriginalPreview({ doc }: { doc: KnowledgeDocumentDetail }) {
 
   if (doc.media_type === "image") {
     return (
+      // eslint-disable-next-line @next/next/no-img-element -- The authenticated preview uses the source image’s intrinsic dimensions.
       <img src={url} alt={documentLabel(doc)} className="mx-auto max-h-[70vh] object-contain" />
     );
   }

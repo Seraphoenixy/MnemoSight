@@ -28,7 +28,7 @@ import { diagFilePath } from "./diag";
 import { describeError } from "./log";
 import type { RetainStamp } from "./retain-stamp";
 import type { PageTrigger } from "./missions";
-import { resolveProjectScope } from "./bank";
+import { normalizeProjectScopeId, resolveProjectScope } from "./bank";
 import { detectWorkspacesInTexts, resolveWorkspaceForPath } from "./workspace-detect";
 import {
   previewEngineeringMemory,
@@ -43,7 +43,7 @@ function resolveToolClient(client: HindsightClient, workspace?: string): Hindsig
   if (resolved) return client.withProjectScope(resolved);
   if (!target.includes("/") && !target.includes("\\")) {
     return client.withProjectScope({
-      id: encodeURIComponent(target.normalize("NFC").toLowerCase()),
+      id: normalizeProjectScopeId(target),
       name: target,
     });
   }
@@ -427,12 +427,10 @@ export function buildPageTools(
     {
       name: "hindsight_search_pages",
       description:
-        "Search or list this project's Hindsight pages — hybrid full-text + semantic search, " +
-        "server-side. Call this when the user's question may be answered by the project's " +
-        "accumulated knowledge (architecture, conventions, decisions, initiatives) rather than by " +
-        "reading code. Omit `query` to list all pages in the project (id, title, description). " +
-        "Pass `full: true` to return full page bodies directly instead of snippets only, avoiding " +
-        "a separate hindsight_read_page call. " +
+        'Search Hindsight pages for the current workspace. For a first lookup, pass {"query":"topic","limit":3}. ' +
+        "The results contain ranked snippets and page IDs. Omit query to list the workspace's pages. " +
+        'Use {"query":"topic","limit":1,"full":true} when you need the full body of the top hit. ' +
+        "Supply workspace only to target a different workspace. " +
         crediting,
       inputSchema: {
         query: z
@@ -442,7 +440,16 @@ export function buildPageTools(
         full: z
           .boolean()
           .optional()
-          .describe("When true, include full page content for matched pages instead of snippets only"),
+          .describe(
+            "Include full bodies for matched pages. Use with limit when reading a small number of hits."
+          ),
+        limit: z
+          .number()
+          .int()
+          .min(1)
+          .max(50)
+          .optional()
+          .describe("Maximum ranked hits when query is provided"),
         all_projects: z
           .boolean()
           .optional()
@@ -453,19 +460,27 @@ export function buildPageTools(
       handler: async (args: {
         query?: string;
         full?: boolean;
+        limit?: number;
         all_projects?: boolean;
         workspace?: string;
       }) => {
         try {
           const targetClient = resolveToolClient(client, args.workspace);
+          const allProjects = Boolean(args.all_projects);
           const q = args.query?.trim();
           if (!q) {
-            return ok(await targetClient.listPages());
+            return ok(
+              allProjects
+                ? await targetClient.listPages({ allProjects })
+                : await targetClient.listPages()
+            );
           }
-          // Limit comes from the client (`pageSearchLimit`), so the tool and the hook's injection
-          // can never drift apart — this used to pass its own literal 3.
-          const hits = args.all_projects
-            ? await targetClient.searchPages(q, { allProjects: true })
+          const searchOpts = {
+            ...(args.limit === undefined ? {} : { limit: args.limit }),
+            ...(allProjects ? { allProjects } : {}),
+          };
+          const hits = Object.keys(searchOpts).length
+            ? await targetClient.searchPages(q, searchOpts)
             : await targetClient.searchPages(q);
           const fullPages =
             args.full && hits.length

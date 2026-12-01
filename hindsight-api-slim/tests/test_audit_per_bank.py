@@ -19,6 +19,7 @@ import pytest_asyncio
 from hindsight_api.api import create_app
 from hindsight_api.engine.audit import AuditEntry, AuditLogger
 from tests.conftest import enable_audit_default
+from tests.refresh_support import cross_encoder, embeddings  # noqa: F401 -- deterministic module fixtures
 
 # Audit writes are fire-and-forget; give the background task room to land.
 _AUDIT_SETTLE_SECONDS = 1.0

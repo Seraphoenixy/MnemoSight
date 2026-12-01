@@ -1,6 +1,7 @@
+import { fetchDataplane } from "@/lib/dataplane-fetch";
 import { NextRequest, NextResponse } from "next/server";
 import { localizeApiErrorPayload } from "@/lib/i18n/api-errors";
-import { dataplaneBankUrl, getDataplaneHeaders } from "@/lib/hindsight-client";
+import { dataplaneBankUrl } from "@/lib/hindsight-client";
 
 export async function GET(
   request: NextRequest,
@@ -10,9 +11,7 @@ export async function GET(
     const { bankId } = await params;
 
     const url = dataplaneBankUrl(bankId, "/export");
-    const response = await fetch(url, {
-      headers: getDataplaneHeaders(),
-    });
+    const response = await fetchDataplane(url);
 
     const data = await response.json();
     if (!response.ok) {

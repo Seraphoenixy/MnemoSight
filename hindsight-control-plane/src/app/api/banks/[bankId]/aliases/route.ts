@@ -1,24 +1,18 @@
+import { fetchDataplane } from "@/lib/dataplane-fetch";
 import { NextResponse } from "next/server";
-import { localizeApiErrorPayload } from "@/lib/i18n/api-errors";
-import { dataplaneBankUrl, getDataplaneHeaders } from "@/lib/hindsight-client";
+import { localizeApiErrorPayload, missingQueryParam } from "@/lib/i18n/api-errors";
+import { dataplaneBankUrl } from "@/lib/hindsight-client";
 
 export async function GET(request: Request, { params }: { params: Promise<{ bankId: string }> }) {
   try {
     const { bankId } = await params;
 
     if (!bankId) {
-      return NextResponse.json(
-        localizeApiErrorPayload(request, {
-          error: "bank_id is required",
-          errorKey: "api.errors.validation.bankIdRequired",
-        }),
-        { status: 400 }
-      );
+      return missingQueryParam(request, "bank_id");
     }
 
-    const response = await fetch(dataplaneBankUrl(bankId, "/aliases"), {
+    const response = await fetchDataplane(dataplaneBankUrl(bankId, "/aliases"), {
       method: "GET",
-      headers: getDataplaneHeaders(),
     });
 
     if (!response.ok) {
@@ -52,20 +46,14 @@ export async function POST(request: Request, { params }: { params: Promise<{ ban
     const { bankId } = await params;
 
     if (!bankId) {
-      return NextResponse.json(
-        localizeApiErrorPayload(request, {
-          error: "bank_id is required",
-          errorKey: "api.errors.validation.bankIdRequired",
-        }),
-        { status: 400 }
-      );
+      return missingQueryParam(request, "bank_id");
     }
 
     const body = await request.json();
 
-    const response = await fetch(dataplaneBankUrl(bankId, "/aliases"), {
+    const response = await fetchDataplane(dataplaneBankUrl(bankId, "/aliases"), {
       method: "POST",
-      headers: getDataplaneHeaders({ "Content-Type": "application/json" }),
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
     });
 

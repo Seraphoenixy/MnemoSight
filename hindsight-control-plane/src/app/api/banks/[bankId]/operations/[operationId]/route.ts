@@ -1,6 +1,7 @@
+import { fetchDataplane } from "@/lib/dataplane-fetch";
 import { NextResponse } from "next/server";
-import { localizeApiErrorPayload } from "@/lib/i18n/api-errors";
-import { sdk, lowLevelClient, dataplaneBankUrl, getDataplaneHeaders } from "@/lib/hindsight-client";
+import { localizeApiErrorPayload, missingQueryParam } from "@/lib/i18n/api-errors";
+import { sdk, lowLevelClient, dataplaneBankUrl } from "@/lib/hindsight-client";
 import { respondWithSdk } from "@/lib/sdk-response";
 
 export async function GET(
@@ -10,13 +11,7 @@ export async function GET(
   const { bankId, operationId } = await params;
 
   if (!bankId) {
-    return NextResponse.json(
-      localizeApiErrorPayload(request, {
-        error: "bank_id is required",
-        errorKey: "api.errors.validation.bankIdRequired",
-      }),
-      { status: 400 }
-    );
+    return missingQueryParam(request, "bank_id");
   }
 
   if (!operationId) {
@@ -48,13 +43,7 @@ export async function POST(
     const { bankId, operationId } = await params;
 
     if (!bankId) {
-      return NextResponse.json(
-        localizeApiErrorPayload(request, {
-          error: "bank_id is required",
-          errorKey: "api.errors.validation.bankIdRequired",
-        }),
-        { status: 400 }
-      );
+      return missingQueryParam(request, "bank_id");
     }
 
     if (!operationId) {
@@ -68,9 +57,9 @@ export async function POST(
     }
 
     const url = dataplaneBankUrl(bankId, `/operations/${encodeURIComponent(operationId)}/retry`);
-    const response = await fetch(url, {
+    const response = await fetchDataplane(url, {
       method: "POST",
-      headers: getDataplaneHeaders({ "Content-Type": "application/json" }),
+      headers: { "Content-Type": "application/json" },
     });
 
     const data = await response.json();
@@ -106,13 +95,7 @@ export async function DELETE(
     const { bankId, operationId } = await params;
 
     if (!bankId) {
-      return NextResponse.json(
-        localizeApiErrorPayload(request, {
-          error: "bank_id is required",
-          errorKey: "api.errors.validation.bankIdRequired",
-        }),
-        { status: 400 }
-      );
+      return missingQueryParam(request, "bank_id");
     }
 
     if (!operationId) {

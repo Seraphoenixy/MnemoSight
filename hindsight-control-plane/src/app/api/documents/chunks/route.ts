@@ -1,6 +1,7 @@
+import { fetchDataplane } from "@/lib/dataplane-fetch";
 import { NextRequest, NextResponse } from "next/server";
 import { localizeApiErrorPayload, missingQueryParam } from "@/lib/i18n/api-errors";
-import { dataplaneBankUrl, getDataplaneHeaders } from "@/lib/hindsight-client";
+import { dataplaneBankUrl } from "@/lib/hindsight-client";
 
 export async function GET(request: NextRequest) {
   try {
@@ -14,14 +15,11 @@ export async function GET(request: NextRequest) {
     const limit = searchParams.get("limit") || "100";
     const offset = searchParams.get("offset") || "0";
 
-    const response = await fetch(
+    const response = await fetchDataplane(
       dataplaneBankUrl(
         bankId,
         `/documents/${encodeURIComponent(documentId)}/chunks?limit=${limit}&offset=${offset}`
-      ),
-      {
-        headers: getDataplaneHeaders(),
-      }
+      )
     );
 
     if (!response.ok) {

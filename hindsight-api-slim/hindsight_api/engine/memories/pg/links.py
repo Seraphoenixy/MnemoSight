@@ -84,24 +84,6 @@ def _cap_links_per_unit(links: list[tuple], max_per_unit: int = MAX_TEMPORAL_LIN
     return result
 
 
-def are_project_scopes_compatible(tags_a: Sequence[str] | None, tags_b: Sequence[str] | None) -> bool:
-    """True unless both units carry disjoint ``project:*`` scopes without ``scope:shared``.
-
-    Cross-project entity edges between mutually exclusive workspaces
-    (e.g. ``project:clash-halo`` and ``project:hindsight``) create false coupling
-    unless one of them is explicitly ``scope:shared``.
-    """
-    a = tags_a or ()
-    b = tags_b or ()
-    if "scope:shared" in a or "scope:shared" in b:
-        return True
-    proj_a = {t for t in a if t.startswith("project:")}
-    proj_b = {t for t in b if t.startswith("project:")}
-    if not proj_a or not proj_b:
-        return True
-    return bool(proj_a & proj_b)
-
-
 def are_temporal_scopes_compatible(tags_a: Sequence[str] | None, tags_b: Sequence[str] | None) -> bool:
     """True when two units belong to the same project stream (or both are unscoped).
 

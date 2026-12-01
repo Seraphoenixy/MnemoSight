@@ -208,7 +208,7 @@ export interface ProjectScope {
  * percent-escaping `:`, `,`, `%`, `/`, `\`, and whitespace so document-id
  * separators and tag syntax remain unambiguous.
  */
-function normalizeProjectScopeId(name: string): string {
+export function normalizeProjectScopeId(name: string): string {
   return name
     .normalize("NFC")
     .toLowerCase()

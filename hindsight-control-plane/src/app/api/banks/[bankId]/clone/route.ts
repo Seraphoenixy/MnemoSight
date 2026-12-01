@@ -1,6 +1,7 @@
+import { fetchDataplane } from "@/lib/dataplane-fetch";
 import { NextRequest, NextResponse } from "next/server";
 import { localizeApiErrorPayload } from "@/lib/i18n/api-errors";
-import { dataplaneBankUrl, getDataplaneHeaders } from "@/lib/hindsight-client";
+import { dataplaneBankUrl } from "@/lib/hindsight-client";
 
 /**
  * Clone a bank into a new one.
@@ -35,9 +36,8 @@ export async function POST(
       }
     }
 
-    const response = await fetch(dataplaneBankUrl(bankId, `/clone?${qs.toString()}`), {
+    const response = await fetchDataplane(dataplaneBankUrl(bankId, `/clone?${qs.toString()}`), {
       method: "POST",
-      headers: getDataplaneHeaders(),
     });
 
     const data = await response.json().catch(() => ({ detail: response.statusText }));

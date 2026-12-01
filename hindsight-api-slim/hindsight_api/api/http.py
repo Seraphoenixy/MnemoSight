@@ -2023,32 +2023,8 @@ class UpdateDispositionRequest(BaseModel):
     disposition: DispositionTraits
 
 
-class SetMissionRequest(BaseModel):
-    """Request model for setting/updating the agent's mission."""
-
-    model_config = ConfigDict(
-        json_schema_extra={"example": {"content": "I am a PM helping my engineering team stay organized"}}
-    )
-
-    content: str = Field(description="The mission content - who you are and what you're trying to accomplish")
-
-
-class MissionResponse(BaseModel):
-    """Response model for mission update."""
-
-    model_config = ConfigDict(
-        json_schema_extra={
-            "example": {
-                "mission": "I am a PM helping my engineering team stay organized and ship quality code.",
-            }
-        }
-    )
-
-    mission: str
-
-
 class AddBackgroundRequest(BaseModel):
-    """Request model for adding/merging background information. Deprecated: use SetMissionRequest instead."""
+    """Request model for adding/merging background information. The route always returns HTTP 410."""
 
     model_config = ConfigDict(
         json_schema_extra={"example": {"content": "I was born in Texas", "update_disposition": True}}
@@ -2061,7 +2037,7 @@ class AddBackgroundRequest(BaseModel):
 
 
 class BackgroundResponse(BaseModel):
-    """Response model for background update. Deprecated: use MissionResponse instead."""
+    """Response model for background update. Used by the retired background routes."""
 
     model_config = ConfigDict(
         json_schema_extra={
@@ -4689,7 +4665,7 @@ def create_app(
                 and config.file_storage_type == "native"
                 and not config.file_storage_extension
                 and not config.kb_store_extension
-                and not os.getenv("HINDSIGHT_API_MEMORIES_EXTENSION")
+                and not config.memories_extension
             )
         ):
             from pathlib import Path
@@ -8368,7 +8344,6 @@ def _register_routes(app: FastAPI):
     ):
         """Delete terminal (completed/failed/cancelled) async operations for a bank."""
         try:
-            await app.state.memory._authenticate_tenant(request_context)
             before_dt = None
             if before:
                 try:
@@ -8376,34 +8351,9 @@ def _register_routes(app: FastAPI):
                 except ValueError:
                     raise HTTPException(status_code=400, detail=f"Invalid before timestamp: {before}")
 
-            from ..engine.schema import fq_table
-
-            ao = fq_table("async_operations")
-            async with app.state.memory._pool.acquire() as conn:
-                if before_dt is not None:
-                    res = await conn.execute(
-                        f"""
-                        DELETE FROM {ao}
-                        WHERE bank_id = $1
-                          AND status IN ('completed', 'failed', 'cancelled')
-                          AND created_at < $2
-                        """,
-                        bank_id,
-                        before_dt,
-                    )
-                else:
-                    res = await conn.execute(
-                        f"""
-                        DELETE FROM {ao}
-                        WHERE bank_id = $1
-                          AND status IN ('completed', 'failed', 'cancelled')
-                        """,
-                        bank_id,
-                    )
-            try:
-                deleted = int(str(res).split()[-1])
-            except Exception:
-                deleted = 0
+            deleted = await app.state.memory.clear_operations(
+                bank_id, before=before_dt, request_context=request_context
+            )
             return {"bank_id": bank_id, "deleted": deleted}
         except (AuthenticationError, HTTPException):
             raise

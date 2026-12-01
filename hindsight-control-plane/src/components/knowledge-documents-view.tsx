@@ -3,6 +3,7 @@
 // A knowledge bank's documents: filterable, paginated, live while documents ingest,
 // and a drop target for new files anywhere on the view.
 
+import Image from "next/image";
 import * as React from "react";
 import { useTranslations } from "next-intl";
 import {
@@ -110,9 +111,7 @@ function DocumentCard({
   // Only PDF pages and images have a picture: Office and HTML files are split as text.
   const picture = doc.media_type === "image" || (doc.media_type === "document" && isPdf(doc));
   if (ready && picture) {
-    thumb = (
-      <img src={preview} alt="" loading="lazy" className="h-full w-full bg-white object-contain" />
-    );
+    thumb = <Image src={preview} alt="" fill unoptimized className="bg-white object-contain" />;
   } else if (ready && doc.media_type === "video") {
     // The first window's clip, paused on its first frame; the dialog plays it.
     thumb = (
@@ -132,7 +131,7 @@ function DocumentCard({
       onClick={onOpen}
       className="group flex min-w-0 flex-col overflow-hidden rounded-lg border border-border bg-card text-left text-sm transition-shadow hover:shadow-md focus-visible:ring-2 focus-visible:ring-primary"
     >
-      <div className="flex h-32 w-full items-center justify-center overflow-hidden border-b border-border bg-muted/30">
+      <div className="relative flex h-32 w-full items-center justify-center overflow-hidden border-b border-border bg-muted/30">
         {thumb}
       </div>
       <div className="flex min-w-0 flex-col gap-1.5 p-2.5">

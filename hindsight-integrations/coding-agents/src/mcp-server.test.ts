@@ -2,11 +2,13 @@ import { describe, expect, it, vi } from "vitest";
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { ListRootsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import {
   buildMcpServer,
+  buildWorkspaceMcpServer,
   extractRootPath,
   resolveHarness,
   resolveProjectCwd,
@@ -279,6 +281,65 @@ describe("buildMcpServer", () => {
         expected
       );
     } finally {
+      await client.close();
+      await server.close();
+    }
+  });
+});
+
+describe("first search in a workspace", () => {
+  it("waits for the MCP root before sending the first query", async () => {
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    const workspace = join(tmpdir(), "actual-workspace");
+    const fallback = join(tmpdir(), "previous-workspace");
+    const oldSearch = vi.fn().mockResolvedValue([]);
+    const scopedSearch = vi
+      .fn()
+      .mockResolvedValue([{ id: "p1", name: "Current", snippet: "Evidence" }]);
+    const config = resolveConfig({});
+    const server = buildWorkspaceMcpServer({
+      initialCwd: fallback,
+      explicitOverride: false,
+      recordedWorkspace: () => fallback,
+      toolsForWorkspace: (cwd) =>
+        selectTools(
+          config,
+          {
+            searchPages: cwd === workspace ? scopedSearch : oldSearch,
+          } as unknown as HindsightClient,
+          "bank"
+        ),
+    });
+    const client = new Client({ name: "test", version: "0.1.0" }, { capabilities: { roots: {} } });
+    let releaseRoots!: () => void;
+    const rootsGate = new Promise<void>((resolve) => {
+      releaseRoots = resolve;
+    });
+    const roots = vi.fn(async () => {
+      await rootsGate;
+      return { roots: [{ uri: pathToFileURL(workspace).href }] };
+    });
+    client.setRequestHandler(ListRootsRequestSchema, roots);
+    await server.connect(serverTransport);
+    await client.connect(clientTransport);
+    try {
+      expect(roots).toHaveBeenCalledTimes(1);
+      const call = client.callTool({
+        name: "hindsight_search_pages",
+        arguments: { query: "topic", limit: 3 },
+      });
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(oldSearch).not.toHaveBeenCalled();
+      expect(scopedSearch).not.toHaveBeenCalled();
+      releaseRoots();
+      const result = await call;
+      expect(scopedSearch).toHaveBeenCalledExactlyOnceWith("topic", { limit: 3 });
+      expect(oldSearch).not.toHaveBeenCalled();
+      expect(result).toMatchObject({
+        content: [{ text: expect.stringContaining('"page_id": "p1"') }],
+      });
+    } finally {
+      releaseRoots();
       await client.close();
       await server.close();
     }

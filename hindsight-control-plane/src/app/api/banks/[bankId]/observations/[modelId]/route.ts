@@ -1,6 +1,7 @@
+import { fetchDataplane } from "@/lib/dataplane-fetch";
 import { NextResponse } from "next/server";
 import { localizeApiErrorPayload } from "@/lib/i18n/api-errors";
-import { dataplaneBankUrl, getDataplaneHeaders } from "@/lib/hindsight-client";
+import { dataplaneBankUrl } from "@/lib/hindsight-client";
 
 export async function GET(
   request: Request,
@@ -19,9 +20,9 @@ export async function GET(
       );
     }
 
-    const response = await fetch(
+    const response = await fetchDataplane(
       dataplaneBankUrl(bankId, `/memories/${encodeURIComponent(modelId)}`),
-      { method: "GET", headers: getDataplaneHeaders() }
+      { method: "GET" }
     );
 
     if (!response.ok) {

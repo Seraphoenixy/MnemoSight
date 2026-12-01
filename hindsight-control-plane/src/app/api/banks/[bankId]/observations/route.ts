@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { localizeApiErrorPayload } from "@/lib/i18n/api-errors";
+import { localizeApiErrorPayload, missingQueryParam } from "@/lib/i18n/api-errors";
 import { sdk, lowLevelClient } from "@/lib/hindsight-client";
 
 export async function GET(request: Request, { params }: { params: Promise<{ bankId: string }> }) {
@@ -7,13 +7,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ bank
     const { bankId } = await params;
 
     if (!bankId) {
-      return NextResponse.json(
-        localizeApiErrorPayload(request, {
-          error: "bank_id is required",
-          errorKey: "api.errors.validation.bankIdRequired",
-        }),
-        { status: 400 }
-      );
+      return missingQueryParam(request, "bank_id");
     }
 
     // Note: tags filtering is not supported by the list_memories API endpoint
@@ -42,7 +36,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ bank
       id: item.id,
       bank_id: bankId,
       text: item.text,
-      proof_count: (item as any).proof_count ?? 1,
+      proof_count: ("proof_count" in item ? item.proof_count : undefined) ?? 1,
       history: [],
       tags: item.tags || [],
       source_memory_ids: [],
@@ -72,13 +66,7 @@ export async function DELETE(
     const { bankId } = await params;
 
     if (!bankId) {
-      return NextResponse.json(
-        localizeApiErrorPayload(request, {
-          error: "bank_id is required",
-          errorKey: "api.errors.validation.bankIdRequired",
-        }),
-        { status: 400 }
-      );
+      return missingQueryParam(request, "bank_id");
     }
 
     const response = await sdk.clearObservations({

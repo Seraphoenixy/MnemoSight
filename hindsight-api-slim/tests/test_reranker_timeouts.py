@@ -103,12 +103,6 @@ def _make_config(**overrides) -> HindsightConfig:
             ("timeout",),
         ),
         (
-            "litellm-sdk",
-            {"reranker_litellm_sdk_api_key": "k"},
-            "reranker_litellm_sdk_timeout",
-            ("timeout",),
-        ),
-        (
             "google",
             {"reranker_google_project_id": "test-project"},
             "reranker_google_timeout",
@@ -144,5 +138,4 @@ def test_default_timeouts_preserve_60s_behavior():
     assert config.reranker_alibaba_timeout == 60.0
     assert config.reranker_typesafe_timeout == 60.0
     assert config.reranker_litellm_timeout == 60.0
-    assert config.reranker_litellm_sdk_timeout == 60.0
     assert config.reranker_google_timeout == 60.0

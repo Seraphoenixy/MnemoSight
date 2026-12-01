@@ -1923,10 +1923,7 @@ def _create_embeddings(config: "ConfigLike") -> Embeddings:
     """Build one embeddings backend from the ``embeddings_*`` fields of ``config``."""
     provider = config.embeddings_provider.lower()
 
-    # Asymmetric prefixes are handed only to the providers that are plain
-    # text-in/vector-out. `local`, `zeroentropy` and `nvidia` carry the distinction
-    # natively (SentenceTransformers prompts / input_type) and `onnx` has its own pair with
-    # non-empty E5 defaults, so none of them take these.
+    # Providers with native input types (ZeroEntropy and NVIDIA) keep their own text handling.
     query_prefix = config.embeddings_query_prefix
     passage_prefix = config.embeddings_passage_prefix
     if query_prefix or passage_prefix:
@@ -2167,6 +2164,6 @@ def _create_embeddings(config: "ConfigLike") -> Embeddings:
     else:
         raise ValueError(
             f"Unknown embeddings provider: {provider}. "
-            f"Supported: 'local', 'onnx', 'tei', 'openai', 'openai-codex', 'openrouter', 'requesty', 'cohere', 'google', "
-            f"'zeroentropy', 'hindsight', 'nvidia', 'litellm', 'litellm-sdk'"
+            f"Supported: 'local', 'llamacpp', 'tei', 'openai', 'openai-codex', 'openrouter', 'requesty', 'cohere', 'google', "
+            f"'zeroentropy', 'hindsight', 'nvidia', 'litellm'"
         )

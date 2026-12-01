@@ -57,8 +57,14 @@ describe("MemoryDetailModal curation refresh", () => {
   it("invalidates graph cache and invokes onChanged after invalidating a memory", async () => {
     const graphParams = { bank_id: "bank-a", type: "world", limit: 1000 };
     const otherBankParams = { bank_id: "bank-b", type: "world", limit: 1000 };
-    storeGraph(graphParams, { total_units: 1 });
-    storeGraph(otherBankParams, { total_units: 1 });
+    storeGraph(graphParams, { total_units: 1, nodes: [], edges: [], table_rows: [], limit: 1000 });
+    storeGraph(otherBankParams, {
+      total_units: 1,
+      nodes: [],
+      edges: [],
+      table_rows: [],
+      limit: 1000,
+    });
 
     getMemory
       .mockResolvedValueOnce(makeMemory("valid"))
@@ -74,7 +80,9 @@ describe("MemoryDetailModal curation refresh", () => {
     const confirmBtns = await screen.findAllByRole("button", { name: "curationInvalidate" });
     fireEvent.click(confirmBtns[confirmBtns.length - 1]);
 
-    await waitFor(() => expect(updateMemory).toHaveBeenCalledWith("mem-1", "bank-a", { state: "invalidated" }));
+    await waitFor(() =>
+      expect(updateMemory).toHaveBeenCalledWith("mem-1", "bank-a", { state: "invalidated" })
+    );
     await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
 
     expect(cachedGraph(graphParams)).toBeUndefined();
@@ -83,7 +91,7 @@ describe("MemoryDetailModal curation refresh", () => {
 
   it("invalidates graph cache and invokes onChanged after restoring a memory", async () => {
     const graphParams = { bank_id: "bank-a", type: "world", limit: 1000 };
-    storeGraph(graphParams, { total_units: 0 });
+    storeGraph(graphParams, { total_units: 0, nodes: [], edges: [], table_rows: [], limit: 1000 });
 
     getMemory
       .mockResolvedValueOnce(makeMemory("invalidated"))
@@ -96,7 +104,9 @@ describe("MemoryDetailModal curation refresh", () => {
     const restoreBtn = await screen.findByRole("button", { name: "curationRevert" });
     fireEvent.click(restoreBtn);
 
-    await waitFor(() => expect(updateMemory).toHaveBeenCalledWith("mem-1", "bank-a", { state: "valid" }));
+    await waitFor(() =>
+      expect(updateMemory).toHaveBeenCalledWith("mem-1", "bank-a", { state: "valid" })
+    );
     await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
 
     expect(cachedGraph(graphParams)).toBeUndefined();
@@ -104,7 +114,7 @@ describe("MemoryDetailModal curation refresh", () => {
 
   it("deletes an invalidated memory, invalidates graph cache, and closes modal", async () => {
     const graphParams = { bank_id: "bank-a", type: "world", limit: 1000 };
-    storeGraph(graphParams, { total_units: 1 });
+    storeGraph(graphParams, { total_units: 1, nodes: [], edges: [], table_rows: [], limit: 1000 });
 
     getMemory.mockResolvedValueOnce(makeMemory("invalidated"));
     deleteMemory.mockResolvedValueOnce({ deleted: true, memory_id: "mem-1" });

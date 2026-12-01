@@ -541,7 +541,7 @@ export default function BankPage() {
                     )}
                     {bankConfigTab === "memory-defense" && bankConfigEnabled && bankId && (
                       <div className="space-y-6">
-                        <MemoryDefenseSection bankId={bankId} />
+                        <MemoryDefenseSection key={bankId} bankId={bankId} />
                       </div>
                     )}
                     {bankConfigTab === "configuration" && bankConfigEnabled && (

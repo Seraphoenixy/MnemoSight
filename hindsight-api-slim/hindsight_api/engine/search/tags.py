@@ -24,6 +24,7 @@ EXACT matching: Memory matches only if its tag set EQUALS the request tag set (o
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from fnmatch import fnmatchcase
 from typing import Annotated, Literal, get_args
@@ -585,3 +586,21 @@ def tags_writable(tags: list[str] | None, writable: list[str] | None) -> bool:
     if writable is None:
         return True
     return bool(tags) and all(any(fnmatchcase(t, p) for p in writable) for t in tags or [])
+
+
+def are_project_scopes_compatible(tags_a: Sequence[str] | None, tags_b: Sequence[str] | None) -> bool:
+    """True unless both units carry disjoint ``project:*`` scopes without ``scope:shared``.
+
+    Cross-project entity edges between mutually exclusive workspaces
+    (e.g. ``project:clash-halo`` and ``project:hindsight``) create false coupling
+    unless one of them is explicitly ``scope:shared``.
+    """
+    a = tags_a or ()
+    b = tags_b or ()
+    if "scope:shared" in a or "scope:shared" in b:
+        return True
+    proj_a = {t for t in a if t.startswith("project:")}
+    proj_b = {t for t in b if t.startswith("project:")}
+    if not proj_a or not proj_b:
+        return True
+    return bool(proj_a & proj_b)

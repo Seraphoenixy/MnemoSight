@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { localizeApiErrorPayload } from "@/lib/i18n/api-errors";
+import { localizeApiErrorPayload, missingQueryParam } from "@/lib/i18n/api-errors";
 import { sdk, lowLevelClient } from "@/lib/hindsight-client";
 import { respondWithSdk } from "@/lib/sdk-response";
 
@@ -19,13 +19,7 @@ export async function PUT(request: Request, { params }: { params: Promise<{ bank
   }
 
   if (!bankId) {
-    return NextResponse.json(
-      localizeApiErrorPayload(request, {
-        error: "bank_id is required",
-        errorKey: "api.errors.validation.bankIdRequired",
-      }),
-      { status: 400 }
-    );
+    return missingQueryParam(request, "bank_id");
   }
 
   const response = await sdk.createOrUpdateBank({
@@ -56,13 +50,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ ba
   }
 
   if (!bankId) {
-    return NextResponse.json(
-      localizeApiErrorPayload(request, {
-        error: "bank_id is required",
-        errorKey: "api.errors.validation.bankIdRequired",
-      }),
-      { status: 400 }
-    );
+    return missingQueryParam(request, "bank_id");
   }
 
   const response = await sdk.updateBank({
@@ -84,13 +72,7 @@ export async function DELETE(
   const { bankId } = await params;
 
   if (!bankId) {
-    return NextResponse.json(
-      localizeApiErrorPayload(request, {
-        error: "bank_id is required",
-        errorKey: "api.errors.validation.bankIdRequired",
-      }),
-      { status: 400 }
-    );
+    return missingQueryParam(request, "bank_id");
   }
 
   const response = await sdk.deleteBank({

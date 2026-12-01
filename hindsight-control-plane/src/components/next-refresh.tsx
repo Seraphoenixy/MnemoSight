@@ -1,6 +1,6 @@
 "use client";
 
-import { useTranslations } from "next-intl";
+import { useNow, useTranslations } from "next-intl";
 import { nextCronRun } from "@/lib/cron";
 import { formatRelativeTime } from "@/lib/relative-time";
 import type { RefreshAttempt } from "@/lib/use-refresh-attempts";
@@ -34,6 +34,7 @@ export function NextRefresh({
   className?: string;
 }) {
   const t = useTranslations("mentalModels");
+  const now = useNow({ updateInterval: 30_000 });
   const cron = trigger?.refresh_cron?.trim();
 
   // A refresh in flight outranks everything else: it is the next thing that will
@@ -41,8 +42,8 @@ export function NextRefresh({
   // (#6864) — a refresh held back by its minimum interval is merely scheduled.
   if (attempt) {
     const due =
-      attempt.nextAttemptAt && new Date(attempt.nextAttemptAt).getTime() > Date.now()
-        ? formatRelativeTime(attempt.nextAttemptAt)
+      attempt.nextAttemptAt && new Date(attempt.nextAttemptAt).getTime() > now.getTime()
+        ? formatRelativeTime(attempt.nextAttemptAt, now.getTime())
         : null;
     const text = attempt.running
       ? attempt.retry
@@ -62,7 +63,7 @@ export function NextRefresh({
   if (refreshFailedAt) return <span className={className}>{t("nextRefreshPaused")}</span>;
 
   if (cron) {
-    const next = nextCronRun(cron);
+    const next = nextCronRun(cron, now);
     if (!next) return <span className={className}>{t("nextRefreshInvalid")}</span>;
     const utc = next.toLocaleString("en-GB", {
       timeZone: "UTC",
@@ -75,7 +76,7 @@ export function NextRefresh({
     });
     return (
       <span className={className} title={`${utc} UTC`}>
-        {formatRelativeTime(next.toISOString())}
+        {formatRelativeTime(next.toISOString(), now.getTime())}
       </span>
     );
   }

@@ -1,6 +1,7 @@
+import { fetchDataplane } from "@/lib/dataplane-fetch";
 import { NextRequest, NextResponse } from "next/server";
 import { localizeApiErrorPayload, missingQueryParam } from "@/lib/i18n/api-errors";
-import { sdk, lowLevelClient, dataplaneBankUrl, getDataplaneHeaders } from "@/lib/hindsight-client";
+import { sdk, lowLevelClient, dataplaneBankUrl } from "@/lib/hindsight-client";
 import { respondWithSdk } from "@/lib/sdk-response";
 
 // Tag matching modes accepted by the dataplane's list_documents endpoint.
@@ -78,11 +79,11 @@ export async function PATCH(request: NextRequest) {
 
   try {
     const body = await request.json();
-    const response = await fetch(
+    const response = await fetchDataplane(
       dataplaneBankUrl(bankId, `/documents/${encodeURIComponent(documentId)}`),
       {
         method: "PATCH",
-        headers: getDataplaneHeaders({ "Content-Type": "application/json" }),
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
       }
     );

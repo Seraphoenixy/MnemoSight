@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 import uuid
 from datetime import datetime, timedelta, timezone
 
@@ -11,21 +10,12 @@ import pytest
 
 from hindsight_api import RequestContext
 from hindsight_api.engine.memory_engine import MemoryEngine
-from hindsight_api.engine.sync_objects_codec import _apply_audit_log
 from hindsight_api.migrations import run_migrations
 
 
 @pytest.mark.asyncio
-async def test_clear_audit_logs_supports_cutoff_and_full_clear():
-    db_url = os.getenv("HINDSIGHT_API_DATABASE_URL")
-    if not db_url:
-        pytest.skip("HINDSIGHT_API_DATABASE_URL not set")
-
-    if db_url.startswith("pg0://"):
-        from hindsight_api.pg0 import resolve_database_url
-
-        db_url = await resolve_database_url(db_url)
-
+async def test_clear_audit_logs_supports_cutoff_and_full_clear(pg0_db_url):
+    db_url = pg0_db_url
     run_migrations(db_url)
 
     bank_id = f"clear_audit_test_{uuid.uuid4().hex[:8]}"
@@ -42,33 +32,9 @@ async def test_clear_audit_logs_supports_cutoff_and_full_clear():
             bank_id,
             bank_id,
         )
-        await _apply_audit_log(
-            conn,
-            None,
-            bank_id,
-            old_id,
-            {
-                "id": old_id,
-                "action": "retain",
-                "transport": "http",
-                "bank_id": bank_id,
-                "started_at": old_ts.isoformat(),
-                "metadata": {},
-            },
-        )
-        await _apply_audit_log(
-            conn,
-            None,
-            bank_id,
-            new_id,
-            {
-                "id": new_id,
-                "action": "recall",
-                "transport": "http",
-                "bank_id": bank_id,
-                "started_at": now.isoformat(),
-                "metadata": {},
-            },
+        await conn.executemany(
+            "INSERT INTO audit_log (id, action, transport, bank_id, started_at) VALUES ($1, $2, 'http', $3, $4)",
+            [(old_id, "retain", bank_id, old_ts), (new_id, "recall", bank_id, now)],
         )
 
         # Build a lightweight MemoryEngine bound to an asyncpg pool for clear_audit_logs.

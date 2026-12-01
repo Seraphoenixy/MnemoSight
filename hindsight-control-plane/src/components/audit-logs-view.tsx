@@ -1,6 +1,7 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import { formatChartLabel, formatDateTime, getLogPeriodOptions } from "@/lib/log-display";
+import { useState, useEffect, useCallback, useEffectEvent } from "react";
 import { useTranslations } from "next-intl";
 import { resolveDateRangePreset } from "@/lib/date-range-preset";
 import { useBank } from "@/lib/bank-context";
@@ -108,14 +109,6 @@ function getTransportOptions(t: TranslateFn) {
   ];
 }
 
-function getPeriodOptions(t: TranslateFn) {
-  return [
-    { value: "1d", label: t("periodToday") },
-    { value: "7d", label: t("periodLast7Days") },
-    { value: "30d", label: t("periodLast30Days") },
-  ];
-}
-
 function formatDuration(startedAt: string | null, endedAt: string | null): string {
   if (!startedAt || !endedAt) return "—";
   const start = new Date(startedAt).getTime();
@@ -124,27 +117,6 @@ function formatDuration(startedAt: string | null, endedAt: string | null): strin
   if (ms < 1000) return `${ms}ms`;
   if (ms < 60000) return `${(ms / 1000).toFixed(1)}s`;
   return `${(ms / 60000).toFixed(1)}m`;
-}
-
-function formatDateTime(ts: string | null): string {
-  if (!ts) return "—";
-  const date = new Date(ts);
-  return date.toLocaleString(undefined, {
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-  });
-}
-
-function formatChartLabel(ts: string, trunc: string): string {
-  const date = new Date(ts);
-  if (trunc === "hour") {
-    return date.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
-  }
-  return date.toLocaleDateString(undefined, { month: "short", day: "numeric" });
 }
 
 function TransportBadge({ transport }: { transport: string }) {
@@ -167,7 +139,7 @@ function TransportBadge({ transport }: { transport: string }) {
 function AuditChart({ bankId, refreshKey = 0 }: { bankId: string; refreshKey?: number }) {
   const t = useTranslations("auditLogsView");
   const actionOptions = getActionOptions(t);
-  const periodOptions = getPeriodOptions(t);
+  const periodOptions = getLogPeriodOptions(t, "periodToday");
   const [period, setPeriod] = useState("7d");
   const [chartAction, setChartAction] = useState<string | null>(null);
   const [buckets, setBuckets] = useState<AuditStatsBucket[]>([]);
@@ -193,8 +165,9 @@ function AuditChart({ bankId, refreshKey = 0 }: { bankId: string; refreshKey?: n
     [bankId, period, chartAction]
   );
 
+  const refreshStats = useEffectEvent(() => loadStats());
   useEffect(() => {
-    loadStats();
+    void refreshStats();
   }, [bankId, refreshKey]);
 
   const chartData = buckets.map((b) => ({
@@ -402,10 +375,9 @@ export function AuditLogsView() {
     }
   };
 
+  const refreshForBank = useEffectEvent(() => loadLogs());
   useEffect(() => {
-    if (currentBank) {
-      loadLogs(actionFilter, transportFilter, dateRange, offset);
-    }
+    if (currentBank) void refreshForBank();
   }, [currentBank]);
 
   const totalPages = Math.ceil(total / limit);

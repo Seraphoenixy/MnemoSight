@@ -1,6 +1,7 @@
+import { fetchDataplane } from "@/lib/dataplane-fetch";
 import { NextResponse } from "next/server";
-import { localizeApiErrorPayload } from "@/lib/i18n/api-errors";
-import { dataplaneBankUrl, getDataplaneHeaders } from "@/lib/hindsight-client";
+import { localizeApiErrorPayload, missingQueryParam } from "@/lib/i18n/api-errors";
+import { dataplaneBankUrl } from "@/lib/hindsight-client";
 
 export async function GET(request: Request, { params }: { params: Promise<{ bankId: string }> }) {
   try {
@@ -12,13 +13,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ bank
     const offset = searchParams.get("offset");
 
     if (!bankId) {
-      return NextResponse.json(
-        localizeApiErrorPayload(request, {
-          error: "bank_id is required",
-          errorKey: "api.errors.validation.bankIdRequired",
-        }),
-        { status: 400 }
-      );
+      return missingQueryParam(request, "bank_id");
     }
 
     const queryParams = new URLSearchParams();
@@ -39,7 +34,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ bank
       bankId,
       `/directives${queryParams.toString() ? `?${queryParams}` : ""}`
     );
-    const response = await fetch(url, { method: "GET", headers: getDataplaneHeaders() });
+    const response = await fetchDataplane(url, { method: "GET" });
 
     if (!response.ok) {
       const errorText = await response.text();
@@ -72,20 +67,14 @@ export async function POST(request: Request, { params }: { params: Promise<{ ban
     const { bankId } = await params;
 
     if (!bankId) {
-      return NextResponse.json(
-        localizeApiErrorPayload(request, {
-          error: "bank_id is required",
-          errorKey: "api.errors.validation.bankIdRequired",
-        }),
-        { status: 400 }
-      );
+      return missingQueryParam(request, "bank_id");
     }
 
     const body = await request.json();
 
-    const response = await fetch(dataplaneBankUrl(bankId, "/directives"), {
+    const response = await fetchDataplane(dataplaneBankUrl(bankId, "/directives"), {
       method: "POST",
-      headers: getDataplaneHeaders({ "Content-Type": "application/json" }),
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
     });
 

@@ -914,6 +914,7 @@ from .search.tags import (
     TagGroup,
     TagGroupLeaf,
     TagsMatch,
+    are_project_scopes_compatible,
     build_tag_groups_where_clause,
     build_tags_where_clause,
     filter_results_by_tag_groups,
@@ -2948,8 +2949,6 @@ def _assemble_graph_data(
                     yield {"from_unit_id": obs_a, "to_unit_id": obs_b, "link_type": "semantic", "weight": 1.0}
 
     def entity_links() -> Iterator[dict[str, Any]]:
-        from .memories.pg.links import are_project_scopes_compatible
-
         unit_tags = {u["id"]: u.get("tags") or () for u in units}
         # Sliding window per entity: each unit links to its next few units sharing it, so every
         # unit that shares an entity gets edges, ~N * cap per entity instead of N².
@@ -5061,6 +5060,7 @@ class MemoryEngine(MemoryEngineInterface):
             dry_run=bool(task_dict.get("dry_run", False)),
             auto_apply_high_confidence=bool(task_dict.get("auto_apply_high_confidence", False)),
             max_llm_calls=int(task_dict.get("max_llm_calls", 30)),
+            project_id=task_dict.get("project_id") or None,
         )
 
     async def _handle_graph_maintenance(self, task_dict: dict[str, Any]):
@@ -13658,12 +13658,10 @@ class MemoryEngine(MemoryEngineInterface):
                 if not live:
                     raise ValueError("Cannot edit an invalidated memory; revert it to 'valid' first.")
                 if update_document_id and new_document_id is not None:
-                    doc_exists = await conn.fetchval(
-                        f"SELECT 1 FROM {fq_table('documents')} WHERE id = $1 AND bank_id = $2",
-                        new_document_id,
-                        bank_id,
+                    document = await store.current_document_tags(
+                        conn=conn, fq_table=fq_table, bank_id=bank_id, document_id=new_document_id
                     )
-                    if not doc_exists:
+                    if not document.found:
                         raise ValueError(f"Document '{new_document_id}' not found in bank '{bank_id}'.")
                 new_text = text if text is not None else live.text
                 new_context = (context or None) if context is not None else live.context
@@ -23481,6 +23479,27 @@ class MemoryEngine(MemoryEngineInterface):
             self._working_rules_service = service
         return service
 
+    async def clear_operations(
+        self, bank_id: str, *, before: datetime | None, request_context: "RequestContext"
+    ) -> int:
+        """Delete a bank's terminal async operations, optionally before a cutoff."""
+        await self._authenticate_tenant(request_context)
+        await self._refuse_bank_wide_if_scoped(bank_id, request_context, "clear the bank's operations")
+        cutoff = "AND created_at < $2" if before is not None else ""
+        args = (bank_id, before) if before is not None else (bank_id,)
+        backend = await self._get_backend()
+        async with acquire_with_retry(backend) as conn:
+            result = await conn.execute(
+                f"""
+                DELETE FROM {fq_table("async_operations")}
+                WHERE bank_id = $1 AND status IN ('completed', 'failed', 'cancelled')
+                {cutoff}
+                """,
+                *args,
+            )
+        count = str(result).rsplit(" ", 1)[-1]
+        return int(count) if count.isdecimal() else 0
+
     async def list_operations(
         self,
         bank_id: str,
@@ -25372,6 +25391,7 @@ class MemoryEngine(MemoryEngineInterface):
         dry_run: bool = False,
         auto_apply_high_confidence: bool = False,
         max_llm_calls: int = 30,
+        project_id: str | None = None,
     ) -> dict[str, Any]:
         """Submit a Dream consolidation job to run asynchronously."""
         await self._authenticate_tenant(request_context)
@@ -25379,6 +25399,8 @@ class MemoryEngine(MemoryEngineInterface):
             "dry_run": dry_run,
             "auto_apply_high_confidence": auto_apply_high_confidence,
             "max_llm_calls": max_llm_calls,
+            "project_id": project_id,
+            "dream_scope": f"{'preview' if dry_run else 'write'}:{project_id or ''}",
         }
         if modes is not None:
             task_payload["modes"] = modes
@@ -25391,7 +25413,8 @@ class MemoryEngine(MemoryEngineInterface):
             operation_type="dream",
             task_type="dream",
             task_payload=task_payload,
-            dedupe_by_bank=True,
+            dedupe_in_flight_payload_key="dream_scope",
+            serialization_key="dream",
         )
 
     async def submit_async_graph_maintenance(

@@ -342,16 +342,18 @@ class WorkingRulesService:
         committed = False
         async with acquire_with_retry(backend) as conn:
             async with conn.transaction():
-                await mark_sync_tx_managed(conn)
-                # Empty pools have no rows to lock, and rules can move between pools.
-                # Serialize writers within the tenant schema while allowing projections to read.
-                await conn.execute(f"LOCK TABLE {fq_table('working_rules')} IN SHARE ROW EXCLUSIVE MODE")
+                await self._lock_rule_writes(conn)
                 yield conn
                 committed = True
         if committed:
             notifier = getattr(self._memory, "notify_sync_local_write", None)
             if callable(notifier):
                 notifier()
+
+    async def _lock_rule_writes(self, conn: DatabaseConnection) -> None:
+        await mark_sync_tx_managed(conn)
+        # Empty pools have no rows to lock and rules can move between pools.
+        await conn.execute(f"LOCK TABLE {fq_table('working_rules')} IN SHARE ROW EXCLUSIVE MODE")
 
     async def _fetch_all_rules(self, conn: Any) -> list[WorkingRuleRecord]:
         rows = await conn.fetch(
@@ -547,6 +549,11 @@ class WorkingRulesService:
                 )
 
         return await retry_with_backoff(_run)
+
+    async def add_dream_rule(self, conn: DatabaseConnection, *, content: str) -> WorkingRuleMutationResult:
+        """Add a global rule in the transaction that resolves the Dream proposal."""
+        await self._lock_rule_writes(conn)
+        return await self._mutate_working_rule(conn, action="add", content=content)
 
     async def _mutate_working_rule(
         self,

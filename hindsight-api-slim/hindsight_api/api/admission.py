@@ -167,11 +167,6 @@ class LaneStats:
     queued: int = 0
     total_wait_seconds: float = 0.0
 
-    @property
-    def mean_wait_ms(self) -> float:
-        total = self.admitted + self.rejected
-        return (self.total_wait_seconds / total * 1000) if total else 0.0
-
 
 class AdmissionController:
     """Per-operation concurrency limits with a bounded queue wait."""
@@ -182,9 +177,6 @@ class AdmissionController:
             name: asyncio.Semaphore(cfg.max_in_flight) for name, cfg in lanes.items() if cfg.enabled
         }
         self._stats: dict[str, LaneStats] = {name: LaneStats() for name in lanes}
-
-    def lane_config(self, operation: str) -> LaneConfig | None:
-        return self._configs.get(operation)
 
     def stats(self) -> dict[str, LaneStats]:
         return self._stats

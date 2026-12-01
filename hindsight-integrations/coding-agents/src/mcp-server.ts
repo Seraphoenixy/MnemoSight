@@ -90,13 +90,18 @@ export function resolveProjectCwd(
   argv: readonly string[] = process.argv,
   fallbackCwd = process.cwd()
 ): string {
-  const override = env.HINDSIGHT_MCP_PROJECT_CWD?.trim();
-  if (override && !override.includes("${")) return override;
+  const override = explicitProjectCwd(env);
+  if (override) return override;
   if (env.HINDSIGHT_MCP_HARNESS === "cursor-cli") {
     const folder = argv[2]?.trim();
     if (folder && !folder.includes("${")) return folder;
   }
   return fallbackCwd;
+}
+
+function explicitProjectCwd(env: NodeJS.ProcessEnv): string | undefined {
+  const cwd = env.HINDSIGHT_MCP_PROJECT_CWD?.trim();
+  return cwd && !cwd.includes("${") ? cwd : undefined;
 }
 
 /**
@@ -146,32 +151,26 @@ export function buildMcpServer(tools: ToolSpec[]): McpServer {
   return server;
 }
 
-async function main() {
-  const harness = resolveHarness();
-  const explicitOverride = Boolean(process.env.HINDSIGHT_MCP_PROJECT_CWD?.trim());
+export function buildWorkspaceMcpServer(options: {
+  initialCwd: string;
+  explicitOverride: boolean;
+  toolsForWorkspace: (cwd: string) => ToolSpec[];
+  recordedWorkspace: () => string | undefined;
+}) {
+  const { explicitOverride } = options;
   let hasMcpRoot = false;
-  let activeCwd = resolveProjectCwd(
-    process.env,
-    process.argv,
-    readActiveWorkspace(harness) ?? process.cwd()
-  );
-
-  const initial = resolveHostMemory(harness, activeCwd);
-  void ensureControlPlaneStarted(initial.cfg, harness);
-  const initialTools = selectTools(initial.cfg, initial.client, initial.bankId, {
-    cwd: activeCwd,
-    harness,
-  });
+  let activeCwd = options.initialCwd;
+  let rootsPending: Promise<void> | undefined;
+  let rootsRevision = 0;
+  const initialTools = options.toolsForWorkspace(activeCwd);
   const activeHandlers = new Map<string, ToolSpec["handler"]>(
     initialTools.map((t) => [t.name, t.handler])
   );
 
   const rebindWorkspace = (nextCwd: string) => {
     if (!nextCwd || nextCwd === activeCwd) return;
+    const nextTools = options.toolsForWorkspace(nextCwd);
     activeCwd = nextCwd;
-    const next = resolveHostMemory(harness, activeCwd);
-    void ensureControlPlaneStarted(next.cfg, harness);
-    const nextTools = selectTools(next.cfg, next.client, next.bankId, { cwd: activeCwd, harness });
     activeHandlers.clear();
     for (const nt of nextTools) {
       activeHandlers.set(nt.name, nt.handler);
@@ -184,8 +183,10 @@ async function main() {
   const delegatedTools: ToolSpec[] = initialTools.map((t) => ({
     ...t,
     handler: async (args: Record<string, unknown>) => {
+      // Tool calls can arrive while the host is still answering roots/list.
+      while (rootsPending) await rootsPending;
       if (!explicitOverride && !hasMcpRoot) {
-        const recorded = readActiveWorkspace(harness);
+        const recorded = options.recordedWorkspace();
         if (recorded) rebindWorkspace(recorded);
       }
       const h = activeHandlers.get(t.name);
@@ -203,18 +204,26 @@ async function main() {
 
   const server = buildMcpServer(delegatedTools);
 
-  const refreshFromRoots = async () => {
+  const refreshFromRoots = () => {
     if (explicitOverride) return;
     if (!server.server.getClientCapabilities()?.roots) return;
-    try {
-      const res = await server.server.listRoots();
-      const rootDir = extractRootPath(res?.roots ?? []);
-      if (!rootDir) return;
-      hasMcpRoot = true;
-      rebindWorkspace(rootDir);
-    } catch {
-      // Client advertised roots or failed the request; keep the existing cwd.
-    }
+    const revision = ++rootsRevision;
+    const pending = server.server
+      .listRoots(undefined, { timeout: 1_000 })
+      .then((res) => {
+        const rootDir = extractRootPath(res.roots);
+        if (revision !== rootsRevision || !rootDir) return;
+        rebindWorkspace(rootDir);
+        hasMcpRoot = true;
+      })
+      .catch(() => {
+        // Hosts may advertise roots without returning a usable workspace.
+      })
+      .finally(() => {
+        if (rootsPending === pending) rootsPending = undefined;
+      });
+    rootsPending = pending;
+    return pending;
   };
 
   server.server.oninitialized = () => {
@@ -224,6 +233,22 @@ async function main() {
     await refreshFromRoots();
   });
 
+  return server;
+}
+
+async function main() {
+  const harness = resolveHarness();
+  const recordedWorkspace = () => readActiveWorkspace(harness);
+  const server = buildWorkspaceMcpServer({
+    initialCwd: resolveProjectCwd(process.env, process.argv, recordedWorkspace() ?? process.cwd()),
+    explicitOverride: Boolean(explicitProjectCwd(process.env)),
+    recordedWorkspace,
+    toolsForWorkspace: (cwd) => {
+      const resolved = resolveHostMemory(harness, cwd);
+      void ensureControlPlaneStarted(resolved.cfg, harness);
+      return selectTools(resolved.cfg, resolved.client, resolved.bankId, { cwd, harness });
+    },
+  });
   await server.connect(new StdioServerTransport());
 }
 

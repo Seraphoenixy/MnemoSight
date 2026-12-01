@@ -23,6 +23,12 @@ from typing import AsyncIterator, Literal
 
 import aiohttp
 
+from ..config import (
+    managed_llama_directory,
+    managed_llama_hf_endpoint,
+    managed_llama_idle_timeout,
+    managed_llama_no_auto_download,
+)
 from .llama_install import download_file_async, ensure_llama_binaries_async, get_bin_dir, get_server_exe
 
 logger = logging.getLogger(__name__)
@@ -38,12 +44,12 @@ _DEFAULT_PORTS: dict[ServerMode, int] = {
 
 def get_hf_endpoint() -> str:
     """Return the HuggingFace download base URL (defaults to hf-mirror.com)."""
-    return (os.getenv("HINDSIGHT_API_HF_ENDPOINT") or os.getenv("HF_ENDPOINT") or "https://hf-mirror.com").rstrip("/")
+    return managed_llama_hf_endpoint()
 
 
 def get_gguf_dir() -> Path:
     """Return the directory where downloaded GGUF model weights are stored."""
-    env_dir = os.getenv("HINDSIGHT_API_LLAMACPP_MODELS_DIR")
+    env_dir = managed_llama_directory(models=True)
     if env_dir:
         return Path(env_dir)
     if os.name == "nt":
@@ -191,7 +197,7 @@ async def ensure_gguf_file_async(model_or_path: str) -> tuple[Path, GGUFPreset |
 
     dest = get_gguf_dir() / preset.filename
     if not dest.is_file():
-        no_auto = os.getenv("HINDSIGHT_API_LLAMACPP_NO_AUTO_DOWNLOAD", "").strip().lower() in ("1", "true", "yes", "on")
+        no_auto = managed_llama_no_auto_download()
         if no_auto:
             raise FileNotFoundError(
                 f"Local GGUF model '{preset.filename}' is not downloaded yet. "
@@ -238,14 +244,6 @@ def _resolve_gpu_layers(server_exe: Path, requested: int) -> int:
     return 99 if _has_cuda_device(server_exe) else 0
 
 
-def _default_idle_timeout() -> float:
-    raw = os.getenv("HINDSIGHT_API_LLAMACPP_IDLE_TIMEOUT_SECONDS", "300").strip()
-    try:
-        return max(0.0, float(raw))
-    except ValueError:
-        return 300.0
-
-
 @dataclass(frozen=True)
 class _Launch:
     process: subprocess.Popen[bytes]
@@ -275,7 +273,7 @@ class ManagedLlamaServer:
     _idle_timer: threading.Timer | None = field(default=None, init=False, repr=False)
 
     def _effective_idle_timeout(self) -> float:
-        return _default_idle_timeout() if self.idle_timeout is None else max(0.0, self.idle_timeout)
+        return managed_llama_idle_timeout() if self.idle_timeout is None else max(0.0, self.idle_timeout)
 
     def _schedule_idle_check(self) -> None:
         timeout = self._effective_idle_timeout()

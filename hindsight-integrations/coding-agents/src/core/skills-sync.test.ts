@@ -23,7 +23,7 @@ describe("syncBankSkillsForHarness", () => {
     fs.mkdirSync(cwd, { recursive: true });
 
     const fakeFetch = (async (url: string) => {
-      if (url.endsWith("/skills")) {
+      if (url.endsWith("/skills?project_id=repo")) {
         return new Response(
           JSON.stringify({
             skills: [
@@ -39,6 +39,13 @@ describe("syncBankSkillsForHarness", () => {
                 title: "Repo Flow",
                 trigger_description: "flow",
                 target_scope: "project",
+                project_id: "repo",
+                version: 1,
+              },
+              {
+                slug: "another-workspace",
+                target_scope: "project",
+                project_id: "other-repo",
                 version: 1,
               },
             ],
@@ -55,10 +62,11 @@ describe("syncBankSkillsForHarness", () => {
           { status: 200 }
         );
       }
-      if (url.endsWith("/repo-flow/bundle")) {
+      if (url.endsWith("/repo-flow/bundle?project_id=repo")) {
         return new Response(
           JSON.stringify({
             slug: "repo-flow",
+            project_id: "repo",
             content_markdown: "---\nname: repo-flow\n---\n# Repo\n",
           }),
           { status: 200 }
@@ -71,11 +79,13 @@ describe("syncBankSkillsForHarness", () => {
       apiUrl: "http://127.0.0.1:8888",
       bankId: "my-bank",
       harness: "antigravity-cli",
+      projectId: "repo",
       cwd,
       home,
       fetchImpl: fakeFetch,
     });
     expect(first.synced).toEqual(["global-diag", "repo-flow"]);
+    expect(first.skipped).toEqual(["another-workspace"]);
     expect(
       fs.readFileSync(
         path.join(home, ".gemini", "config", "skills", "global-diag", "SKILL.md"),
@@ -91,12 +101,13 @@ describe("syncBankSkillsForHarness", () => {
       apiUrl: "http://127.0.0.1:8888",
       bankId: "my-bank",
       harness: "antigravity-cli",
+      projectId: "repo",
       cwd,
       home,
       fetchImpl: fakeFetch,
     });
     expect(second.synced).toEqual([]);
-    expect(second.skipped).toEqual(["global-diag", "repo-flow"]);
+    expect(second.skipped).toEqual(["global-diag", "repo-flow", "another-workspace"]);
   });
 
   it("never throws when API is unreachable", async () => {

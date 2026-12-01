@@ -1,3 +1,4 @@
+import Image from "next/image";
 import { cn } from "@/lib/utils";
 import { withBasePath } from "@/lib/base-path";
 
@@ -30,10 +31,11 @@ export function Spinner({
   className?: string;
 }) {
   return (
-    // Raw <img>, not next/image: next/image wraps the tag in a positioned span
-    // that fights the CSS transform animation (and adds no value for a tiny
-    // static, already-optimized PNG served from /public).
-    <img
+    <Image
+      width={186}
+      height={139}
+      unoptimized
+      loading="eager"
       src={withBasePath("/favicon.png")}
       alt=""
       role="status"

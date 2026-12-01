@@ -1421,13 +1421,10 @@ class MultiCrossEncoder(CrossEncoderModel):
 # Reranker providers that must NOT be given a retry policy, and why. Everything
 # else is a remote API whose transient failures are worth retrying.
 _RERANKER_PROVIDERS_WITHOUT_RETRY = {
-    # In-process: no round trip to fail transiently, and a local failure (a bad
-    # tensor, an OOM) is not fixed by trying again.
-    "local": "in-process model",
-    "flashrank": "in-process model",
-    "onnx": "in-process model",
-    "jina-mlx": "in-process model",
+    "local": "managed local server with per-candidate timeout and fallback",
+    "llamacpp": "alias of local",
     "rrf": "passthrough, does no work",
+    "none": "alias of rrf",
     # Already retries internally, including TEI's 429-as-backpressure handling.
     # A second layer would multiply its attempts by ours.
     "tei": "own _async_request_with_retry (see tei_retry.py)",
@@ -1654,7 +1651,9 @@ def _create_cross_encoder_backend(member: RerankerMemberConfig) -> CrossEncoderM
         )
     else:
         raise ValueError(
-            f"Unknown reranker provider: {provider}. Supported: 'local', 'tei', 'cohere', 'zeroentropy', 'siliconflow', 'nvidia', 'typesafe', 'hindsight', 'alibaba', 'google', 'flashrank', 'onnx', 'litellm', 'litellm-sdk', 'rrf', 'jina-mlx'"
+            f"Unknown reranker provider: {provider}. Supported: 'local', 'llamacpp', 'tei', 'cohere', "
+            "'openrouter', 'zeroentropy', 'siliconflow', 'nvidia', 'typesafe', 'hindsight', "
+            "'alibaba', 'google', 'litellm', 'rrf', 'none'"
         )
 
 

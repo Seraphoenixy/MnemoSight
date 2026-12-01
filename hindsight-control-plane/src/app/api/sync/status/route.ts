@@ -1,10 +1,10 @@
+import { fetchDataplane } from "@/lib/dataplane-fetch";
 import { NextResponse } from "next/server";
-import { DATAPLANE_URL, getDataplaneHeaders } from "@/lib/hindsight-client";
+import { DATAPLANE_URL } from "@/lib/hindsight-client";
 
 export async function GET() {
-  const response = await fetch(`${DATAPLANE_URL}/v1/default/sync/status`, {
+  const response = await fetchDataplane(`${DATAPLANE_URL}/v1/default/sync/status`, {
     method: "GET",
-    headers: getDataplaneHeaders(),
     cache: "no-store",
   });
   const data = await response.json().catch(() => ({ error: "Failed to read sync status" }));

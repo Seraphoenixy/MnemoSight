@@ -17,6 +17,7 @@
  * without it every attachment has to be guessed at as an image.
  */
 
+import { formatFileSize } from "@/lib/file-size";
 import { useState } from "react";
 import { FileText, ImageOff } from "lucide-react";
 
@@ -29,20 +30,8 @@ export interface RetainedAttachment {
   kind?: string;
   media_type?: string;
   byte_size?: number;
-  filename?: string;
+  filename?: string | null;
   url?: string;
-}
-
-export function hasInlineAttachment(text: string): boolean {
-  // `test` on a /g regex advances lastIndex; build a fresh matcher each call.
-  return new RegExp(PLACEHOLDER_RE.source).test(text);
-}
-
-function formatBytes(bytes?: number): string {
-  if (!bytes && bytes !== 0) return "";
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
-  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
 /** Where the browser fetches an attachment.
@@ -71,7 +60,7 @@ function FileCard({ bankId, attachment }: { bankId: string; attachment: Retained
   const name = attachment.filename || attachment.media_type || "attachment";
   const detail = [
     attachment.filename ? attachment.media_type : null,
-    formatBytes(attachment.byte_size),
+    attachment.byte_size == null ? "" : formatFileSize(attachment.byte_size, 0),
   ]
     .filter(Boolean)
     .join(" · ");
@@ -102,9 +91,7 @@ function InlineImage({ bankId, attachment }: { bankId: string; attachment: Retai
     // image — it is shown scaled down to sit in a document body, and a reader
     // who wants to actually see the screenshot has to be able to click it.
     <a href={href} target="_blank" rel="noreferrer" className="inline-block">
-      {/* A plain <img> rather than next/image: the bytes are proxied from the
-          dataplane at request time behind server-side auth, so there is no URL
-          for the image optimizer to pre-resolve. */}
+      {/* eslint-disable-next-line @next/next/no-img-element -- Inline previews use the stored image’s intrinsic size within their bounds. */}
       <img
         src={href}
         alt={attachment.filename || "Retained inline attachment"}
@@ -188,7 +175,7 @@ export function InlineAttachmentText({
   text: string;
   bankId: string;
   /** Metadata for the ids in `text`, as returned on `attachments[]`. */
-  attachments?: RetainedAttachment[];
+  attachments?: RetainedAttachment[] | null;
   className?: string;
   /** Literal text to highlight (case-insensitive) in the prose; placeholders are never matched. */
   highlight?: string;
@@ -232,7 +219,7 @@ export function AttachmentStrip({
   className,
 }: {
   bankId: string;
-  attachments?: RetainedAttachment[];
+  attachments?: RetainedAttachment[] | null;
   className?: string;
 }) {
   if (!attachments?.length) return null;

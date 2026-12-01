@@ -1354,7 +1354,9 @@ export class HindsightClient {
       opts.timeoutMs
     );
     if (r.status === 404) return [];
-    const j = (await r.json()) as { results?: (EngineeringMemory & { proof_count?: number | null })[] };
+    const j = (await r.json()) as {
+      results?: (EngineeringMemory & { proof_count?: number | null })[];
+    };
     const raw = j.results ?? [];
     const hasScores = raw.some((record) => record.scores !== undefined);
     const selected = hasScores
@@ -1364,7 +1366,13 @@ export class HindsightClient {
       const text = record.proof_count
         ? `${record.text.trim()} (sources: ${record.proof_count})`
         : record.text.trim();
-      if (!hasScores && !record.id && !record.mentioned_at && !record.occurred_start && !record.occurred_end) {
+      if (
+        !hasScores &&
+        !record.id &&
+        !record.mentioned_at &&
+        !record.occurred_start &&
+        !record.occurred_end
+      ) {
         return text;
       }
       const provenance = [
@@ -1445,7 +1453,7 @@ export class HindsightClient {
    * page read/update in this client goes through the same page ids, so a page id from
    * here, from `searchPages`, or from a `[[page:<id>]]` link all resolve identically.
    */
-  async listPages(opts: { timeoutMs?: number } = {}): Promise<unknown> {
+  async listPages(opts: { timeoutMs?: number; allProjects?: boolean } = {}): Promise<unknown> {
     const items: { id: string; name: string; description?: string; folder?: string }[] = [];
     const walk = (nodes: PageNode[], folder?: string): void => {
       for (const n of nodes) {
@@ -1462,7 +1470,7 @@ export class HindsightClient {
       }
     };
     const roots = await this.tree(opts.timeoutMs);
-    const project = this.projectFolderName();
+    const project = opts.allProjects ? undefined : this.projectFolderName();
     if (project) {
       const folder = roots.find((node) => node.kind === "folder" && node.name === project);
       walk(folder?.children ?? [], folder?.name);
@@ -1551,7 +1559,9 @@ export class HindsightClient {
     };
     let hits = j.results ?? [];
     if (tag && hits.length) {
-      const pages = (await this.listPages()) as { items: { id: string }[] };
+      const pages = (await this.listPages({ timeoutMs: opts.timeoutMs })) as {
+        items: { id: string }[];
+      };
       const ids = new Set(pages.items.map((page) => page.id));
       hits = hits.filter((hit) => ids.has(hit.id));
     }

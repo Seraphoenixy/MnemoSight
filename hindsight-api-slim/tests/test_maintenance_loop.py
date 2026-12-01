@@ -9,6 +9,7 @@ import pytest
 
 from hindsight_api.engine.maintenance import MaintenanceLoop
 from hindsight_api.engine.memory_engine import MemoryEngine
+from tests.refresh_support import cross_encoder, embeddings  # noqa: F401 -- deterministic module fixtures
 
 
 def test_start_is_noop_on_oracle(monkeypatch):
@@ -147,12 +148,13 @@ async def test_document_text_aging_executes_expected_sql_order(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_document_text_aging_prunes_expired_text_and_chunks_keeps_facts(memory, request_context, monkeypatch):
+@pytest.mark.memory_backend_incompatible
+async def test_document_text_aging_prunes_expired_text_and_chunks_keeps_facts(memory, request_context):
     """Expired documents detach live/archived facts to standalone units and delete documents + chunks."""
     from datetime import datetime, timedelta, timezone
 
     from hindsight_api.engine.db_utils import acquire_with_retry
-    from hindsight_api.engine.memory_engine import fq_table
+    from hindsight_api.engine.schema import fq_store_table
 
     bank_id = f"doc_aging_{uuid.uuid4().hex[:8]}"
     await memory.retain_async(
@@ -173,13 +175,13 @@ async def test_document_text_aging_prunes_expired_text_and_chunks_keeps_facts(me
         old_unit_ids = [
             r["id"]
             for r in await conn.fetch(
-                f"SELECT id FROM {fq_table('memory_units')} WHERE bank_id = $1 AND document_id = 'old-doc'",
+                f"SELECT id FROM {fq_store_table('memory_units')} WHERE bank_id = $1 AND document_id = 'old-doc'",
                 bank_id,
             )
         ]
         assert len(old_unit_ids) >= 1
         await conn.execute(
-            f"UPDATE {fq_table('documents')} SET updated_at = $1, created_at = $1 WHERE bank_id = $2 AND id = 'old-doc'",
+            f"UPDATE {fq_store_table('documents')} SET updated_at = $1, created_at = $1 WHERE bank_id = $2 AND id = 'old-doc'",
             old_ts,
             bank_id,
         )
@@ -190,23 +192,23 @@ async def test_document_text_aging_prunes_expired_text_and_chunks_keeps_facts(me
 
     async with acquire_with_retry(memory._backend) as conn:
         old_doc = await conn.fetchrow(
-            f"SELECT id FROM {fq_table('documents')} WHERE bank_id = $1 AND id = 'old-doc'",
+            f"SELECT id FROM {fq_store_table('documents')} WHERE bank_id = $1 AND id = 'old-doc'",
             bank_id,
         )
         fresh_doc = await conn.fetchrow(
-            f"SELECT original_text FROM {fq_table('documents')} WHERE bank_id = $1 AND id = 'fresh-doc'",
+            f"SELECT original_text FROM {fq_store_table('documents')} WHERE bank_id = $1 AND id = 'fresh-doc'",
             bank_id,
         )
         old_chunks = await conn.fetchval(
-            f"SELECT count(*) FROM {fq_table('chunks')} WHERE bank_id = $1 AND document_id = 'old-doc'",
+            f"SELECT count(*) FROM {fq_store_table('chunks')} WHERE bank_id = $1 AND document_id = 'old-doc'",
             bank_id,
         )
         fresh_chunks = await conn.fetchval(
-            f"SELECT count(*) FROM {fq_table('chunks')} WHERE bank_id = $1 AND document_id = 'fresh-doc'",
+            f"SELECT count(*) FROM {fq_store_table('chunks')} WHERE bank_id = $1 AND document_id = 'fresh-doc'",
             bank_id,
         )
         detached_units = await conn.fetch(
-            f"SELECT id, document_id, chunk_id FROM {fq_table('memory_units')} WHERE bank_id = $1 AND id = ANY($2::uuid[])",
+            f"SELECT id, document_id, chunk_id FROM {fq_store_table('memory_units')} WHERE bank_id = $1 AND id = ANY($2::uuid[])",
             bank_id,
             old_unit_ids,
         )

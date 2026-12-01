@@ -367,6 +367,26 @@ describe("buildPageTools", () => {
     expect(tool.description.endsWith(extra)).toBe(true);
   });
 
+  it("limits the first lookup and only loads a page body when requested", async () => {
+    const searchPages = vi.fn(async () => [
+      { id: "p1", name: "Guide", snippet: "Evidence", score: 0.9 },
+    ]);
+    const getPage = vi.fn(async () => ({ body: "Full evidence" }));
+    const tool = findTool(
+      buildPageTools(stubClient({ searchPages, getPage }), "repo-a"),
+      "hindsight_search_pages"
+    );
+    const preview = await tool.handler({ query: "startup", limit: 3 });
+    expect(searchPages).toHaveBeenLastCalledWith("startup", { limit: 3 });
+    expect(getPage).not.toHaveBeenCalled();
+    expect(JSON.parse(preview.content[0].text).pages[0].snippet).toBe("Evidence");
+
+    const full = await tool.handler({ query: "startup", limit: 1, full: true });
+    expect(searchPages).toHaveBeenLastCalledWith("startup", { limit: 1 });
+    expect(getPage).toHaveBeenCalledExactlyOnceWith("p1", false);
+    expect(JSON.parse(full.content[0].text).pages[0].body).toBe("Full evidence");
+  });
+
   it("hindsight_search_pages returns isError:true when the server search throws", async () => {
     const client = stubClient({
       searchPages: vi.fn(async () => {
@@ -380,12 +400,29 @@ describe("buildPageTools", () => {
   });
 
   it("hindsight_search_pages without query lists all pages via client.listPages()", async () => {
-    const client = stubClient({ listPages: vi.fn(async () => ({ items: [{ id: "p1", name: "X" }] })) });
+    const client = stubClient({
+      listPages: vi.fn(async () => ({ items: [{ id: "p1", name: "X" }] })),
+    });
     const tools = buildPageTools(client, "repo-a");
     const tool = findTool(tools, "hindsight_search_pages");
     const result = await tool.handler({});
     expect(client.listPages).toHaveBeenCalledWith();
     expect(JSON.parse(result.content[0].text)).toEqual({ items: [{ id: "p1", name: "X" }] });
+    await tool.handler({ all_projects: true });
+    expect(client.listPages).toHaveBeenLastCalledWith({ allProjects: true });
+  });
+
+  it("uses the workspace's canonical Unicode ID for an explicit project name", async () => {
+    const searchPages = vi.fn(async () => []);
+    const withProjectScope = vi.fn(() => stubClient({ searchPages }));
+    const client = Object.assign(stubClient({ withProjectScope }), {
+      projectScope: { name: "repo-a", id: "repo-a" },
+    });
+    const tool = findTool(buildPageTools(client, "repo-a"), "hindsight_search_pages");
+    const result = await tool.handler({ query: "项目约定", workspace: "示例 工作区" });
+    expect(result.isError).toBeFalsy();
+    expect(withProjectScope).toHaveBeenCalledWith({ name: "示例 工作区", id: "示例%20工作区" });
+    expect(searchPages).toHaveBeenCalledExactlyOnceWith("项目约定");
   });
 
   it("hindsight_search_pages with full: true returns full page bodies via client.getPage()", async () => {

@@ -432,17 +432,13 @@ class TestEmbeddingDimension:
         assert get_vector_index_names(db_url, schema, "mental_models")
 
     async def test_local_embeddings_dimension_detection(self, embeddings):
-        """Test that LocalSTEmbeddings correctly detects dimension."""
+        """The configured embedding backend reports the width of its vectors."""
         # Initialize embeddings if not already done
         await embeddings.initialize()
 
-        # bge-small-en-v1.5 produces 384-dim embeddings
-        assert embeddings.dimension == 384
-
-        # Verify by generating an actual embedding
         result = await embeddings.encode(["test"])
         assert len(result) == 1
-        assert len(result[0]) == 384
+        assert len(result[0]) == embeddings.dimension > 0
 
 
 # =============================================================================

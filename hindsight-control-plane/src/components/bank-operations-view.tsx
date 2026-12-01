@@ -91,7 +91,7 @@ type OperationDetails =
         total_tokens?: number;
         num_sub_batches?: number;
         is_parent?: boolean;
-        [key: string]: any;
+        [key: string]: unknown;
       } | null;
       details?: RefreshOperationDetail | null;
       child_operations?: ChildOperationStatus[] | null;
@@ -1062,7 +1062,7 @@ export function BankOperationsView({
                           {t("action.delete")}
                         </Button>
                       )}
-                      {selectedOperation.result_metadata?.document_id && (
+                      {typeof selectedOperation.result_metadata?.document_id === "string" && (
                         <Button
                           variant="outline"
                           size="sm"
@@ -1080,7 +1080,7 @@ export function BankOperationsView({
                       {/* Export archives are downloadable straight from the completed
                           operation — the stored file is proxied through the CP so the
                           browser gets an attachment. */}
-                      {selectedOperation.result_metadata?.download_url && (
+                      {typeof selectedOperation.result_metadata?.download_url === "string" && (
                         <Button
                           variant="outline"
                           size="sm"

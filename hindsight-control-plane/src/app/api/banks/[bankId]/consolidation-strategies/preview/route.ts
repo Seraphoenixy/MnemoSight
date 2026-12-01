@@ -1,6 +1,7 @@
+import { fetchDataplane } from "@/lib/dataplane-fetch";
 import { NextResponse } from "next/server";
-import { localizeApiErrorPayload } from "@/lib/i18n/api-errors";
-import { DATAPLANE_URL, getDataplaneHeaders } from "@/lib/hindsight-client";
+import { localizeApiErrorPayload, missingQueryParam } from "@/lib/i18n/api-errors";
+import { DATAPLANE_URL } from "@/lib/hindsight-client";
 
 /** Proxies POST /v1/default/banks/{bank_id}/consolidation-strategies/preview — the
  *  strategy editor's "which existing scopes does this rule match" summary. */
@@ -9,21 +10,15 @@ export async function POST(request: Request, { params }: { params: Promise<{ ban
     const { bankId } = await params;
 
     if (!bankId) {
-      return NextResponse.json(
-        localizeApiErrorPayload(request, {
-          error: "bank_id is required",
-          errorKey: "api.errors.validation.bankIdRequired",
-        }),
-        { status: 400 }
-      );
+      return missingQueryParam(request, "bank_id");
     }
 
     const body = await request.text();
-    const response = await fetch(
+    const response = await fetchDataplane(
       `${DATAPLANE_URL}/v1/default/banks/${bankId}/consolidation-strategies/preview`,
       {
         method: "POST",
-        headers: getDataplaneHeaders({ "Content-Type": "application/json" }),
+        headers: { "Content-Type": "application/json" },
         body,
       }
     );

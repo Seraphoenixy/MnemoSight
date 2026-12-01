@@ -117,9 +117,7 @@ def _score_observations(observations: list[Observation]) -> _DocResult:
     return result
 
 
-async def _run_document(
-    memory: MemoryEngine, dataset: Path, *, fraction: float, wipe: bool
-) -> _DocResult:
+async def _run_document(memory: MemoryEngine, dataset: Path, *, fraction: float, wipe: bool) -> _DocResult:
     bank_id = f"obs-bench-{uuid.uuid4().hex[:8]}"
     content = dataset.read_text(encoding="utf-8").rstrip("\n")
     if fraction < 1.0:
@@ -306,9 +304,7 @@ async def main() -> None:
     try:
         for dataset in datasets:
             console.print(f"\n[cyan]→ {dataset.name}[/cyan]")
-            result = await _run_document(
-                memory, dataset, fraction=args.fraction, wipe=args.wipe_bank
-            )
+            result = await _run_document(memory, dataset, fraction=args.fraction, wipe=args.wipe_bank)
             results.append(result)
             console.print(
                 f"  facts={result.facts} consolidated={result.facts_consolidated} "

@@ -1,12 +1,13 @@
+import { fetchDataplane } from "@/lib/dataplane-fetch";
 import { NextRequest, NextResponse } from "next/server";
-import { DATAPLANE_URL, getDataplaneHeaders } from "@/lib/hindsight-client";
+import { DATAPLANE_URL } from "@/lib/hindsight-client";
 
 export async function GET(request: NextRequest) {
-  const response = await fetch(`${DATAPLANE_URL}/v1/default/sync/devices`, {
+  const response = await fetchDataplane(`${DATAPLANE_URL}/v1/default/sync/devices`, {
     method: "GET",
-    headers: getDataplaneHeaders({
+    headers: {
       "X-Hindsight-Sync-Admin-Token": request.headers.get("X-Hindsight-Sync-Admin-Token") ?? "",
-    }),
+    },
     cache: "no-store",
   });
   const data = await response.json().catch(() => ({ error: "Failed to list sync devices" }));
@@ -18,12 +19,12 @@ export async function POST(request: NextRequest) {
   if (body === null) {
     return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
   }
-  const response = await fetch(`${DATAPLANE_URL}/v1/default/sync/devices`, {
+  const response = await fetchDataplane(`${DATAPLANE_URL}/v1/default/sync/devices`, {
     method: "POST",
-    headers: getDataplaneHeaders({
+    headers: {
       "Content-Type": "application/json",
       "X-Hindsight-Sync-Admin-Token": request.headers.get("X-Hindsight-Sync-Admin-Token") ?? "",
-    }),
+    },
     body: JSON.stringify(body),
   });
   const data = await response.json().catch(() => ({ error: "Failed to register sync device" }));

@@ -23,6 +23,9 @@ export function parsePageList(raw: unknown): PageRef[] {
 const EMPTY_STATE =
   "No pages yet — Hindsight is still learning this project; they'll appear as it processes.";
 
+const FIRST_PAGE_LOOKUP =
+  'Call hindsight_search_pages once with {"query":"topic","limit":3} in the current workspace.';
+
 /**
  * What the agent is told EXISTS, without listing it.
  *
@@ -41,10 +44,8 @@ function indexLine(pages: PageRef[]): string {
   const count = pages.length === 1 ? "1 page covers" : `${pages.length} pages cover`;
   return (
     `${count} this project — architecture, conventions, past decisions and ` +
-    "in-flight initiatives. They are deliberately NOT listed here: call " +
-    "hindsight_search_pages(query) (or omit query to list all pages; pass full: true to get full " +
-    "content directly) to find the ones that bear on the current turn, or " +
-    "hindsight_read_page(<id>) on a specific page id."
+    "in-flight initiatives. They are deliberately NOT listed here. " +
+    FIRST_PAGE_LOOKUP
   );
 }
 
@@ -72,9 +73,8 @@ const DEFAULT_MOMENTS =
   "    • you are about to commit, and need to know what the change was supposed to honour.\n";
 
 const PAGE_TOOLS_REST =
-  "  It ranks the pages by relevance and shows the opening of each; every page can come back, so " +
-  "the ranking, not the list, is the signal. Read the top page with hindsight_read_page before you " +
-  "rely on it — the opening is not the passage that matched. What it returns is a past record, " +
+  "  Use the ranked snippets first. Read the relevant page with hindsight_read_page using its page_id " +
+  "when you need supporting context. What it returns is a past record, " +
   "not a live reading: a claim that something was fixed, " +
   "passes, or works is what someone said then — check it against the code before you rely on it, " +
   "and say so when the two disagree.\n" +
@@ -82,12 +82,11 @@ const PAGE_TOOLS_REST =
   "returned reached your reply — quoted, paraphrased, or merely confirming what you were about to " +
   "say — open that part with a markdown blockquote, exactly: " +
   '"> 🧠 **From Hindsight memory (<page>)** — <the specific facts you drew on>". Rewriting a ' +
-  'snippet in your own words does not make it yours. A page whose body says ' +
+  "snippet in your own words does not make it yours. A page whose body says " +
   '"No content yet." has nothing in it to credit. A search that turned up nothing useful needs ' +
   "no mention at all — just carry on.\n" +
-  "- hindsight_search_pages() / hindsight_read_page(page_id) — BEFORE substantial work, omit query " +
-  "to list the pages or pass full: true to read matched pages directly instead of re-deriving " +
-  "architecture, conventions, and past decisions from the code; follow any [[page:<id>]] links you see.\n";
+  '  When you specifically need the top page body, use {"query":"topic","limit":1,"full":true}. ' +
+  "Omit query only to list the pages. Follow any [[page:<id>]] links you need.\n";
 
 const REFLECT_GUIDE =
   "- hindsight_reflect(query) — when pages are too shallow and you need the WHY: deep reasoning over the " +
@@ -106,9 +105,10 @@ const WRITE_TOOLS_GUIDE =
   "- hindsight_edit_memory(...) — rewrite, archive, or restore one recalled memory only after the user explicitly requests that change.";
 
 const ENGINEERING_TOOL_GUIDE =
-  "- hindsight_search_pages(query?, full?) / hindsight_read_page(page_id) — read relevant project " +
-  "knowledge pages when they exist (omit query to list all pages; pass full: true to include full " +
-  "page bodies in search results). This is the first retrieval path: it is LLM-free and returns curated pages.\n" +
+  "- " +
+  FIRST_PAGE_LOOKUP +
+  " This retrieval is LLM-free. Use hindsight_read_page with a returned " +
+  "page_id when a snippet needs more context.\n" +
   "- hindsight_recall(query) — retrieve raw world/experience facts (including cross-project `scope:shared` lessons). " +
   "LLM-free; results include IDs, text, source metadata, and state. Call ONLY when: (1) hitting an external " +
   "tool, library, build, OS/shell, or database issue that project pages exclude; (2) the session shifts to a " +
@@ -209,7 +209,9 @@ export function buildRosterRefresh(
   if (opts?.short) {
     const line = pages.length
       ? `${pages.length === 1 ? "1 Hindsight page covers" : `${pages.length} Hindsight pages cover`} ` +
-        "this project: search them (hindsight_search_pages) " +
+        "this project. " +
+        FIRST_PAGE_LOOKUP +
+        " Search " +
         (opts.moments?.trim()
           ? "at the moments the guide names"
           : "before bugs, tests, new work and commits") +

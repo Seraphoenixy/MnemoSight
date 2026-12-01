@@ -17,6 +17,7 @@ from hindsight_api import RequestContext
 from hindsight_api.api import create_app
 from hindsight_api.engine.memory_engine import MemoryEngine
 from hindsight_api.engine.retain import embedding_processing
+from tests.refresh_support import cross_encoder, embeddings  # noqa: F401 -- deterministic module fixtures
 
 # This module seeds every case with `_insert_fact`, an INSERT into `memory_units`. A MEMORIES extension owns those rows in its own store and leaves the Postgres
 # table empty, so the seed lands nowhere the code under test can see it: the failing cases find
@@ -224,6 +225,23 @@ async def test_patch_updates_tags_and_document_id(api_client, memory):
     )
     assert resp.status_code == 400, resp.text
 
+    other_bank = f"{bank_id}-other"
+    await memory.ensure_bank_profile(bank_id=other_bank, request_context=RequestContext())
+    try:
+        async with backend.acquire() as conn:
+            await conn.execute(
+                "INSERT INTO documents (id, bank_id, original_text, content_hash) VALUES ($1, $2, 'text', 'hash')",
+                "other-bank-doc",
+                other_bank,
+            )
+        resp = await api_client.patch(
+            f"/v1/default/banks/{bank_id}/memories/{mem_id}",
+            json={"document_id": "other-bank-doc"},
+        )
+        assert resp.status_code == 400, resp.text
+    finally:
+        await memory.delete_bank(other_bank, request_context=RequestContext())
+
     # Reassign tags and document_id together.
     resp = await api_client.patch(
         f"/v1/default/banks/{bank_id}/memories/{mem_id}",
@@ -245,6 +263,49 @@ async def test_patch_updates_tags_and_document_id(api_client, memory):
     assert body["document_id"] is None
 
     await memory.delete_bank(bank_id, request_context=RequestContext())
+
+
+async def test_clear_operations_only_deletes_terminal_rows_in_requested_bank(api_client, memory):
+    bank_id = f"clear-ops-{uuid.uuid4().hex[:8]}"
+    other_bank = f"{bank_id}-other"
+    context = RequestContext()
+    for bank in (bank_id, other_bank):
+        await memory.ensure_bank_profile(bank_id=bank, request_context=context)
+    backend = await memory._get_backend()
+    try:
+        async with backend.acquire() as conn:
+            await conn.execute(
+                """
+                INSERT INTO async_operations (bank_id, operation_type, status, created_at)
+                VALUES ($1, 'retain', 'completed', '2026-01-01T00:00:00Z'),
+                       ($1, 'retain', 'failed',    '2026-02-01T00:00:00Z'),
+                       ($1, 'retain', 'pending',   '2026-01-01T00:00:00Z'),
+                       ($2, 'retain', 'completed', '2026-01-01T00:00:00Z')
+                """,
+                bank_id,
+                other_bank,
+            )
+        url = f"/v1/default/banks/{bank_id}/operations"
+        response = await api_client.delete(url, params={"before": "2026-02-01T00:00:00Z"})
+        assert response.status_code == 200, response.text
+        assert response.json() == {"bank_id": bank_id, "deleted": 1}
+
+        response = await api_client.delete(url)
+        assert response.status_code == 200, response.text
+        assert response.json()["deleted"] == 1
+        async with backend.acquire() as conn:
+            rows = await conn.fetch(
+                "SELECT bank_id, status FROM async_operations WHERE bank_id IN ($1, $2) ORDER BY bank_id",
+                bank_id,
+                other_bank,
+            )
+        assert [(row["bank_id"], row["status"]) for row in rows] == [
+            (bank_id, "pending"),
+            (other_bank, "completed"),
+        ]
+    finally:
+        for bank in (bank_id, other_bank):
+            await memory.delete_bank(bank, request_context=context)
 
 
 @pytest.mark.asyncio
@@ -293,7 +354,7 @@ async def test_unreferenced_document_auto_deleted_on_delete_and_detach(api_clien
     # 2. Invalidating keeps doc_delete while archived; permanent delete removes doc_delete.
     resp = await api_client.patch(
         f"/v1/default/banks/{bank_id}/memories/{mem_delete}",
-        json={"invalidate": True, "reason": "obsolete"},
+        json={"state": "invalidated", "reason": "obsolete"},
     )
     assert resp.status_code == 200, resp.text
     doc_resp = await api_client.get(f"/v1/default/banks/{bank_id}/documents/{doc_delete}")

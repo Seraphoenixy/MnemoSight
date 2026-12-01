@@ -216,6 +216,8 @@
       "runsEmpty": "暫無 Dream 執行紀錄。",
       "loadError": "載入 Dream 資料失敗",
       "triggerError": "觸發 Dream 失敗",
+      "runError": "Dream 執行失敗。",
+      "applySkipped": "提案未能套用。請重新整理清單或再次執行 Dream。",
       "triggerSuccess": "Dream 任務已送出（操作 ID: {opId}）",
       "applyError": "套用提案失敗",
       "applySuccess": "已套用提案並清理冗餘源記憶",

@@ -1,5 +1,6 @@
+import { fetchDataplane } from "@/lib/dataplane-fetch";
 import { NextResponse } from "next/server";
-import { dataplaneBankUrl, getDataplaneHeaders } from "@/lib/hindsight-client";
+import { dataplaneBankUrl } from "@/lib/hindsight-client";
 import { localizeApiErrorPayload } from "@/lib/i18n/api-errors";
 
 export async function GET(request: Request, { params }: { params: Promise<{ bankId: string }> }) {
@@ -11,8 +12,8 @@ export async function GET(request: Request, { params }: { params: Promise<{ bank
     if (value) queryParams.append(key, value);
   }
   const path = `/webhooks${queryParams.toString() ? `?${queryParams}` : ""}`;
-  const res = await fetch(dataplaneBankUrl(bankId, path), {
-    headers: getDataplaneHeaders({ "Content-Type": "application/json" }),
+  const res = await fetchDataplane(dataplaneBankUrl(bankId, path), {
+    headers: { "Content-Type": "application/json" },
   });
   const data = await res.json();
   if (!res.ok)
@@ -29,9 +30,9 @@ export async function GET(request: Request, { params }: { params: Promise<{ bank
 export async function POST(request: Request, { params }: { params: Promise<{ bankId: string }> }) {
   const { bankId } = await params;
   const body = await request.json();
-  const res = await fetch(dataplaneBankUrl(bankId, "/webhooks"), {
+  const res = await fetchDataplane(dataplaneBankUrl(bankId, "/webhooks"), {
     method: "POST",
-    headers: getDataplaneHeaders({ "Content-Type": "application/json" }),
+    headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
   });
   const data = await res.json();

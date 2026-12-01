@@ -8,14 +8,15 @@ import pytest
 
 from hindsight_api.engine.db.ops_postgresql import PostgreSQLOps
 from hindsight_api.engine.memories.pg import links as pg_links
+from hindsight_api.engine.search.tags import are_project_scopes_compatible
 
 
 def test_are_project_scopes_compatible():
-    assert pg_links.are_project_scopes_compatible(["project:a"], ["project:a"]) is True
-    assert pg_links.are_project_scopes_compatible(["project:a"], ["project:b"]) is False
-    assert pg_links.are_project_scopes_compatible(["project:a"], ["project:b", "scope:shared"]) is True
-    assert pg_links.are_project_scopes_compatible(["project:a"], []) is True
-    assert pg_links.are_project_scopes_compatible([], []) is True
+    assert are_project_scopes_compatible(["project:a"], ["project:a"]) is True
+    assert are_project_scopes_compatible(["project:a"], ["project:b"]) is False
+    assert are_project_scopes_compatible(["project:a"], ["project:b", "scope:shared"]) is True
+    assert are_project_scopes_compatible(["project:a"], []) is True
+    assert are_project_scopes_compatible([], []) is True
 
 
 def test_are_temporal_scopes_compatible():

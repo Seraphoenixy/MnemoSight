@@ -206,7 +206,7 @@ export function tooltipHtml(
   rawLinkCount: number,
   isDark: boolean
 ): string {
-  const meta = node.metadata as Record<string, any> | undefined;
+  const meta = node.metadata;
   const fullText = escapeHtml(String(meta?.text || node.label || node.id));
   const entities: string[] = meta?.entities
     ? String(meta.entities)
@@ -249,7 +249,7 @@ export function tooltipHtml(
 
   // Format ISO timestamp as "YYYY-MM-DD HH:MM" — keeps the row compact
   // while still surfacing the time-of-day the user asked for.
-  const fmtTs = (iso: string) => escapeHtml(String(iso).slice(0, 16).replace("T", " "));
+  const fmtTs = (iso: unknown) => escapeHtml(String(iso).slice(0, 16).replace("T", " "));
 
   if (occurredStart) {
     const start = fmtTs(occurredStart);
@@ -1305,6 +1305,7 @@ export function Constellation({
     heatLegendLabel,
     nodeHeatFn,
     sizeLegendLabel,
+    nodeSizeFn,
     nodeGroupsFn,
   ]);
 
@@ -1483,7 +1484,7 @@ export function Constellation({
       canvas.removeEventListener("mouseup", handleMouseUp);
       canvas.removeEventListener("mouseleave", handleMouseLeave);
     };
-  }, [animate, preparedNodes, onNodeClick, isFullscreen]);
+  }, [animate, preparedNodes, onNodeClick, isFullscreen, isDark, nodeGroupsFn]);
 
   const toggleFullscreen = useCallback(() => {
     setIsFullscreen((prev) => !prev);

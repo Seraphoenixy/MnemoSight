@@ -10,6 +10,32 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field
 
 
+def memory_scope(tags: list[str], project_id: str | None = None, observation_scopes: Any = None) -> str | None:
+    """Resolve a single scope, excluding records with ambiguous project ownership."""
+    scope_tags = {tag for tag in tags if tag.startswith("project:") or tag == "scope:shared"}
+    if not scope_tags:
+        scope_tags = {
+            tag
+            for group in observation_scopes or []
+            if isinstance(group, list)
+            for tag in group
+            if isinstance(tag, str) and (tag.startswith("project:") or tag == "scope:shared")
+        }
+    if not scope_tags and project_id:
+        scope_tags.add(f"project:{project_id}")
+    if len(scope_tags) > 1:
+        return None
+    scope = next(iter(scope_tags), "")
+    return None if scope == "project:" else scope
+
+
+class DreamScanCursor(BaseModel):
+    """Position in a stable Dream scan ordered by creation time and ID."""
+
+    created_at: datetime
+    id: str
+
+
 class DreamMode(StrEnum):
     """Selectable phases of a Dream consolidation run."""
 
@@ -51,6 +77,12 @@ class ScannedUnit:
     last_recalled_at: datetime | None
     embedding: list[float] | None = None
     entity_names: list[str] = field(default_factory=list)
+    project_id: str | None = None
+    observation_scopes: list[list[str]] | None = None
+
+    @property
+    def scope(self) -> str | None:
+        return memory_scope(self.tags, self.project_id, self.observation_scopes)
 
     def to_snapshot(self) -> dict[str, Any]:
         """Compact plain-text snapshot for short-TTL audit & UI diffing (no embedding)."""
@@ -63,6 +95,7 @@ class ScannedUnit:
             "proof_count": self.proof_count,
             "recall_count": self.recall_count,
             "created_at": self.created_at.isoformat() if self.created_at else None,
+            "scope": self.scope,
         }
 
 
@@ -93,6 +126,42 @@ class ManagedSkillRecord:
     description_embedding: list[float] | None = None
     created_at: datetime | None = None
     updated_at: datetime | None = None
+    project_id: str | None = None
+
+
+class ManagedSkillSummary(BaseModel):
+    id: str
+    bank_id: str
+    slug: str
+    title: str
+    trigger_description: str
+    target_scope: str
+    project_id: str | None
+    version: int
+    source_memory_ids: list[str]
+    created_at: datetime
+    updated_at: datetime
+
+
+class ManagedSkillPage(BaseModel):
+    bank_id: str
+    skills: list[ManagedSkillSummary]
+    total: int
+    limit: int
+    offset: int
+
+
+class ManagedSkillBundle(BaseModel):
+    bank_id: str
+    slug: str
+    title: str
+    trigger_description: str
+    content_markdown: str
+    target_scope: str
+    project_id: str | None
+    version: int
+    updated_at: datetime
+    relative_path: str
 
 
 @dataclass
@@ -147,6 +216,11 @@ class DreamRunStats(BaseModel):
     llm_calls: int = 0
     prompt_tokens: int = 0
     completion_tokens: int = 0
+    project_id: str | None = None
+    scan_window: DreamScanCursor | None = None
+    prune_window: DreamScanCursor | None = None
+    prune_scanned: bool = False
+    skipped_conflict: int = 0
 
 
 # ---------------------------------------------------------------------------
@@ -199,7 +273,7 @@ class RulePromotionCandidate(BaseModel):
 
     should_promote: bool
     confidence: float = Field(ge=0.0, le=1.0)
-    scope: Literal["project", "global"] = "project"
+    scope: Literal["project", "global"] = "global"
     rule_content: str = Field(default="", description="Concise single-rule imperative markdown (< 400 chars).")
     source_ids: list[str] = Field(default_factory=list)
     rationale: str = ""
@@ -219,7 +293,9 @@ class SkillEvolutionDecision(BaseModel):
         default="",
         description="Full SKILL.md content (including YAML frontmatter with name and description) for create or refine.",
     )
-    target_scope: Literal["project", "global"] = "project"
+    target_scope: Literal["project", "global"] = Field(
+        description="Global if portable across workspaces, project if the procedure requires one project."
+    )
     absorb_source_ids: list[str] = Field(
         default_factory=list,
         description="IDs of procedural experience units that are fully captured by this skill and can be purged.",

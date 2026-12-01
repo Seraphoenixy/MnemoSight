@@ -1187,43 +1187,16 @@ The weights are open: [`hindsight-ai/hs-embed-1`](https://huggingface.co/hindsig
 
 ### Local {#embeddings-local}
 
-SentenceTransformers in the API process: no key, no network once the model is downloaded. The default. We recommend [`hindsight-ai/hs-embed-1`](https://huggingface.co/hindsight-ai/hs-embed-1), our open embedding model built for agent memory.
+The default provider runs a managed llama.cpp server and uses GGUF weights. The default `qwen3-0.6b` preset produces 1,024-dimensional vectors. Select a supported preset or point to a local GGUF file.
 
 <ProviderSetup>
 
 ```bash
 export HINDSIGHT_API_EMBEDDINGS_PROVIDER=local
-export HINDSIGHT_API_EMBEDDINGS_LOCAL_MODEL=hindsight-ai/hs-embed-1
+export HINDSIGHT_API_EMBEDDINGS_LOCAL_MODEL=qwen3-0.6b
 ```
 
-`hs-embed-1` has 112M parameters (MIT), returns 384 dimensions, works in eight languages, reads inputs up to 8,192 tokens and needs no query or document prefix. It downloads from Hugging Face on first start. Vectors from two models don't mix, so memories already stored need re-embedding after you switch: see [`hindsight-admin reembed`](./admin-cli.md#reembed).
-
-Any other Sentence Transformers model works the same way:
-
-| Model | Dimensions | Use |
-|---|---|---|
-| `hindsight-ai/hs-embed-1` | 384 | Recommended. Built for agent memory, 8 languages |
-| `BAAI/bge-small-en-v1.5` | 384 | Default. Fast, English |
-| `sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2` | 384 | 50+ languages |
-
-A model that needs `trust_remote_code` also needs `HINDSIGHT_API_EMBEDDINGS_LOCAL_TRUST_REMOTE_CODE=true`. Only set it for models you trust. To serve the model on its own machine or a GPU, see [Text Embeddings Inference](#embeddings-tei).
-
-</ProviderSetup>
-
-### ONNX Runtime {#embeddings-onnx}
-
-Runs an ONNX embedding model in the API process, on CPU, without PyTorch or a sidecar.
-
-<ProviderSetup>
-
-```bash
-pip install 'hindsight-api-slim[local-onnx]'
-export HINDSIGHT_API_EMBEDDINGS_PROVIDER=onnx
-export HINDSIGHT_API_EMBEDDINGS_ONNX_MODEL_ID=intfloat/multilingual-e5-small
-export HINDSIGHT_API_EMBEDDINGS_ONNX_DIMENSIONS=384
-```
-
-The query and passage prefixes default to E5's (`query: `, `passage: `); clear them for models that don't use them. Pre-downloaded models, CUDA and a Docker recipe: [Configuration › Local ONNX embeddings](./configuration#local-onnx-embeddings).
+After switching models, [re-embed existing memories](./admin-cli.md#reembed) before comparing vectors from the new model.
 
 </ProviderSetup>
 
@@ -1368,49 +1341,20 @@ The model is whatever the server serves. A Docker Compose setup: [`docker/docker
 
 </ProviderSetup>
 
-### LiteLLM and AWS Bedrock {#embeddings-litellm}
+### LiteLLM {#embeddings-litellm}
 
-Any embedding model LiteLLM supports, through a LiteLLM proxy or the LiteLLM SDK, including AWS Bedrock.
+Use a LiteLLM proxy to access embedding models configured on that proxy.
 
 <ProviderSetup>
 
 ```bash
-# LiteLLM proxy
 export HINDSIGHT_API_EMBEDDINGS_PROVIDER=litellm
-export HINDSIGHT_API_LITELLM_API_BASE=http://localhost:4000
+export HINDSIGHT_API_EMBEDDINGS_LITELLM_API_BASE=http://localhost:4000
+export HINDSIGHT_API_EMBEDDINGS_LITELLM_API_KEY=your-proxy-key
 export HINDSIGHT_API_EMBEDDINGS_LITELLM_MODEL=text-embedding-3-small
-
-# LiteLLM SDK, no proxy
-export HINDSIGHT_API_EMBEDDINGS_PROVIDER=litellm-sdk
-export HINDSIGHT_API_EMBEDDINGS_LITELLM_SDK_API_KEY=sk-xxxxxxxxxxxx
-export HINDSIGHT_API_EMBEDDINGS_LITELLM_SDK_MODEL=openai/text-embedding-3-small
-
-# AWS Bedrock, through the LiteLLM SDK (credentials from the environment or an IAM role)
-export HINDSIGHT_API_EMBEDDINGS_PROVIDER=litellm-sdk
-export HINDSIGHT_API_EMBEDDINGS_LITELLM_SDK_MODEL=bedrock/amazon.titan-embed-text-v2:0
 ```
-
-:::tip AWS Bedrock application inference profiles
-
-If your org's Service Control Policy denies `bedrock:InvokeModel` on the bare model id once an [application inference profile](https://docs.aws.amazon.com/bedrock/latest/userguide/inference-profiles-support.html) exists, keep `..._MODEL` as is and add the profile ARN separately:
-
-```bash
-export HINDSIGHT_API_EMBEDDINGS_PROVIDER=litellm-sdk
-# Stays a recognizable model id: this is what picks the request format
-export HINDSIGHT_API_EMBEDDINGS_LITELLM_SDK_MODEL=bedrock/amazon.titan-embed-text-v2:0
-# The profile actually invoked
-export HINDSIGHT_API_EMBEDDINGS_LITELLM_SDK_MODEL_ID=arn:aws:bedrock:eu-west-1:123456789012:application-inference-profile/abc123
-```
-
-The two are separate because Bedrock's embedding request and response formats differ per model family (Titan, Cohere, TwelveLabs, Nova), and the family is read off the model id. A profile ARN is opaque and account-scoped, so it can't be used for that.
-
-Chat models don't need this: set `HINDSIGHT_API_LLM_MODEL=bedrock/converse/<arn>`, since the Converse API takes one format for every model.
-
-:::
 
 </ProviderSetup>
-
----
 
 ## Cross-Encoder (Reranker)
 
@@ -1432,43 +1376,22 @@ export HINDSIGHT_API_RERANKER_PROVIDER=hindsight
 
 On a server where you can't sign in, set the key instead: `HINDSIGHT_API_RERANKER_HINDSIGHT_API_KEY`. It wins over the saved sign-in.
 
-The weights are open: [`hindsight-ai/hs-rerank-1`](https://huggingface.co/hindsight-ai/hs-rerank-1) (114M, MIT) also runs on your own machine: see [Local](#reranker-local).
+The weights are open: [`hindsight-ai/hs-rerank-1`](https://huggingface.co/hindsight-ai/hs-rerank-1) (114M, MIT) can be served through [Text Embeddings Inference](#reranker-tei).
 
 </ProviderSetup>
 
 ### Local {#reranker-local}
 
-SentenceTransformers CrossEncoder in the API process: no key, no network once the model is downloaded. The default model is [`hindsight-ai/hs-rerank-1`](https://huggingface.co/hindsight-ai/hs-rerank-1), our open reranker built for agent memory.
+The optional local reranker runs a managed llama.cpp server with a supported GGUF reranking preset or a local GGUF file.
 
 <ProviderSetup>
 
-`hs-rerank-1` has 114M parameters (MIT), works in eight languages and reads inputs up to 8,192 tokens. Most of its weights are the vocabulary table, so each pass runs a 15M-parameter transformer, and it's fast on CPU.
-
 ```bash
 export HINDSIGHT_API_RERANKER_PROVIDER=local
-export HINDSIGHT_API_RERANKER_LOCAL_MODEL=hindsight-ai/hs-rerank-1
+export HINDSIGHT_API_RERANKER_LOCAL_MODEL=bge-reranker-base
 ```
 
-It downloads from Hugging Face on first start. Any other cross-encoder works the same way:
-
-| Model | Use |
-|---|---|
-| `hindsight-ai/hs-rerank-1` | Default. Built for agent memory, 8 languages, 8,192-token inputs |
-| `cross-encoder/ms-marco-MiniLM-L-6-v2` | Fast, English (the default before hs-rerank-1) |
-| `cross-encoder/ms-marco-MiniLM-L-12-v2` | More accurate, English |
-| `cross-encoder/mmarco-mMiniLMv2-L12-H384-v1` | Multilingual |
-
-To serve it on its own machine or a GPU instead, run it on [Text Embeddings Inference](https://github.com/huggingface/text-embeddings-inference) (the CPU image uses the model's int8 ONNX export) and point the `tei` provider at it:
-
-```bash
-docker run -p 8080:80 ghcr.io/huggingface/text-embeddings-inference:cpu-1.9.3 \
-  --model-id hindsight-ai/hs-rerank-1 --auto-truncate
-
-export HINDSIGHT_API_RERANKER_PROVIDER=tei
-export HINDSIGHT_API_RERANKER_TEI_URL=http://localhost:8080
-```
-
-For a GPU, use the GPU image: `89-1.9.3` for L4 and other Ada GPUs, `1.9.3` for A100 and H100, with `--gpus all`.
+The default reranker provider is [RRF](#reranker-rrf).
 
 </ProviderSetup>
 
@@ -1597,64 +1520,17 @@ The model is whatever the server serves; the CPU image uses the model's int8 ONN
 
 </ProviderSetup>
 
-### FlashRank {#reranker-flashrank}
-
-A small, fast cross-encoder on CPU, in process.
-
-<ProviderSetup>
-
-```bash
-export HINDSIGHT_API_RERANKER_PROVIDER=flashrank
-# default model: ms-marco-MiniLM-L-12-v2
-```
-
-</ProviderSetup>
-
-### ONNX Runtime {#reranker-onnx}
-
-Any cross-encoder exported to ONNX, in the API process, without PyTorch.
-
-<ProviderSetup>
-
-```bash
-export HINDSIGHT_API_RERANKER_PROVIDER=onnx
-export HINDSIGHT_API_RERANKER_ONNX_MODEL_ID=hindsight-ai/hs-rerank-1   # the default
-```
-
-On Apple Silicon the `local` provider is usually faster. Every option: [Configuration › Reranker](./configuration#reranker).
-
-</ProviderSetup>
-
-### Jina (Apple Silicon MLX) {#reranker-jina-mlx}
-
-`jinaai/jina-reranker-v3-mlx`, run locally through MLX on M1 or later.
-
-<ProviderSetup>
-
-```bash
-export HINDSIGHT_API_RERANKER_PROVIDER=jina-mlx
-```
-
-The model (about 1.2 GB) downloads from Hugging Face on first start.
-
-</ProviderSetup>
-
 ### LiteLLM {#reranker-litellm}
 
-Rerank models LiteLLM supports, through a LiteLLM proxy or the LiteLLM SDK: Cohere, Together AI, Voyage, Jina, Bedrock.
+Use a LiteLLM proxy to access reranking models configured on that proxy.
 
 <ProviderSetup>
 
 ```bash
-# LiteLLM proxy
 export HINDSIGHT_API_RERANKER_PROVIDER=litellm
 export HINDSIGHT_API_RERANKER_LITELLM_API_BASE=http://localhost:4000
+export HINDSIGHT_API_RERANKER_LITELLM_API_KEY=your-proxy-key
 export HINDSIGHT_API_RERANKER_LITELLM_MODEL=cohere/rerank-english-v3.0
-
-# LiteLLM SDK, no proxy
-export HINDSIGHT_API_RERANKER_PROVIDER=litellm-sdk
-export HINDSIGHT_API_RERANKER_LITELLM_SDK_API_KEY=your-api-key
-export HINDSIGHT_API_RERANKER_LITELLM_SDK_MODEL=cohere/rerank-english-v3.0
 ```
 
 </ProviderSetup>

@@ -1,6 +1,7 @@
+import { fetchDataplane } from "@/lib/dataplane-fetch";
 import { NextRequest, NextResponse } from "next/server";
-import { localizeApiErrorPayload } from "@/lib/i18n/api-errors";
-import { dataplaneBankUrl, getDataplaneHeaders } from "@/lib/hindsight-client";
+import { localizeApiErrorPayload, missingQueryParam } from "@/lib/i18n/api-errors";
+import { dataplaneBankUrl } from "@/lib/hindsight-client";
 
 export async function DELETE(
   request: NextRequest,
@@ -10,20 +11,13 @@ export async function DELETE(
     const { bankId } = await params;
 
     if (!bankId) {
-      return NextResponse.json(
-        localizeApiErrorPayload(request, {
-          error: "bank_id is required",
-          errorKey: "api.errors.validation.bankIdRequired",
-        }),
-        { status: 400 }
-      );
+      return missingQueryParam(request, "bank_id");
     }
 
     const query = request.nextUrl.searchParams.toString();
     const url = dataplaneBankUrl(bankId, `/memories/invalidated${query ? `?${query}` : ""}`);
-    const response = await fetch(url, {
+    const response = await fetchDataplane(url, {
       method: "DELETE",
-      headers: getDataplaneHeaders(),
     });
 
     const data = await response.json();

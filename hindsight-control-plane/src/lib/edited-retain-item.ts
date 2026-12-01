@@ -2,6 +2,11 @@ import type { client } from "@/lib/api";
 
 type RetainItem = Parameters<typeof client.retain>[0]["items"][number];
 
+export type StoredRetainParams = Pick<
+  RetainItem,
+  "context" | "metadata" | "strategy" | "entities" | "resolve_entities" | "observation_scopes"
+> & { event_date?: string | null };
+
 /**
  * The retain item for saving edited document content. The server replaces the
  * document, so the item restates what the original retain supplied (stored in
@@ -9,7 +14,7 @@ type RetainItem = Parameters<typeof client.retain>[0]["items"][number];
  */
 export function editedRetainItem(
   content: string,
-  document: { id: string; tags?: string[] | null; retain_params?: Record<string, any> | null }
+  document: { id: string; tags?: string[] | null; retain_params?: StoredRetainParams | null }
 ): RetainItem {
   const retainParams = document.retain_params ?? {};
   const item: RetainItem = { content, document_id: document.id };

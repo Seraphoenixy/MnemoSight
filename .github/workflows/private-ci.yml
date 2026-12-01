@@ -64,6 +64,10 @@ jobs:
             tests/test_hierarchical_config.py \
             tests/test_bank_template_configurable_fields.py \
             tests/test_sync_audit_log_codec.py \
+            tests/test_admin_backup_restore.py \
+            tests/test_store_table_boundary.py \
+            tests/test_config_is_the_only_env_reader.py \
+            tests/test_curation_http.py \
             -q
 
   python-embed-tests:

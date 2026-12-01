@@ -1,6 +1,7 @@
+import { fetchDataplane } from "@/lib/dataplane-fetch";
 import { NextRequest, NextResponse } from "next/server";
 import { localizeApiErrorPayload } from "@/lib/i18n/api-errors";
-import { DATAPLANE_URL, getDataplaneHeaders } from "@/lib/hindsight-client";
+import { DATAPLANE_URL } from "@/lib/hindsight-client";
 
 /**
  * Download a stored file (e.g. an async document-export archive) by its dataplane
@@ -22,7 +23,7 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    const response = await fetch(`${DATAPLANE_URL}${path}`, { headers: getDataplaneHeaders() });
+    const response = await fetchDataplane(`${DATAPLANE_URL}${path}`);
     if (!response.ok) {
       const error = await response.json().catch(() => ({ detail: response.statusText }));
       return NextResponse.json(error, { status: response.status });

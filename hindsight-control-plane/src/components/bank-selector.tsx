@@ -643,8 +643,11 @@ function BankSelectorInner({ kind = "memory", knowledgeBankId }: BankSelectorPro
           title={tNavBank("allBanks")}
           onClick={() => router.push("/dashboard")}
         >
-          <img
+          <Image
             src={withBasePath("/favicon.png")}
+            width={186}
+            height={139}
+            unoptimized
             alt=""
             className={cn("h-10 w-auto", logoSpinning && "animate-logo-wiggle")}
             onAnimationEnd={() => setLogoSpinning(false)}

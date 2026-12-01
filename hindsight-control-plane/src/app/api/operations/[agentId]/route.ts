@@ -1,5 +1,6 @@
+import { fetchDataplane } from "@/lib/dataplane-fetch";
 import { NextRequest, NextResponse } from "next/server";
-import { dataplaneBankUrl, getDataplaneHeaders, sdk, lowLevelClient } from "@/lib/hindsight-client";
+import { dataplaneBankUrl, sdk, lowLevelClient } from "@/lib/hindsight-client";
 import { respondWithSdk } from "@/lib/sdk-response";
 
 export async function GET(
@@ -33,9 +34,8 @@ export async function DELETE(
   if (!operationId) {
     const before = searchParams.get("before");
     const suffix = before ? `/operations?before=${encodeURIComponent(before)}` : "/operations";
-    const res = await fetch(dataplaneBankUrl(agentId, suffix), {
+    const res = await fetchDataplane(dataplaneBankUrl(agentId, suffix), {
       method: "DELETE",
-      headers: getDataplaneHeaders(),
     });
     const data = await res.json().catch(() => ({ error: "Failed to clear operations" }));
     return NextResponse.json(data, { status: res.status });

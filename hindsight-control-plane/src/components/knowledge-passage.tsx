@@ -118,8 +118,7 @@ export function PassageMedia({
   const src = passage.passage_url ? proxiedMediaUrl(passage.passage_url) : null;
   if (src && isPicturePassage(passage)) {
     return (
-      // A raw <img>: the media is served by the control-plane proxy, which
-      // next/image's optimiser cannot fetch with the user's session.
+      // eslint-disable-next-line @next/next/no-img-element -- The proxy requires the browser session and the full preview uses the source dimensions.
       <img
         src={src}
         alt={alt}

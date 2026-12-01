@@ -1,9 +1,10 @@
 "use client";
 
-import { useState, useEffect, useCallback, useMemo } from "react";
+import { formatFileSize } from "@/lib/file-size";
+import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { useTranslations, useLocale } from "next-intl";
 import { toast } from "sonner";
-import { client, DocumentTimeField, LLMRequestEntry } from "@/lib/api";
+import { type MemoryDocument, client, DocumentTimeField, LLMRequestEntry } from "@/lib/api";
 import { invalidateGraphCache } from "@/lib/graph-cache";
 import {
   DateRangePreset,
@@ -152,16 +153,10 @@ function LastRefreshedLabel({ at }: { at: number }) {
   );
 }
 
-function formatBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
-
 // Detail-dialog rendering of document metadata. Unlike the list row this shows
 // every entry with its full value and no truncation — the dialog is where you
 // come to read the whole thing, so a "+N" here would just be a dead end.
-function MetadataBadges({ metadata }: { metadata: Record<string, any> }) {
+function MetadataBadges({ metadata }: { metadata: Record<string, unknown> }) {
   const entries = Object.entries(metadata);
   if (entries.length === 0) return <span>-</span>;
   return (
@@ -203,7 +198,7 @@ function TagsAndMetadataCell({
   harnessShownAsLogo = false,
 }: {
   tags: string[];
-  metadata: Record<string, any> | null | undefined;
+  metadata: Record<string, unknown> | null | undefined;
   selectedTags: string[];
   onToggleTag: (tag: string) => void;
   /**
@@ -431,7 +426,7 @@ const COMPOSITION_COLORS = {
 function MemoryComposition({
   nodesByFactType,
 }: {
-  nodesByFactType: { world: number; experience: number; observation: number } | undefined;
+  nodesByFactType?: Record<string, number> | null;
 }) {
   const t = useTranslations("dataView");
   const counts = nodesByFactType ?? { world: 0, experience: 0, observation: 0 };
@@ -523,10 +518,14 @@ function ChunkMemoriesHeader({
 // Document-level audit: facts extracted from this document that were later
 // invalidated (moved to the curation archive, so they no longer appear in the
 // chunk memory views). Each can be restored in place.
+type MemoryRow = Awaited<ReturnType<typeof client.listMemories>>["items"][number];
+type DocumentListItem = Awaited<ReturnType<typeof client.listDocuments>>["items"][number];
+type DocumentChunk = Awaited<ReturnType<typeof client.listDocumentChunks>>["items"][number];
+
 function InvalidatedFactsSection({ bankId, documentId }: { bankId: string; documentId: string }) {
   const t = useTranslations("documentsView");
   const tCuration = useTranslations("memoryDetailPanel");
-  const [rows, setRows] = useState<any[]>([]);
+  const [rows, setRows] = useState<MemoryRow[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [restoringId, setRestoringId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
@@ -534,7 +533,7 @@ function InvalidatedFactsSection({ bankId, documentId }: { bankId: string; docum
   const load = useCallback(async () => {
     if (!bankId || !documentId) return;
     try {
-      const resp: any = await client.listMemories(bankId, {
+      const resp = await client.listMemories(bankId, {
         state: "invalidated",
         documentId,
         limit: 200,
@@ -654,7 +653,7 @@ function InvalidatedFactsSection({ bankId, documentId }: { bankId: string; docum
   );
 }
 
-function ChunkRow({ chunk, bankId }: { chunk: any; bankId: string }) {
+function ChunkRow({ chunk, bankId }: { chunk: DocumentChunk; bankId: string }) {
   const [expanded, setExpanded] = useState(false);
   const [memoriesExpanded, setMemoriesExpanded] = useState(false);
   const [chunkFactType, setChunkFactType] = useState<ChunkFactType>("world");
@@ -747,7 +746,7 @@ export function DocumentsView() {
   const tOperations = useTranslations("bankOperations");
   const { currentBank } = useBank();
   const { features } = useFeatures();
-  const [documents, setDocuments] = useState<any[]>([]);
+  const [documents, setDocuments] = useState<DocumentListItem[]>([]);
   const [pendingUploads, setPendingUploads] = useState<PendingUpload[]>([]);
   // Document IDs targeted by a pending/processing retain op → badged as "updating".
   const [inFlightDocIds, setInFlightDocIds] = useState<Set<string>>(new Set());
@@ -793,8 +792,9 @@ export function DocumentsView() {
   const offset = (currentPage - 1) * ITEMS_PER_PAGE;
 
   // Document view panel state
-  const [selectedDocument, setSelectedDocument] = useState<any>(null);
+  const [selectedDocument, setSelectedDocument] = useState<MemoryDocument | null>(null);
   const [loadingDocument, setLoadingDocument] = useState(false);
+  const documentRequest = useRef(0);
   const [deletingUploadOperationId, setDeletingUploadOperationId] = useState<string | null>(null);
   const [retryingUploadOperationId, setRetryingUploadOperationId] = useState<string | null>(null);
 
@@ -811,7 +811,7 @@ export function DocumentsView() {
   const [contentSearch, setContentSearch] = useState("");
 
   // Chunks state
-  const [chunks, setChunks] = useState<any[]>([]);
+  const [chunks, setChunks] = useState<DocumentChunk[]>([]);
   const [chunksTotal, setChunksTotal] = useState(0);
   const [loadingChunks, setLoadingChunks] = useState(false);
   const [chunksLoaded, setChunksLoaded] = useState(false);
@@ -846,7 +846,7 @@ export function DocumentsView() {
             ? resolveCustomRange(customFrom, customTo).bounds
             : resolveDateRangePreset(dateRange);
         const hasWindow = Boolean(timeWindow.start_date || timeWindow.end_date);
-        const data: any = await client.listDocuments({
+        const data = await client.listDocuments({
           bank_id: currentBank,
           q: searchQuery,
           tags: selectedTags,
@@ -1010,8 +1010,9 @@ export function DocumentsView() {
   const viewDocumentText = async (documentId: string) => {
     if (!currentBank) return;
 
+    const requestId = ++documentRequest.current;
     setLoadingDocument(true);
-    setSelectedDocument({ id: documentId }); // Set placeholder to show loading
+    setSelectedDocument(null);
     // Carry the list search into the dialog so a "Match in text" row opens with the match highlighted.
     setContentSearch(searchQuery.trim());
     setEditingTags(false);
@@ -1023,13 +1024,12 @@ export function DocumentsView() {
     setChunksLoaded(false);
 
     try {
-      const doc: any = await client.getDocument(documentId, currentBank);
-      setSelectedDocument(doc);
+      const doc = await client.getDocument(documentId, currentBank);
+      if (requestId === documentRequest.current) setSelectedDocument(doc);
     } catch {
-      // Error toast is shown automatically by the API client interceptor
-      setSelectedDocument(null);
+      // The API client displays request errors.
     } finally {
-      setLoadingDocument(false);
+      if (requestId === documentRequest.current) setLoadingDocument(false);
     }
   };
 
@@ -1038,7 +1038,7 @@ export function DocumentsView() {
 
     setLoadingChunks(true);
     try {
-      const data: any = await client.listDocumentChunks({
+      const data = await client.listDocumentChunks({
         document_id: documentId,
         bank_id: currentBank,
         limit: 100,
@@ -1177,7 +1177,7 @@ export function DocumentsView() {
         async: false,
       });
       // Refresh the document and the list
-      const doc: any = await client.getDocument(selectedDocument.id, currentBank);
+      const doc = await client.getDocument(selectedDocument.id, currentBank);
       setSelectedDocument(doc);
       setEditingContent(false);
       setContentInput("");
@@ -1205,7 +1205,7 @@ export function DocumentsView() {
       }
       // Read the result back: a tag added elsewhere meanwhile is kept, so it may differ from
       // newTags. The save already succeeded, so a failed read-back falls back to newTags.
-      const doc: any = await client
+      const doc = await client
         .getDocument(selectedDocument.id, currentBank)
         .catch(() => ({ ...selectedDocument, tags: newTags }));
       setSelectedDocument(doc);
@@ -1328,11 +1328,28 @@ export function DocumentsView() {
       // Import is an async operation: submit, then poll until it completes.
       const { operation_id } = await client.importDocuments(currentBank, file, importOnConflict);
       const deadline = Date.now() + 5 * 60 * 1000; // give large imports up to 5 min
-      let meta: Record<string, any> | null = null;
+      let meta: {
+        documents_imported?: number;
+        facts_imported?: number;
+        documents_skipped?: number;
+      } | null = null;
       while (Date.now() < deadline) {
         const op = await client.getOperationStatus(currentBank, operation_id);
         if (op.status === "completed") {
-          meta = op.result_metadata ?? {};
+          meta = {
+            documents_imported:
+              typeof op.result_metadata?.documents_imported === "number"
+                ? op.result_metadata.documents_imported
+                : undefined,
+            facts_imported:
+              typeof op.result_metadata?.facts_imported === "number"
+                ? op.result_metadata.facts_imported
+                : undefined,
+            documents_skipped:
+              typeof op.result_metadata?.documents_skipped === "number"
+                ? op.result_metadata.documents_skipped
+                : undefined,
+          };
           break;
         }
         if (op.status === "failed") {
@@ -1866,7 +1883,7 @@ export function DocumentsView() {
                             className={`text-card-foreground text-right tabular-nums whitespace-nowrap font-medium ${textMatched ? "bg-amber-500/10" : ""}`}
                             title={textMatched ? t("matchedInText") : undefined}
                           >
-                            {formatBytes(doc.text_length || 0)}
+                            {formatFileSize(doc.text_length || 0)}
                           </TableCell>
                           <TableCell className="text-right tabular-nums font-semibold text-foreground">
                             {doc.memory_unit_count}
@@ -1956,7 +1973,15 @@ export function DocumentsView() {
       )}
 
       {/* Document Detail Dialog */}
-      <Dialog open={!!selectedDocument} onOpenChange={(open) => !open && setSelectedDocument(null)}>
+      <Dialog
+        open={loadingDocument || !!selectedDocument}
+        onOpenChange={(open) => {
+          if (open) return;
+          documentRequest.current += 1;
+          setLoadingDocument(false);
+          setSelectedDocument(null);
+        }}
+      >
         <DialogContent className="w-[95vw] max-w-[95vw] h-[92vh] sm:max-w-[95vw] flex flex-col overflow-hidden">
           <DialogHeader className="pr-10">
             <DialogTitle className="flex items-center gap-2">
@@ -2106,7 +2131,7 @@ export function DocumentsView() {
                         {selectedDocument.original_text && (
                           <MetadataRow
                             label={t("colSize")}
-                            value={formatBytes(new Blob([selectedDocument.original_text]).size)}
+                            value={formatFileSize(new Blob([selectedDocument.original_text]).size)}
                           />
                         )}
                         <MetadataRow
@@ -2287,7 +2312,7 @@ export function DocumentsView() {
                           {(selectedDocument.attachments?.length ?? 0) > 0 && (
                             <p className="text-xs text-muted-foreground">
                               {t("attachmentEditHint", {
-                                count: selectedDocument.attachments.length,
+                                count: selectedDocument.attachments?.length ?? 0,
                               })}
                             </p>
                           )}
@@ -2340,7 +2365,7 @@ export function DocumentsView() {
                             </Button>
                           </div>
                           <InlineAttachmentText
-                            text={selectedDocument.original_text}
+                            text={selectedDocument.original_text ?? ""}
                             bankId={currentBank ?? ""}
                             attachments={selectedDocument.attachments}
                             highlight={contentSearch}

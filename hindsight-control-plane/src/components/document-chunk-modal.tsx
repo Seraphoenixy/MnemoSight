@@ -2,7 +2,7 @@
 
 import { useState, useEffect } from "react";
 import { useTranslations } from "next-intl";
-import { client } from "@/lib/api";
+import { client, type MemoryDocument, type MemoryChunk } from "@/lib/api";
 import { useBank } from "@/lib/bank-context";
 import {
   Dialog,
@@ -23,7 +23,9 @@ interface DocumentChunkModalProps {
 export function DocumentChunkModal({ type, id, onClose }: DocumentChunkModalProps) {
   const t = useTranslations("documentChunkModal");
   const { currentBank } = useBank();
-  const [data, setData] = useState<any>(null);
+  const [details, setData] = useState<
+    { type: "document"; data: MemoryDocument } | { type: "chunk"; data: MemoryChunk } | null
+  >(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -40,10 +42,10 @@ export function DocumentChunkModal({ type, id, onClose }: DocumentChunkModalProp
             return;
           }
           const doc = await client.getDocument(id, currentBank);
-          setData(doc);
+          setData({ type: "document", data: doc });
         } else {
           const chunk = await client.getChunk(id);
-          setData(chunk);
+          setData({ type: "chunk", data: chunk });
         }
       } catch (err) {
         console.error(`Error loading ${type}:`, err);
@@ -57,6 +59,7 @@ export function DocumentChunkModal({ type, id, onClose }: DocumentChunkModalProp
   }, [id, type, currentBank, t]);
 
   const isOpen = id !== null;
+  const data = details?.type === type ? details : null;
 
   return (
     <Dialog open={isOpen} onOpenChange={(open) => !open && onClose()}>
@@ -85,55 +88,59 @@ export function DocumentChunkModal({ type, id, onClose }: DocumentChunkModalProp
             </div>
           ) : data ? (
             <div className="space-y-4">
-              {type === "document" ? (
+              {data.type === "document" ? (
                 <>
                   <div className="space-y-3">
                     <div className="p-3 bg-muted rounded-lg">
                       <div className="text-xs font-bold text-muted-foreground uppercase mb-1">
                         {t("sectionDocumentId")}
                       </div>
-                      <div className="text-sm font-mono break-all text-foreground">{data.id}</div>
+                      <div className="text-sm font-mono break-all text-foreground">
+                        {data.data.id}
+                      </div>
                     </div>
-                    {data.created_at && (
+                    {data.data.created_at && (
                       <div className="grid grid-cols-2 gap-3">
                         <div className="p-3 bg-muted rounded-lg">
                           <div className="text-xs font-bold text-muted-foreground uppercase mb-1">
                             {t("sectionCreated")}
                           </div>
                           <div className="text-sm text-foreground">
-                            {new Date(data.created_at).toLocaleString()}
+                            {new Date(data.data.created_at).toLocaleString()}
                           </div>
                         </div>
                         <div className="p-3 bg-muted rounded-lg">
                           <div className="text-xs font-bold text-muted-foreground uppercase mb-1">
                             {t("sectionMemoryUnits")}
                           </div>
-                          <div className="text-sm text-foreground">{data.memory_unit_count}</div>
+                          <div className="text-sm text-foreground">
+                            {data.data.memory_unit_count}
+                          </div>
                         </div>
                       </div>
                     )}
-                    {data.original_text && (
+                    {data.data.original_text && (
                       <div className="p-3 bg-muted rounded-lg">
                         <div className="text-xs font-bold text-muted-foreground uppercase mb-1">
                           {t("sectionTextLength")}
                         </div>
                         <div className="text-sm text-foreground">
-                          {t("textLengthChars", { count: data.original_text.length })}
+                          {t("textLengthChars", { count: data.data.original_text.length })}
                         </div>
                       </div>
                     )}
                   </div>
 
-                  {data.original_text && (
+                  {data.data.original_text && (
                     <div>
                       <div className="text-sm font-bold text-foreground mb-2">
                         {t("sectionOriginalText")}
                       </div>
                       <div className="p-4 bg-muted rounded-lg border border-border max-h-[300px] overflow-y-auto">
                         <InlineAttachmentText
-                          text={data.original_text}
+                          text={data.data.original_text}
                           bankId={currentBank ?? ""}
-                          attachments={data.attachments}
+                          attachments={data.data.attachments}
                           className="text-sm whitespace-pre-wrap font-mono text-foreground"
                         />
                       </div>
@@ -148,7 +155,7 @@ export function DocumentChunkModal({ type, id, onClose }: DocumentChunkModalProp
                         {t("sectionChunkId")}
                       </div>
                       <div className="text-sm font-mono break-all text-foreground">
-                        {data.chunk_id}
+                        {data.data.chunk_id}
                       </div>
                     </div>
                     <div className="grid grid-cols-2 gap-3">
@@ -157,48 +164,48 @@ export function DocumentChunkModal({ type, id, onClose }: DocumentChunkModalProp
                           {t("sectionChunkDocumentId")}
                         </div>
                         <div className="text-sm font-mono break-all text-foreground">
-                          {data.document_id}
+                          {data.data.document_id}
                         </div>
                       </div>
                       <div className="p-3 bg-muted rounded-lg">
                         <div className="text-xs font-bold text-muted-foreground uppercase mb-1">
                           {t("sectionChunkIndex")}
                         </div>
-                        <div className="text-sm text-foreground">{data.chunk_index}</div>
+                        <div className="text-sm text-foreground">{data.data.chunk_index}</div>
                       </div>
                     </div>
-                    {data.created_at && (
+                    {data.data.created_at && (
                       <div className="p-3 bg-muted rounded-lg">
                         <div className="text-xs font-bold text-muted-foreground uppercase mb-1">
                           {t("sectionCreated")}
                         </div>
                         <div className="text-sm text-foreground">
-                          {new Date(data.created_at).toLocaleString()}
+                          {new Date(data.data.created_at).toLocaleString()}
                         </div>
                       </div>
                     )}
-                    {data.chunk_text && (
+                    {data.data.chunk_text && (
                       <div className="p-3 bg-muted rounded-lg">
                         <div className="text-xs font-bold text-muted-foreground uppercase mb-1">
                           {t("sectionTextLength")}
                         </div>
                         <div className="text-sm text-foreground">
-                          {t("textLengthChars", { count: data.chunk_text.length })}
+                          {t("textLengthChars", { count: data.data.chunk_text.length })}
                         </div>
                       </div>
                     )}
                   </div>
 
-                  {data.chunk_text && (
+                  {data.data.chunk_text && (
                     <div>
                       <div className="text-sm font-bold text-foreground mb-2">
                         {t("sectionChunkText")}
                       </div>
                       <div className="p-4 bg-muted rounded-lg border border-border max-h-[300px] overflow-y-auto">
                         <InlineAttachmentText
-                          text={data.chunk_text}
+                          text={data.data.chunk_text}
                           bankId={currentBank ?? ""}
-                          attachments={data.attachments}
+                          attachments={data.data.attachments}
                           className="text-sm whitespace-pre-wrap font-mono text-foreground"
                         />
                       </div>

@@ -1,5 +1,6 @@
+import { fetchDataplane } from "@/lib/dataplane-fetch";
 import { NextResponse } from "next/server";
-import { dataplaneBankUrl, getDataplaneHeaders } from "@/lib/hindsight-client";
+import { dataplaneBankUrl } from "@/lib/hindsight-client";
 import { localizeApiErrorPayload } from "@/lib/i18n/api-errors";
 
 export async function PATCH(
@@ -8,11 +9,14 @@ export async function PATCH(
 ) {
   const { bankId, webhookId } = await params;
   const body = await request.json();
-  const res = await fetch(dataplaneBankUrl(bankId, `/webhooks/${encodeURIComponent(webhookId)}`), {
-    method: "PATCH",
-    headers: getDataplaneHeaders({ "Content-Type": "application/json" }),
-    body: JSON.stringify(body),
-  });
+  const res = await fetchDataplane(
+    dataplaneBankUrl(bankId, `/webhooks/${encodeURIComponent(webhookId)}`),
+    {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }
+  );
   const data = await res.json();
   if (!res.ok)
     return NextResponse.json(
@@ -30,10 +34,13 @@ export async function DELETE(
   { params }: { params: Promise<{ bankId: string; webhookId: string }> }
 ) {
   const { bankId, webhookId } = await params;
-  const res = await fetch(dataplaneBankUrl(bankId, `/webhooks/${encodeURIComponent(webhookId)}`), {
-    method: "DELETE",
-    headers: getDataplaneHeaders({ "Content-Type": "application/json" }),
-  });
+  const res = await fetchDataplane(
+    dataplaneBankUrl(bankId, `/webhooks/${encodeURIComponent(webhookId)}`),
+    {
+      method: "DELETE",
+      headers: { "Content-Type": "application/json" },
+    }
+  );
   const data = await res.json();
   if (!res.ok)
     return NextResponse.json(

@@ -1,6 +1,7 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import { formatChartLabel, formatDateTime, getLogPeriodOptions } from "@/lib/log-display";
+import { useState, useEffect, useCallback, useEffectEvent } from "react";
 import { useTranslations } from "next-intl";
 import { resolveDateRangePreset } from "@/lib/date-range-preset";
 import { useBank } from "@/lib/bank-context";
@@ -143,14 +144,6 @@ function KindBreakdown({ rows, t }: { rows: LLMRequestEntry[]; t: TranslateFn })
   );
 }
 
-function getPeriodOptions(t: TranslateFn) {
-  return [
-    { value: "1d", label: t("dateRangeLast24Hours") },
-    { value: "7d", label: t("periodLast7Days") },
-    { value: "30d", label: t("periodLast30Days") },
-  ];
-}
-
 function formatDurationMs(ms: number | null): string {
   if (ms === null || ms === undefined) return "—";
   if (ms < 1000) return `${ms}ms`;
@@ -199,19 +192,6 @@ function MemoryIdList({ label, ids }: { label: string; ids: string[] }) {
   );
 }
 
-function formatDateTime(ts: string | null): string {
-  if (!ts) return "—";
-  const date = new Date(ts);
-  return date.toLocaleString(undefined, {
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-  });
-}
-
 const SERIES_COLORS = [
   "var(--chart-1, #3b82f6)",
   "var(--chart-2, #22c55e)",
@@ -222,14 +202,6 @@ const SERIES_COLORS = [
   "#ec4899",
   "#84cc16",
 ];
-
-function formatChartLabel(ts: string, trunc: string): string {
-  const date = new Date(ts);
-  if (trunc === "hour") {
-    return date.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
-  }
-  return date.toLocaleDateString(undefined, { month: "short", day: "numeric" });
-}
 
 function StatusBadge({ status }: { status: string }) {
   const isError = status === "error";
@@ -655,7 +627,7 @@ export function TraceDialog({
 function LLMRequestChart({ bankId }: { bankId: string }) {
   const t = useTranslations("llmRequestsView");
   const operationOptions = getOperationOptions(t);
-  const periodOptions = getPeriodOptions(t);
+  const periodOptions = getLogPeriodOptions(t, "dateRangeLast24Hours");
   // 24 hours by default: with the default 1-day retention it is the only period
   // that is not mostly empty.
   const [period, setPeriod] = useState("1d");
@@ -699,8 +671,9 @@ function LLMRequestChart({ bankId }: { bankId: string }) {
     [bankId, period, chartOperation, chartCallType, split]
   );
 
+  const refreshStats = useEffectEvent(() => loadStats());
   useEffect(() => {
-    loadStats();
+    void refreshStats();
   }, [bankId]);
 
   // Build per-bucket points, applying a running sum when cumulative is on.
@@ -1131,10 +1104,9 @@ export function LLMRequestsView() {
     </TableRow>
   );
 
+  const refreshForBank = useEffectEvent(() => loadRequests());
   useEffect(() => {
-    if (currentBank) {
-      loadRequests(statusFilter, operationFilter, dateRange, offset);
-    }
+    if (currentBank) void refreshForBank();
   }, [currentBank]);
 
   const totalPages = Math.ceil(total / limit);

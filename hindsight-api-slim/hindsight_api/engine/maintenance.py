@@ -925,10 +925,12 @@ class MaintenanceLoop:
                         f"""
                         SELECT b.bank_id
                         FROM {banks_tbl} b
-                        WHERE NOT EXISTS (
+                        WHERE b.kind = 'memory' AND NOT EXISTS (
                             SELECT 1 FROM {dream_tbl} dr
                             WHERE dr.bank_id = b.bank_id
-                              AND (dr.status = 'running' OR dr.created_at > now() - interval '24 hours')
+                              AND dr.stats->>'project_id' IS NULL
+                              AND NOT dr.dry_run
+                              AND dr.created_at > now() - interval '24 hours'
                         )
                         """
                     )

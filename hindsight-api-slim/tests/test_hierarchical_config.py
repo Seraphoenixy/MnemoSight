@@ -14,6 +14,7 @@ from hindsight_api.config import HindsightConfig, normalize_config_dict, normali
 from hindsight_api.config_resolver import BankConfigPersistenceConflictError, ConfigResolver
 from hindsight_api.extensions.tenant import TenantExtension
 from hindsight_api.models import RequestContext
+from tests.refresh_support import cross_encoder, embeddings  # noqa: F401 -- deterministic module fixtures
 
 
 class MockTenantExtension(TenantExtension):

@@ -16,8 +16,20 @@ interface DreamProposal {
   status: string;
   confidence: number;
   source_memory_ids: string[];
-  source_snapshot: Array<{ id: string; fact_type: string; text: string; proof_count?: number }>;
-  payload: Record<string, any>;
+  source_snapshot: Array<{
+    id: string;
+    fact_type: string;
+    text: string;
+    proof_count?: number;
+    scope?: string;
+  }>;
+  payload: {
+    merged_text?: string;
+    rule_content?: string;
+    content_markdown?: string;
+    target_scope?: "global" | "project";
+    project_id?: string | null;
+  };
   rationale: string;
   created_at: string | null;
 }
@@ -28,6 +40,7 @@ interface ManagedSkill {
   title: string;
   trigger_description: string;
   target_scope: string;
+  project_id?: string | null;
   version: number;
   source_memory_ids: string[];
   updated_at: string | null;
@@ -64,7 +77,9 @@ export function DreamView() {
   const [proposals, setProposals] = useState<DreamProposal[]>([]);
   const [skills, setSkills] = useState<ManagedSkill[]>([]);
   const [loading, setLoading] = useState(true);
-  const [running, setRunning] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [operation, setOperation] = useState<{ bankId: string; id: string } | null>(null);
+  const running = submitting || operation?.bankId === bankId;
   const [busyId, setBusyId] = useState<string | null>(null);
   const [rejectingAll, setRejectingAll] = useState(false);
   const [selectedActionType, setSelectedActionType] = useState<string>("ALL");
@@ -97,9 +112,41 @@ export function DreamView() {
     loadAll();
   }, [loadAll]);
 
+  useEffect(() => {
+    if (!operation || operation.bankId !== bankId) return;
+    const controller = new AbortController();
+    const url = `/api/banks/${encodeURIComponent(operation.bankId)}/operations/${encodeURIComponent(operation.id)}`;
+    let timer: ReturnType<typeof setTimeout>;
+    async function checkStatus() {
+      try {
+        const res = await fetch(url, { signal: controller.signal });
+        const status = res.ok
+          ? (await res.json()).status
+          : res.status === 404
+            ? "failed"
+            : undefined;
+        if (controller.signal.aborted) return;
+        if (status === "completed" || status === "failed" || status === "cancelled") {
+          setOperation(null);
+          if (status === "failed") toast.error(t("runError"));
+          void loadAll();
+          return;
+        }
+      } catch {
+        // A temporary connection error does not resolve the background operation.
+      }
+      if (!controller.signal.aborted) timer = setTimeout(checkStatus, 3000);
+    }
+    void checkStatus();
+    return () => {
+      controller.abort();
+      clearTimeout(timer);
+    };
+  }, [bankId, operation, loadAll, t]);
+
   const handleRunDream = async () => {
     if (!bankId) return;
-    setRunning(true);
+    setSubmitting(true);
     try {
       const res = await fetch(`/api/banks/${encodeURIComponent(bankId)}/dream`, {
         method: "POST",
@@ -113,12 +160,12 @@ export function DreamView() {
       });
       if (!res.ok) throw new Error(t("triggerError"));
       const data = await res.json();
+      setOperation({ bankId, id: data.operation_id });
       toast.success(t("triggerSuccess", { opId: data.operation_id?.slice(0, 8) || "" }));
-      setTimeout(loadAll, 2500);
-    } catch (e: any) {
-      toast.error(e.message || t("triggerError"));
+    } catch (e) {
+      toast.error((e instanceof Error && e.message) || t("triggerError"));
     } finally {
-      setRunning(false);
+      setSubmitting(false);
     }
   };
 
@@ -131,15 +178,23 @@ export function DreamView() {
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ proposal_ids: [proposalId], purge_promoted_sources: true }),
+          body: JSON.stringify({ proposal_ids: [proposalId] }),
         }
       );
       if (!res.ok) throw new Error(action === "apply" ? t("applyError") : t("rejectError"));
+      if (action === "apply" && !(await res.json()).applied?.includes(proposalId)) {
+        toast.error(t("applySkipped"));
+        void loadAll();
+        return;
+      }
       toast.success(action === "apply" ? t("applySuccess") : t("rejectSuccess"));
       setProposals((prev) => prev.filter((p) => p.id !== proposalId));
       if (action === "apply") loadAll();
-    } catch (e: any) {
-      toast.error(e.message || (action === "apply" ? t("applyError") : t("rejectError")));
+    } catch (e) {
+      toast.error(
+        (e instanceof Error && e.message) ||
+          (action === "apply" ? t("applyError") : t("rejectError"))
+      );
     } finally {
       setBusyId(null);
     }
@@ -159,8 +214,8 @@ export function DreamView() {
       toast.success(t("rejectAllSuccess", { count: ids.length }));
       const idSet = new Set(ids);
       setProposals((prev) => prev.filter((p) => !idSet.has(p.id)));
-    } catch (e: any) {
-      toast.error(e.message || t("rejectError"));
+    } catch (e) {
+      toast.error((e instanceof Error && e.message) || t("rejectError"));
     } finally {
       setRejectingAll(false);
     }
@@ -293,6 +348,13 @@ export function DreamView() {
                           >
                             {formatActionType(p.action_type)}
                           </span>
+                          {p.payload.target_scope && (
+                            <span className="break-all text-xs text-muted-foreground">
+                              {p.payload.target_scope === "global"
+                                ? t("scopeGlobal")
+                                : p.payload.project_id || t("scopeProject")}
+                            </span>
+                          )}
                           <span className="text-xs text-muted-foreground">
                             {t("proposalMeta", {
                               confidence: (p.confidence * 100).toFixed(0),
@@ -342,6 +404,11 @@ export function DreamView() {
                                   <span className="inline-block rounded bg-background border px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground mr-1.5">
                                     {formatFactType(s.fact_type)}
                                   </span>
+                                  {s.scope?.startsWith("project:") && (
+                                    <span className="mr-1.5 break-all text-muted-foreground">
+                                      {s.scope.slice("project:".length)}
+                                    </span>
+                                  )}
                                   <span>{s.text}</span>
                                 </div>
                               ))}
@@ -397,7 +464,9 @@ export function DreamView() {
                       </div>
                       <div className="flex items-center gap-1.5 shrink-0">
                         <span className="inline-flex items-center rounded-md bg-muted px-2 py-0.5 text-xs font-medium">
-                          {s.target_scope === "global" ? t("scopeGlobal") : t("scopeProject")}
+                          {s.target_scope === "global"
+                            ? t("scopeGlobal")
+                            : s.project_id || t("scopeProject")}
                         </span>
                         <span className="inline-flex items-center rounded-md border px-2 py-0.5 text-xs font-medium">
                           v{s.version}

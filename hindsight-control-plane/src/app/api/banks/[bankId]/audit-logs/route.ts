@@ -1,19 +1,14 @@
+import { fetchDataplane } from "@/lib/dataplane-fetch";
 import { NextResponse } from "next/server";
-import { localizeApiErrorPayload } from "@/lib/i18n/api-errors";
-import { dataplaneBankUrl, getDataplaneHeaders } from "@/lib/hindsight-client";
+import { localizeApiErrorPayload, missingQueryParam } from "@/lib/i18n/api-errors";
+import { dataplaneBankUrl } from "@/lib/hindsight-client";
 
 export async function GET(request: Request, { params }: { params: Promise<{ bankId: string }> }) {
   try {
     const { bankId } = await params;
 
     if (!bankId) {
-      return NextResponse.json(
-        localizeApiErrorPayload(request, {
-          error: "bank_id is required",
-          errorKey: "api.errors.validation.bankIdRequired",
-        }),
-        { status: 400 }
-      );
+      return missingQueryParam(request, "bank_id");
     }
 
     // Forward query params
@@ -21,9 +16,8 @@ export async function GET(request: Request, { params }: { params: Promise<{ bank
     const query = searchParams.toString();
 
     const url = dataplaneBankUrl(bankId, `/audit-logs${query ? `?${query}` : ""}`);
-    const response = await fetch(url, {
+    const response = await fetchDataplane(url, {
       method: "GET",
-      headers: getDataplaneHeaders(),
     });
 
     const data = await response.json();
@@ -59,22 +53,15 @@ export async function DELETE(
     const { bankId } = await params;
 
     if (!bankId) {
-      return NextResponse.json(
-        localizeApiErrorPayload(request, {
-          error: "bank_id is required",
-          errorKey: "api.errors.validation.bankIdRequired",
-        }),
-        { status: 400 }
-      );
+      return missingQueryParam(request, "bank_id");
     }
 
     const { searchParams } = new URL(request.url);
     const query = searchParams.toString();
 
     const url = dataplaneBankUrl(bankId, `/audit-logs${query ? `?${query}` : ""}`);
-    const response = await fetch(url, {
+    const response = await fetchDataplane(url, {
       method: "DELETE",
-      headers: getDataplaneHeaders(),
     });
 
     const data = await response.json();

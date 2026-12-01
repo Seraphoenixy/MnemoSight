@@ -1,6 +1,7 @@
+import { fetchDataplane } from "@/lib/dataplane-fetch";
 import { NextRequest, NextResponse } from "next/server";
-import { localizeApiErrorPayload } from "@/lib/i18n/api-errors";
-import { DATAPLANE_URL, dataplaneBankUrl, getDataplaneHeaders } from "@/lib/hindsight-client";
+import { localizeApiErrorPayload, missingQueryParam } from "@/lib/i18n/api-errors";
+import { DATAPLANE_URL, dataplaneBankUrl } from "@/lib/hindsight-client";
 
 // The dataplane export is asynchronous (a large whole-bank export can pin the API,
 // so the synchronous endpoint was removed). We hide that from the browser: submit
@@ -19,13 +20,7 @@ export async function GET(request: NextRequest) {
     const searchParams = request.nextUrl.searchParams;
     const bankId = searchParams.get("bank_id");
     if (!bankId) {
-      return NextResponse.json(
-        localizeApiErrorPayload(request, {
-          error: "bank_id is required",
-          errorKey: "api.errors.validation.bankIdRequired",
-        }),
-        { status: 400 }
-      );
+      return missingQueryParam(request, "bank_id");
     }
 
     const qs = new URLSearchParams();
@@ -48,9 +43,8 @@ export async function GET(request: NextRequest) {
       qs.set("include_history", "false");
     }
     const submitSuffix = `/transfer/export${qs.toString() ? `?${qs.toString()}` : ""}`;
-    const submitResponse = await fetch(dataplaneBankUrl(bankId, submitSuffix), {
+    const submitResponse = await fetchDataplane(dataplaneBankUrl(bankId, submitSuffix), {
       method: "POST",
-      headers: getDataplaneHeaders(),
     });
     if (!submitResponse.ok) {
       const error = await submitResponse
@@ -64,9 +58,9 @@ export async function GET(request: NextRequest) {
     const deadline = Date.now() + EXPORT_TIMEOUT_MS;
     let downloadUrl: string | undefined;
     for (;;) {
-      const statusResponse = await fetch(dataplaneBankUrl(bankId, `/operations/${operationId}`), {
-        headers: getDataplaneHeaders(),
-      });
+      const statusResponse = await fetchDataplane(
+        dataplaneBankUrl(bankId, `/operations/${operationId}`)
+      );
       if (!statusResponse.ok) {
         const error = await statusResponse
           .json()
@@ -110,9 +104,7 @@ export async function GET(request: NextRequest) {
     }
 
     // 3. Download the finished archive and stream it back to the browser.
-    const response = await fetch(`${DATAPLANE_URL}${downloadUrl}`, {
-      headers: getDataplaneHeaders(),
-    });
+    const response = await fetchDataplane(`${DATAPLANE_URL}${downloadUrl}`);
     if (!response.ok) {
       const error = await response.json().catch(() => ({ detail: response.statusText }));
       return NextResponse.json(error, { status: response.status });
@@ -151,13 +143,7 @@ export async function POST(request: NextRequest) {
     const searchParams = request.nextUrl.searchParams;
     const bankId = searchParams.get("bank_id");
     if (!bankId) {
-      return NextResponse.json(
-        localizeApiErrorPayload(request, {
-          error: "bank_id is required",
-          errorKey: "api.errors.validation.bankIdRequired",
-        }),
-        { status: 400 }
-      );
+      return missingQueryParam(request, "bank_id");
     }
     const onConflict = searchParams.get("on_conflict") || "skip";
 
@@ -180,9 +166,8 @@ export async function POST(request: NextRequest) {
     // mode=merge is what this dialog has always done: fold the archive's
     // documents into the bank the user is looking at.
     const suffix = `/transfer/import?mode=merge&document_conflict=${encodeURIComponent(onConflict)}`;
-    const response = await fetch(dataplaneBankUrl(bankId, suffix), {
+    const response = await fetchDataplane(dataplaneBankUrl(bankId, suffix), {
       method: "POST",
-      headers: getDataplaneHeaders(),
       body: outForm,
     });
     if (!response.ok) {

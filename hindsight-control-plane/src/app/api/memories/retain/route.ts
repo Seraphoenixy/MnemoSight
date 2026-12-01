@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import { localizeApiErrorPayload } from "@/lib/i18n/api-errors";
+import { localizeApiErrorPayload, missingQueryParam } from "@/lib/i18n/api-errors";
+import { HindsightError } from "@mnemosight/client";
 import { hindsightClient } from "@/lib/hindsight-client";
 
 export async function POST(request: NextRequest) {
@@ -8,20 +9,14 @@ export async function POST(request: NextRequest) {
     const bankId = body.bank_id || body.agent_id;
 
     if (!bankId) {
-      return NextResponse.json(
-        localizeApiErrorPayload(request, {
-          error: "bank_id is required",
-          errorKey: "api.errors.validation.bankIdRequired",
-        }),
-        { status: 400 }
-      );
+      return missingQueryParam(request, "bank_id");
     }
 
     const { items, document_id, document_tags, observation_scopes } = body;
 
     // Map observation_scopes into each item if provided at request level
     const mappedItems = observation_scopes
-      ? items?.map((item: any) => ({
+      ? items?.map((item: Parameters<typeof hindsightClient.retainBatch>[1][number]) => ({
           ...item,
           observation_scopes: item.observation_scopes ?? observation_scopes,
         }))
@@ -33,12 +28,12 @@ export async function POST(request: NextRequest) {
     });
 
     return NextResponse.json(response, { status: 200 });
-  } catch (error: any) {
+  } catch (error) {
     console.error("Error batch retain:", error);
 
-    const errorMessage = error?.message || String(error);
-    const errorDetails = error?.details;
-    const statusCode = error?.statusCode;
+    const errorMessage = error instanceof Error ? error.message || String(error) : String(error);
+    const errorDetails = error instanceof HindsightError ? error.details : undefined;
+    const statusCode = error instanceof HindsightError ? error.statusCode : undefined;
 
     // If we have a statusCode, use it
     if (statusCode && typeof statusCode === "number") {

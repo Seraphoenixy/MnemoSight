@@ -29,7 +29,6 @@ TEXT_IN_PROVIDERS = [
     ("requesty", {"HINDSIGHT_API_EMBEDDINGS_REQUESTY_API_KEY": "sk-req-test"}, "OpenAIEmbeddings"),
     ("hindsight", {"HINDSIGHT_API_EMBEDDINGS_HINDSIGHT_API_KEY": "hsk_test"}, "OpenAIEmbeddings"),
     ("litellm", {}, "LiteLLMEmbeddings"),
-    ("litellm-sdk", {}, "LiteLLMSDKEmbeddings"),
 ]
 
 
@@ -169,9 +168,9 @@ def test_openai_codex_provider_receives_configured_prefixes(tmp_path, monkeypatc
     assert embeddings.passage_prefix == "passage: "
 
 
-def test_local_provider_ignores_the_prefixes():
-    """`local` applies the model's own prompts, so a client-side prefix would double up."""
-    from hindsight_api.engine.embeddings import LocalSTEmbeddings, create_embeddings_from_env
+def test_local_provider_receives_configured_prefixes():
+    """The managed local provider forwards the configured client prefixes."""
+    from hindsight_api.engine.embeddings import LlamaCppEmbeddings, create_embeddings_from_env
 
     os.environ["HINDSIGHT_API_LLM_PROVIDER"] = "mock"
     os.environ["HINDSIGHT_API_EMBEDDINGS_PROVIDER"] = "local"
@@ -179,9 +178,9 @@ def test_local_provider_ignores_the_prefixes():
     os.environ["HINDSIGHT_API_EMBEDDINGS_PASSAGE_PREFIX"] = "passage: "
 
     embeddings = create_embeddings_from_env()
-    assert isinstance(embeddings, LocalSTEmbeddings)
-    assert embeddings.query_prefix == ""
-    assert embeddings.passage_prefix == ""
+    assert isinstance(embeddings, LlamaCppEmbeddings)
+    assert embeddings.query_prefix == "query: "
+    assert embeddings.passage_prefix == "passage: "
 
 
 def test_zeroentropy_provider_ignores_the_prefixes():
@@ -200,18 +199,13 @@ def test_zeroentropy_provider_ignores_the_prefixes():
     assert embeddings.passage_prefix == ""
 
 
-def test_onnx_keeps_its_own_prefix_config():
-    """`onnx` predates the generic pair and keeps its E5 defaults via the ONNX_ vars."""
-    from hindsight_api.engine.embeddings import OnnxEmbeddings, create_embeddings_from_env
+@pytest.mark.parametrize("provider", ["onnx", "litellm-sdk"])
+def test_removed_embedding_providers_are_rejected(provider, monkeypatch):
+    from hindsight_api.engine.embeddings import create_embeddings_from_env
 
-    os.environ["HINDSIGHT_API_LLM_PROVIDER"] = "mock"
-    os.environ["HINDSIGHT_API_EMBEDDINGS_PROVIDER"] = "onnx"
-    os.environ["HINDSIGHT_API_EMBEDDINGS_QUERY_PREFIX"] = "ignored: "
-
-    embeddings = create_embeddings_from_env()
-    assert isinstance(embeddings, OnnxEmbeddings)
-    assert embeddings.query_prefix == "query: "
-    assert embeddings.passage_prefix == "passage: "
+    monkeypatch.setenv("HINDSIGHT_API_EMBEDDINGS_PROVIDER", provider)
+    with pytest.raises(ValueError, match="removed"):
+        create_embeddings_from_env()
 
 
 async def test_query_and_document_inputs_are_prefixed_asymmetrically():

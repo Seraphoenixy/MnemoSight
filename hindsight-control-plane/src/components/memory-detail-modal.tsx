@@ -2,7 +2,7 @@
 
 import { useState, useEffect } from "react";
 import { useTranslations } from "next-intl";
-import { client } from "@/lib/api";
+import { type MemoryDocument, type MemoryChunk, client } from "@/lib/api";
 import { invalidateGraphCache } from "@/lib/graph-cache";
 import { useBank } from "@/lib/bank-context";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -97,8 +97,8 @@ export function MemoryDetailModal({
   const [activeTab, setActiveTab] = useState(initialTab ?? "memory");
 
   // Document and chunk data
-  const [document, setDocument] = useState<any>(null);
-  const [chunk, setChunk] = useState<any>(null);
+  const [document, setDocument] = useState<MemoryDocument | null>(null);
+  const [chunk, setChunk] = useState<MemoryChunk | null>(null);
   const [loadingDocument, setLoadingDocument] = useState(false);
   const [loadingChunk, setLoadingChunk] = useState(false);
 

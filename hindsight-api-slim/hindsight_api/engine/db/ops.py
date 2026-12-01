@@ -691,7 +691,6 @@ class DataAccessOps(ABC):
 
     # -- Webhook operations ------------------------------------------------
 
-    @abstractmethod
     async def create_webhook(
         self,
         conn: DatabaseConnection,
@@ -705,9 +704,23 @@ class DataAccessOps(ABC):
         http_config_json: str,
     ) -> ResultRow | None:
         """Insert a webhook row and return the created row."""
-        ...
+        return await conn.fetchrow(
+            f"""
+            INSERT INTO {table}
+            (id, bank_id, url, secret, event_types, enabled, http_config, created_at, updated_at)
+            VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, NOW(), NOW())
+            RETURNING id, bank_id, url, secret, event_types, enabled,
+                      http_config::text, created_at::text, updated_at::text
+            """,
+            webhook_id,
+            bank_id,
+            url,
+            secret,
+            event_types,
+            enabled,
+            http_config_json,
+        )
 
-    @abstractmethod
     async def list_webhooks_for_bank(
         self,
         conn: DatabaseConnection,
@@ -721,9 +734,20 @@ class DataAccessOps(ABC):
         The id breaks ties so a page boundary never falls inside a group of rows
         that share a created_at.
         """
-        ...
+        return await conn.fetch(
+            f"""
+            SELECT id, bank_id, url, secret, event_types, enabled,
+                   http_config::text, created_at::text, updated_at::text
+            FROM {table}
+            WHERE bank_id = $1
+            ORDER BY created_at, id
+            LIMIT $2 OFFSET $3
+            """,
+            bank_id,
+            limit,
+            offset,
+        )
 
-    @abstractmethod
     async def count_webhooks_for_bank(
         self,
         conn: DatabaseConnection,
@@ -731,9 +755,9 @@ class DataAccessOps(ABC):
         bank_id: str,
     ) -> int:
         """Total number of webhooks registered for a bank."""
-        ...
+        row = await conn.fetchrow(f"SELECT COUNT(*) AS total FROM {table} WHERE bank_id = $1", bank_id)
+        return int(row["total"]) if row else 0
 
-    @abstractmethod
     async def get_webhooks_for_dispatch(
         self,
         conn: DatabaseConnection,
@@ -741,9 +765,15 @@ class DataAccessOps(ABC):
         bank_id: str,
     ) -> list[ResultRow]:
         """Get enabled webhooks matching a bank (bank-specific + global NULL rows)."""
-        ...
+        return await conn.fetch(
+            f"""
+            SELECT id, bank_id, url, secret, event_types, enabled, http_config::text
+            FROM {webhook_table}
+            WHERE (bank_id = $1 OR bank_id IS NULL) AND enabled = true
+            """,
+            bank_id,
+        )
 
-    @abstractmethod
     async def update_webhook(
         self,
         conn: DatabaseConnection,
@@ -754,9 +784,18 @@ class DataAccessOps(ABC):
         params: list[Any],
     ) -> ResultRow | None:
         """Update a webhook and return the updated row, or None if not found."""
-        ...
+        set_clauses_with_ts = set_clauses + ["updated_at = NOW()"]
+        return await conn.fetchrow(
+            f"""
+            UPDATE {table}
+            SET {", ".join(set_clauses_with_ts)}
+            WHERE id = $1 AND bank_id = $2
+            RETURNING id, bank_id, url, secret, event_types, enabled,
+                      http_config::text, created_at::text, updated_at::text
+            """,
+            *params,
+        )
 
-    @abstractmethod
     async def delete_webhook(
         self,
         conn: DatabaseConnection,
@@ -765,9 +804,13 @@ class DataAccessOps(ABC):
         bank_id: str,
     ) -> bool:
         """Delete a webhook. Returns True if a row was deleted."""
-        ...
+        result = await conn.execute(
+            f"DELETE FROM {table} WHERE id = $1 AND bank_id = $2",
+            webhook_id,
+            bank_id,
+        )
+        return int(result.split()[-1]) > 0 if result else False
 
-    @abstractmethod
     async def list_webhook_deliveries(
         self,
         conn: DatabaseConnection,
@@ -778,9 +821,41 @@ class DataAccessOps(ABC):
         cursor: str | None,
     ) -> list[ResultRow]:
         """List webhook delivery operations for a specific webhook, newest first."""
-        ...
+        fetch_limit = limit + 1
+        if cursor:
+            return await conn.fetch(
+                f"""
+                SELECT operation_id, status, retry_count, next_retry_at::text,
+                       error_message, task_payload, result_metadata::text, created_at::text, updated_at::text
+                FROM {ops_table}
+                WHERE operation_type = 'webhook_delivery'
+                  AND bank_id = $1
+                  AND task_payload->>'webhook_id' = $2
+                  AND created_at < $3::timestamptz
+                ORDER BY created_at DESC
+                LIMIT $4
+                """,
+                bank_id,
+                webhook_id,
+                cursor,
+                fetch_limit,
+            )
+        return await conn.fetch(
+            f"""
+            SELECT operation_id, status, retry_count, next_retry_at::text,
+                   error_message, task_payload, result_metadata::text, created_at::text, updated_at::text
+            FROM {ops_table}
+            WHERE operation_type = 'webhook_delivery'
+              AND bank_id = $1
+              AND task_payload->>'webhook_id' = $2
+            ORDER BY created_at DESC
+            LIMIT $3
+            """,
+            bank_id,
+            webhook_id,
+            fetch_limit,
+        )
 
-    @abstractmethod
     async def insert_webhook_delivery_task(
         self,
         conn: DatabaseConnection,
@@ -791,7 +866,17 @@ class DataAccessOps(ABC):
         timestamp: Any,
     ) -> None:
         """Insert a webhook delivery task into async_operations."""
-        ...
+        await conn.execute(
+            f"""
+            INSERT INTO {ops_table}
+              (operation_id, bank_id, operation_type, status, task_payload, result_metadata, created_at, updated_at)
+            VALUES ($1, $2, 'webhook_delivery', 'pending', $3::jsonb, '{{}}'::jsonb, $4, $4)
+            """,
+            operation_id,
+            bank_id,
+            payload_json,
+            timestamp,
+        )
 
     # -- Graph maintenance queue -----------------------------------------
 
@@ -1063,7 +1148,6 @@ class DataAccessOps(ABC):
         """
         ...
 
-    @abstractmethod
     async def mark_operations_processing(
         self,
         conn: DatabaseConnection,
@@ -1076,7 +1160,142 @@ class DataAccessOps(ABC):
         Used to fold peers into an execution that has already been claimed;
         runs in the same transaction that locked them.
         """
-        ...
+        if not operation_ids:
+            return
+        await conn.execute(
+            f"""
+            UPDATE {table}
+            SET status = 'processing', worker_id = $1, claimed_at = now(), updated_at = now()
+            WHERE operation_id = ANY($2)
+            """,
+            worker_id,
+            operation_ids,
+        )
+
+    async def _claim_consolidation_plain(
+        self,
+        conn,
+        table,
+        claimed_ids,
+        limit,
+    ) -> list:
+        """Claim consolidation tasks with default created_at ordering."""
+        if claimed_ids:
+            return await conn.fetch(
+                f"""
+                SELECT o.operation_id, o.operation_type, o.task_payload, o.retry_count, o.serialization_key, o.bank_id, o.created_at
+                FROM {table} o
+                WHERE o.status = 'pending'
+                  AND o.task_payload IS NOT NULL
+                  AND o.operation_type = 'consolidation'
+                  AND (o.next_retry_at IS NULL OR o.next_retry_at <= NOW())
+                  AND o.operation_id != ALL($1::uuid[])
+                  AND {bank_serialization_sql(table, "o", "consolidation")}
+                ORDER BY o.created_at
+                LIMIT $2
+                FOR UPDATE SKIP LOCKED
+                """,
+                claimed_ids,
+                limit,
+            )
+        return await conn.fetch(
+            f"""
+            SELECT o.operation_id, o.operation_type, o.task_payload, o.retry_count, o.serialization_key, o.bank_id, o.created_at
+            FROM {table} o
+            WHERE o.status = 'pending'
+              AND o.task_payload IS NOT NULL
+              AND o.operation_type = 'consolidation'
+              AND (o.next_retry_at IS NULL OR o.next_retry_at <= NOW())
+              AND {bank_serialization_sql(table, "o", "consolidation")}
+            ORDER BY o.created_at
+            LIMIT $1
+            FOR UPDATE SKIP LOCKED
+            """,
+            limit,
+        )
+
+    async def _claim_consolidation_like(
+        self,
+        conn,
+        table,
+        claimed_ids,
+        limit,
+        sql_patterns,
+    ) -> list:
+        """Claim consolidation tasks from banks matching LIKE patterns."""
+        # bank_id is deliberately unqualified in the LIKE ANY / NOT LIKE ALL
+        # conditions here and in _claim_consolidation_not_like: db/oracle.py
+        # rewrites those forms by regex on a bare column name, so an "o."
+        # prefix would survive the rewrite as "o.(bank_id LIKE :p0 OR ...)".
+        # One table is in scope, so unqualified resolves to o.bank_id anyway.
+        params: list = [sql_patterns]
+        conditions = ["bank_id LIKE ANY($1::text[])"]
+        idx = 2
+
+        if claimed_ids:
+            conditions.append(f"o.operation_id != ALL(${idx}::uuid[])")
+            params.append(claimed_ids)
+            idx += 1
+
+        params.append(limit)
+        extra = " AND ".join(conditions)
+        return await conn.fetch(
+            f"""
+            SELECT o.operation_id, o.operation_type, o.task_payload, o.retry_count, o.serialization_key, o.bank_id, o.created_at
+            FROM {table} o
+            WHERE o.status = 'pending'
+              AND o.task_payload IS NOT NULL
+              AND o.operation_type = 'consolidation'
+              AND (o.next_retry_at IS NULL OR o.next_retry_at <= NOW())
+              AND {bank_serialization_sql(table, "o", "consolidation")}
+              AND {extra}
+            ORDER BY o.created_at
+            LIMIT ${idx}
+            FOR UPDATE SKIP LOCKED
+            """,
+            *params,
+        )
+
+    async def _claim_consolidation_not_like(
+        self,
+        conn,
+        table,
+        claimed_ids,
+        limit,
+        exclude_patterns,
+    ) -> list:
+        """Claim consolidation tasks from banks NOT matching any specific pattern (catch-all tier)."""
+        params: list = []
+        conditions: list[str] = []
+        idx = 1
+
+        if exclude_patterns:
+            conditions.append(f"bank_id NOT LIKE ALL(${idx}::text[])")
+            params.append(exclude_patterns)
+            idx += 1
+
+        if claimed_ids:
+            conditions.append(f"o.operation_id != ALL(${idx}::uuid[])")
+            params.append(claimed_ids)
+            idx += 1
+
+        params.append(limit)
+        extra_clause = (" AND " + " AND ".join(conditions)) if conditions else ""
+        return await conn.fetch(
+            f"""
+            SELECT o.operation_id, o.operation_type, o.task_payload, o.retry_count, o.serialization_key, o.bank_id, o.created_at
+            FROM {table} o
+            WHERE o.status = 'pending'
+              AND o.task_payload IS NOT NULL
+              AND o.operation_type = 'consolidation'
+              AND (o.next_retry_at IS NULL OR o.next_retry_at <= NOW())
+              AND {bank_serialization_sql(table, "o", "consolidation")}{extra_clause}
+            ORDER BY o.created_at
+            LIMIT ${idx}
+            FOR UPDATE SKIP LOCKED
+            """,
+            *params,
+        )
 
     # -- Shared helpers (concrete) -----------------------------------------
 

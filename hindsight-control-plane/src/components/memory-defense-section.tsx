@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useEffectEvent, useState, type ReactNode } from "react";
 import { useTranslations } from "next-intl";
 import { toast } from "sonner";
 import { Card } from "@/components/ui/card";
@@ -51,21 +51,30 @@ function emptyPolicy(): MemoryDefensePolicy {
   };
 }
 
-function readPolicy(config: Record<string, any>): MemoryDefensePolicy {
+function readPolicy(config: Record<string, unknown>): MemoryDefensePolicy {
   const raw = config?.memory_defense;
   if (!raw || typeof raw !== "object") return emptyPolicy();
-  return {
-    enabled: Boolean(raw.enabled),
-    rules: Array.isArray(raw.rules)
-      ? raw.rules
-          .filter((r: any) => r && typeof r.on === "string" && r.on === DETECTORS.SENSITIVE_DATA)
-          .map((r: any) => ({
-            on: r.on as Detector,
-            action: coerceAction(r.action ?? "redact"),
-            ...(Array.isArray(r.exclude) ? { exclude: r.exclude } : {}),
-          }))
-      : [],
-  };
+  const { enabled, rules } = raw as { enabled?: unknown; rules?: unknown };
+  const sensitiveRules: PolicyRule[] = [];
+  for (const rule of Array.isArray(rules) ? (rules as unknown[]) : []) {
+    if (
+      !rule ||
+      typeof rule !== "object" ||
+      !("on" in rule) ||
+      rule.on !== DETECTORS.SENSITIVE_DATA
+    )
+      continue;
+    const exclude =
+      "exclude" in rule && Array.isArray(rule.exclude)
+        ? rule.exclude.filter((item): item is string => typeof item === "string")
+        : undefined;
+    sensitiveRules.push({
+      on: rule.on,
+      action: coerceAction(("action" in rule ? rule.action : undefined) ?? "redact"),
+      ...(exclude ? { exclude } : {}),
+    });
+  }
+  return { enabled: Boolean(enabled), rules: sensitiveRules };
 }
 
 function findRule(rules: PolicyRule[], on: Detector): PolicyRule | undefined {
@@ -80,7 +89,7 @@ function removeRule(rules: PolicyRule[], on: Detector): PolicyRule[] {
   return rules.filter((r) => r.on !== on);
 }
 
-function writePolicy(p: MemoryDefensePolicy): Record<string, any> {
+function writePolicy(p: MemoryDefensePolicy): MemoryDefensePolicy {
   return {
     enabled: p.enabled,
     rules: p.rules.map((r) => ({
@@ -99,9 +108,10 @@ export function MemoryDefenseSection({ bankId }: MemoryDefenseSectionProps) {
   const t = useTranslations("bankConfig");
 
   const [loading, setLoading] = useState(true);
-  const [baseConfig, setBaseConfig] = useState<Record<string, any>>({});
+  const [baseConfig, setBaseConfig] = useState<Record<string, unknown>>({});
   const [edits, setEdits] = useState<MemoryDefensePolicy>(emptyPolicy());
   const [saving, setSaving] = useState(false);
+  const [failedEdits, setFailedEdits] = useState<MemoryDefensePolicy | null>(null);
 
   const basePolicy = useMemo(() => readPolicy(baseConfig), [baseConfig]);
 
@@ -119,9 +129,9 @@ export function MemoryDefenseSection({ bankId }: MemoryDefenseSectionProps) {
         if (cancelled) return;
         setBaseConfig(resp.config);
         setEdits(readPolicy(resp.config));
-      } catch (err: any) {
+      } catch (err) {
         if (!cancelled) {
-          toast.error(err?.message || t("memoryDefenseFailedToSave"));
+          toast.error((err instanceof Error && err.message) || t("memoryDefenseFailedToSave"));
         }
       } finally {
         if (!cancelled) setLoading(false);
@@ -158,38 +168,27 @@ export function MemoryDefenseSection({ bankId }: MemoryDefenseSectionProps) {
       return { ...p, rules: upsertRule(p.rules, { ...existing, action }) };
     });
 
-  const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const skipFirstSave = useRef(true);
-
-  useEffect(() => {
-    if (loading) return;
-    if (skipFirstSave.current) {
-      skipFirstSave.current = false;
-      return;
-    }
-    if (!dirty) return;
-    if (saveTimer.current) clearTimeout(saveTimer.current);
-    saveTimer.current = setTimeout(() => {
-      void performSave();
-    }, 800);
-    return () => {
-      if (saveTimer.current) clearTimeout(saveTimer.current);
-    };
-  }, [edits, loading]);
-
-  const performSave = async () => {
+  const performSave = useEffectEvent(async (submittedEdits: MemoryDefensePolicy) => {
     setSaving(true);
     try {
-      const payload = writePolicy(edits);
+      const payload = writePolicy(submittedEdits);
       const resp = await client.updateBankConfig(bankId, { memory_defense: payload });
       setBaseConfig(resp.config);
-    } catch (err: any) {
-      const msg = err?.message || t("memoryDefenseFailedToSave");
+    } catch (err) {
+      setFailedEdits(submittedEdits);
+      const msg = (err instanceof Error && err.message) || t("memoryDefenseFailedToSave");
       toast.error(msg);
     } finally {
       setSaving(false);
     }
-  };
+  });
+
+  useEffect(() => {
+    // Wait for the in-flight write before sending a newer edit so responses cannot overwrite it.
+    if (loading || saving || !dirty || edits === failedEdits) return;
+    const saveTimer = setTimeout(() => void performSave(edits), 800);
+    return () => clearTimeout(saveTimer);
+  }, [edits, loading, saving, dirty, failedEdits]);
 
   const sensitiveData = findRule(edits.rules, DETECTORS.SENSITIVE_DATA);
 

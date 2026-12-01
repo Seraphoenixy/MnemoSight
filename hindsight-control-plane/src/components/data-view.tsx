@@ -1,8 +1,8 @@
 "use client";
 
-import { useState, useEffect, useRef, useMemo, useCallback } from "react";
+import { useState, useEffect, useRef, useMemo, useCallback, useEffectEvent } from "react";
 import { useTranslations, useLocale } from "next-intl";
-import { client } from "@/lib/api";
+import { client, type MemoryGraphResponse } from "@/lib/api";
 import {
   GraphParams,
   cachedGraph,
@@ -61,7 +61,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { MemoryDetailModal } from "./memory-detail-modal";
-import { convertHindsightGraphData, GraphNode } from "./graph-data";
+import { convertHindsightGraphData, type GraphLink, type GraphNode } from "./graph-data";
 import { Constellation } from "./constellation";
 import { TagFilterInput } from "./tag-filter-input";
 import { ObservationScopeFilter, ObservationScope } from "./observation-scope-filter";
@@ -134,6 +134,14 @@ interface DataViewProps {
   prefetchTypes?: FactType[];
 }
 
+type MemoryRow = Pick<MemoryGraphResponse["table_rows"][number], "id" | "text"> &
+  Partial<
+    Pick<
+      MemoryGraphResponse["table_rows"][number],
+      "context" | "entities" | "occurred_start" | "mentioned_at" | "proof_count" | "tags"
+    >
+  >;
+
 export function DataView({
   factType,
   documentId,
@@ -157,17 +165,17 @@ export function DataView({
   };
   const [compactMode, setCompactMode] = useState(compact);
   // Open on whatever this tab showed last (if anything), not on a spinner.
-  const [data, setData] = useState<any>(
+  const [data, setData] = useState<MemoryGraphResponse | null>(
     () =>
-      (currentBank &&
-        cachedGraph({
-          bank_id: currentBank,
-          type: factType,
-          limit: DEFAULT_FETCH_LIMIT,
-          document_id: documentId,
-          chunk_id: chunkId,
-        })?.data) ??
-      null
+      (currentBank
+        ? cachedGraph({
+            bank_id: currentBank,
+            type: factType,
+            limit: DEFAULT_FETCH_LIMIT,
+            document_id: documentId,
+            chunk_id: chunkId,
+          })?.data
+        : null) ?? null
   );
   const [loading, setLoading] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
@@ -188,7 +196,7 @@ export function DataView({
   const [modalMemoryId, setModalMemoryId] = useState<string | null>(null);
   // Table view: toggle between live facts (graph-fed) and invalidated facts (archive).
   const [showInvalidated, setShowInvalidated] = useState(false);
-  const [invalidatedRows, setInvalidatedRows] = useState<any[]>([]);
+  const [invalidatedRows, setInvalidatedRows] = useState<MemoryRow[]>([]);
   const [clearInvalidatedOpen, setClearInvalidatedOpen] = useState(false);
   const [clearInvalidatedScope, setClearInvalidatedScope] = useState<"all" | "7d" | "30d">("all");
   const [clearingInvalidated, setClearingInvalidated] = useState(false);
@@ -234,7 +242,7 @@ export function DataView({
   const loadConsolidationStatus = async () => {
     if (!currentBank || factType !== "observation") return;
     try {
-      const stats: any = await client.getBankStats(currentBank);
+      const stats = await client.getBankStats(currentBank);
       setConsolidationStatus({
         pending_consolidation: stats.pending_consolidation || 0,
         last_consolidated_at: stats.last_consolidated_at || null,
@@ -302,12 +310,12 @@ export function DataView({
     readRef.current = read;
     if (!silent) setLoading(true);
     try {
-      const graphData: any = await fetchGraph(params, read.signal);
+      const graphData = await fetchGraph(params, read.signal);
       if (read.signal.aborted) return;
       storeGraph(params, graphData);
       // A background refresh that found nothing new keeps the old object, so the
       // constellation doesn't lay itself out again for the same memories.
-      setData((prev: unknown) => (sameGraph(prev, graphData) ? prev : graphData));
+      setData((prev) => (sameGraph(prev, graphData) ? prev : graphData));
       setAppliedFilters(applied);
       loadConsolidationStatus();
       // The sibling tabs are one click away and each read is slow on a big
@@ -335,7 +343,7 @@ export function DataView({
   const loadInvalidated = useCallback(async () => {
     if (!currentBank) return;
     try {
-      const resp: any = await client.listMemories(currentBank, {
+      const resp = await client.listMemories(currentBank, {
         state: "invalidated",
         type: factType,
         limit: fetchLimit,
@@ -514,7 +522,7 @@ export function DataView({
     },
     [observationSizeLookup]
   );
-  const linkColorFn = useCallback((link: any) => {
+  const linkColorFn = useCallback((link: GraphLink) => {
     if (link.type === "temporal") return "#009296"; // Brand teal
     if (link.type === "entity") return "#f59e0b"; // Amber
     if (
@@ -566,6 +574,10 @@ export function DataView({
   const contextKeyRef = useRef<string | null>(null);
   const skipScopeResetReload = useRef(false);
   const lastAutoLoadSig = useRef<string | null>(null);
+  const loadWithCurrentSearch = useEffectEvent(
+    (tags?: string[], match?: Parameters<typeof loadData>[3]) =>
+      loadData(undefined, searchQuery || undefined, tags, match)
+  );
   useEffect(() => {
     if (!currentBank) return;
     // The previous run already issued the reload with scope=null; this run is
@@ -574,7 +586,7 @@ export function DataView({
       skipScopeResetReload.current = false;
       return;
     }
-    const contextKey = `${factType} ${currentBank} ${documentId ?? ""} ${chunkId ?? ""}`;
+    const contextKey = `${factType}\u0000${currentBank}\u0000${documentId ?? ""}\u0000${chunkId ?? ""}`;
     const contextChanged = contextKeyRef.current !== contextKey;
     contextKeyRef.current = contextKey;
 
@@ -593,8 +605,8 @@ export function DataView({
     const sig = JSON.stringify([contextKey, tags ?? null, match ?? null]);
     if (sig === lastAutoLoadSig.current) return;
     lastAutoLoadSig.current = sig;
-    loadData(undefined, searchQuery || undefined, tags, match);
-  }, [factType, currentBank, documentId, chunkId, tagFilters, selectedScope]);
+    void loadWithCurrentSearch(tags, match);
+  }, [factType, currentBank, documentId, chunkId, resolveTagQuery, selectedScope]);
 
   // Load the available observation scopes for the scope filter dropdown.
   const loadScopes = useCallback(async () => {
@@ -1098,7 +1110,7 @@ export function DataView({
                                 </TableRow>
                               </TableHeader>
                               <TableBody>
-                                {paginatedRows.map((row: any, idx: number) => {
+                                {paginatedRows.map((row, idx: number) => {
                                   const occurredDisplay = row.occurred_start
                                     ? new Date(row.occurred_start).toLocaleDateString("en-US", {
                                         month: "short",
@@ -1425,8 +1437,8 @@ export function TimelineView({
   filteredRows,
   onMemoryClick,
 }: {
-  data: any;
-  filteredRows: any[];
+  data: Pick<MemoryGraphResponse, "total_units"> | null;
+  filteredRows: MemoryRow[];
   bankId?: string;
   onMemoryClick: (id: string) => void;
 }) {
@@ -1445,14 +1457,14 @@ export function TimelineView({
       return { sortedItems: [], itemsWithoutDates: [] };
 
     const withDates = filteredRows
-      .filter((row: any) => row.occurred_start)
-      .sort((a: any, b: any) => {
-        const dateA = new Date(a.occurred_start).getTime();
-        const dateB = new Date(b.occurred_start).getTime();
+      .filter((row): row is MemoryRow & { occurred_start: string } => Boolean(row.occurred_start))
+      .sort((a, b) => {
+        const dateA = new Date(a.occurred_start ?? "").getTime();
+        const dateB = new Date(b.occurred_start ?? "").getTime();
         return newestFirst ? dateB - dateA : dateA - dateB;
       });
 
-    const withoutDates = filteredRows.filter((row: any) => !row.occurred_start);
+    const withoutDates = filteredRows.filter((row) => !row.occurred_start);
 
     return { sortedItems: withDates, itemsWithoutDates: withoutDates };
   }, [filteredRows, newestFirst]);
@@ -1500,9 +1512,9 @@ export function TimelineView({
       }
     };
 
-    const groups: { [key: string]: { items: any[]; date: Date } } = {};
-    sortedItems.forEach((row: any) => {
-      const date = new Date(row.occurred_start);
+    const groups: { [key: string]: { items: typeof sortedItems; date: Date } } = {};
+    sortedItems.forEach((row) => {
+      const date = new Date(row.occurred_start ?? "");
       const key = getGroupKey(date);
       if (!groups[key]) {
         // For week, parse the start date from key
@@ -1734,7 +1746,7 @@ export function TimelineView({
 
               {/* Items in this month */}
               <div className="space-y-1">
-                {group.items.map((item: any, idx: number) => (
+                {group.items.map((item, idx: number) => (
                   <div
                     key={item.id || idx}
                     onClick={() => onMemoryClick(item.id)}
