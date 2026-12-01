@@ -1087,6 +1087,7 @@
     "historyTab": "Verlauf"
   },
   "entitiesView": {
+    "showSingleCooccurrences": "Einmaliges gemeinsames Auftreten anzeigen",
     "viewRelations": "Beziehungen",
     "viewList": "Liste",
     "loadingEntityGraph": "Entitätsgraph wird geladen...",
@@ -1824,6 +1825,7 @@
     "measuringRate": "Rate wird gemessen…"
   },
   "memoryDetailModal": {
+    "sectionSharedEntityLinks": "Verknüpfungen über gemeinsame Entitäten",
     "defaultTitle": "Erinnerungsdetails",
     "typeObservation": "Beobachtung",
     "typeWorldFact": "Weltfaktum",

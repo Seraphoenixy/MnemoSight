@@ -139,20 +139,17 @@ class KnownRelayObject(BaseModel):
     object_id: str
 
 
-async def list_known_relay_objects(
-    conn: Any, *, schema: str | None = None, include_unsent: bool = False
-) -> list[KnownRelayObject]:
-    """List common-base identities, optionally including uncertain pending creations after compaction."""
+async def list_known_relay_objects(conn: Any, *, schema: str | None = None) -> list[KnownRelayObject]:
+    """List live identities previously confirmed by the relay."""
     table = _tbl("sync_object_state", schema)
     rows = await conn.fetch(
         f"SELECT object_type, bank_id, object_id FROM {table} "
-        "WHERE NOT deleted AND (base_relay_version > 0 OR ($1 AND dirty))",
-        include_unsent,
+        "WHERE NOT deleted AND base_relay_version > 0 AND last_synced_hash IS DISTINCT FROM 'deleted'",
     )
     return [KnownRelayObject(**dict(row)) for row in rows]
 
 
-async def prepare_rebaseline_bank_conflicts(
+async def prepare_bank_delete_conflicts(
     conn: Any, bank_ids: list[str], *, schema: str | None = None
 ) -> list[KnownRelayObject]:
     """Route unsent children through conflict capture before a bank can cascade-delete them."""
@@ -189,6 +186,7 @@ class SyncObjectStateRecord(BaseModel):
     deleted_at: datetime | None = None
     dirty: bool = True
     last_seq: int = 0
+    last_relay_seq: int = 0
     origin_device_id: str | None = None
     last_synced_hash: str | None = None
     last_synced_payload: dict[str, Any] | None = None
@@ -445,7 +443,7 @@ async def get_object_state(
     row = await conn.fetchrow(
         f"""
         SELECT object_type, bank_id, object_id, version, base_relay_version,
-               content_hash, deleted, deleted_at, dirty, last_seq,
+               content_hash, deleted, deleted_at, dirty, last_seq, last_relay_seq,
                origin_device_id, last_synced_hash, last_synced_payload, updated_at
         FROM {state_table}
         WHERE object_type = $1 AND bank_id = $2 AND object_id = $3{lock}
@@ -467,6 +465,7 @@ async def get_object_state(
         deleted_at=row["deleted_at"],
         dirty=bool(row["dirty"]),
         last_seq=int(row["last_seq"]),
+        last_relay_seq=int(row["last_relay_seq"]),
         origin_device_id=row["origin_device_id"],
         last_synced_hash=row["last_synced_hash"],
         last_synced_payload=_parse_json_col(conn, row["last_synced_payload"]),
@@ -481,11 +480,14 @@ async def mark_object_synced(
     bank_id: str,
     object_id: str,
     relay_version: int,
+    relay_seq: int,
     content_hash: str,
     deleted: bool,
     payload: dict[str, Any] | None,
     origin_device_id: str | None,
     expected_last_seq: int | None = None,
+    preserve_pending: bool = False,
+    replaced_payload: bool = False,
     schema: str | None = None,
 ) -> None:
     """Record that an object reached consensus with the relay at ``relay_version``.
@@ -498,7 +500,7 @@ async def mark_object_synced(
     state_table = _tbl("sync_object_state", schema)
     payload_json = json.dumps(payload, ensure_ascii=False, default=str) if payload is not None else None
     existing = await conn.fetchrow(
-        f"SELECT version, last_seq FROM {state_table} "
+        f"SELECT last_seq, last_relay_seq FROM {state_table} "
         f"WHERE object_type = $1 AND bank_id = $2 AND object_id = $3 FOR UPDATE",
         object_type,
         bank_id,
@@ -510,32 +512,37 @@ async def mark_object_synced(
             INSERT INTO {state_table} (
                 object_type, bank_id, object_id, version, base_relay_version,
                 content_hash, deleted, deleted_at, dirty, last_seq,
-                origin_device_id, last_synced_hash, last_synced_payload, updated_at
+                origin_device_id, last_synced_hash, last_synced_payload, last_relay_seq, updated_at
             )
             VALUES (
-                $1, $2, $3, $4, $4, $5, $6, CASE WHEN $6 THEN now() ELSE NULL END,
-                FALSE, 0, $7, $5, $8::jsonb, now()
+                $1, $2, $3, GREATEST($4::bigint, 1), $4, $5, $6, CASE WHEN $6 THEN now() ELSE NULL END,
+                FALSE, 0, $7, $5, $8::jsonb, $9, now()
             )
             """,
             object_type,
             bank_id,
             object_id,
-            max(relay_version, 1),
+            relay_version,
             content_hash,
             deleted,
             origin_device_id,
             payload_json,
+            relay_seq,
         )
         return
 
+    if relay_seq < existing["last_relay_seq"]:
+        return
+
     concurrent_local_edit = expected_last_seq is not None and int(existing["last_seq"]) > expected_last_seq
-    if concurrent_local_edit:
+    if preserve_pending or concurrent_local_edit:
         await conn.execute(
             f"""
             UPDATE {state_table}
             SET base_relay_version = $4,
                 last_synced_hash = $5,
                 last_synced_payload = $6::jsonb,
+                last_relay_seq = $7,
                 updated_at = now()
             WHERE object_type = $1 AND bank_id = $2 AND object_id = $3
             """,
@@ -545,12 +552,13 @@ async def mark_object_synced(
             relay_version,
             content_hash,
             payload_json,
+            relay_seq,
         )
     else:
         await conn.execute(
             f"""
             UPDATE {state_table}
-            SET version = GREATEST(version, $4),
+            SET version = GREATEST(version + CASE WHEN $10 THEN 1 ELSE 0 END, $4),
                 base_relay_version = $4,
                 content_hash = $5,
                 deleted = $6,
@@ -559,6 +567,7 @@ async def mark_object_synced(
                 origin_device_id = $7,
                 last_synced_hash = $5,
                 last_synced_payload = $8::jsonb,
+                last_relay_seq = $9,
                 updated_at = now()
             WHERE object_type = $1 AND bank_id = $2 AND object_id = $3
             """,
@@ -570,6 +579,8 @@ async def mark_object_synced(
             deleted,
             origin_device_id,
             payload_json,
+            relay_seq,
+            replaced_payload,
         )
 
 

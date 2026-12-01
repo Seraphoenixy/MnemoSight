@@ -1087,6 +1087,7 @@
     "historyTab": "기록"
   },
   "entitiesView": {
+    "showSingleCooccurrences": "한 번 함께 등장한 관계 표시",
     "viewRelations": "관계",
     "viewList": "목록",
     "loadingEntityGraph": "엔티티 그래프 불러오는 중...",
@@ -1824,6 +1825,7 @@
     "measuringRate": "속도 측정 중…"
   },
   "memoryDetailModal": {
+    "sectionSharedEntityLinks": "공유 엔터티 연결",
     "defaultTitle": "메모리 상세 정보",
     "typeObservation": "관찰",
     "typeWorldFact": "세계 팩트",

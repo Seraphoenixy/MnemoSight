@@ -1,8 +1,7 @@
 """
 Link Expansion graph retrieval.
 
-Selects bounded semantic seeds, then expands through three parallel,
-first-class signals stored in memory_links:
+Selects semantic seeds, then expands through three signals:
 
 1. Entity links  — query-time self-join through unit_entities. Score = number of distinct
                    shared entities between the seed set and each candidate, computed via
@@ -19,11 +18,8 @@ Entity expansion is bounded by graph_per_entity_limit (LATERAL cap per entity).
 A timeout fallback (graph_expansion_timeout) drops entity expansion entirely if the
 query still exceeds the budget.
 
-All fact types — observation and non-observation — are expanded as a single CTE
-query (one roundtrip, one connection) with a `source` discriminator column so the
-Python merge step can apply per-signal score transformations. For non-observation
-types the three arms share one CTE chain directly; for observations the
-entity/source traversal is fused into the semantic/causal CTE query (#3857).
+Legacy expansion uses a single CTE query with a `source` discriminator. Weighted
+expansion reads entity connections separately so a timeout preserves direct links.
 """
 
 import asyncio
@@ -35,6 +31,7 @@ from typing import Any
 
 from ....config import DEFAULT_GRAPH_SEED_MIN_SIMILARITY, get_config
 from ...db.ops import LinkExpansionRows, UpdatedWindow
+from ...db.ops_postgresql import PostgreSQLOps
 from ...db_utils import acquire_with_retry
 
 # The guard-free resolver under the name every pg/ function uses: this retriever is the
@@ -44,8 +41,11 @@ from ...search.graph_retrieval import GraphRetriever
 from ...search.tags import TagGroup, TagsMatch, filter_results_by_tag_groups, filter_results_by_tags
 from ...search.types import GraphRetrieval, GraphRetrievalTimings, RetrievalResult
 from ..base import GRAPH_SEED_LIMIT
+from .entity_expansion import expand_weighted_entities
 
 logger = logging.getLogger(__name__)
+WEIGHTED_ENTITY_SEED_LIMIT = 6
+WEIGHTED_ENTITY_SCORE_SCALE = 0.65
 
 
 async def _find_semantic_seeds(
@@ -115,12 +115,8 @@ class LinkExpansionRetriever(GraphRetriever):
     """
     Graph retrieval via direct link expansion from seeds.
 
-    Runs three expansions through precomputed memory_links: entity co-occurrence,
-    semantic kNN, and causal chains, all bounded at retain time.
-
-    Every fact type is expanded as a single CTE query (one roundtrip, one
-    connection slot) with a `source` discriminator column. The Python merge step
-    applies per-signal score transformations.
+    Uses unit_entities for shared entities and memory_links for semantic and causal
+    connections. The Python merge step applies per-signal score transformations.
     """
 
     def __init__(self):
@@ -155,7 +151,7 @@ class LinkExpansionRetriever(GraphRetriever):
             bank_id: Memory bank ID
             fact_type: Fact type to filter
             budget: Maximum results to return
-            query_text: Original query text (unused)
+            query_text: Original text for matching explicit entity names
             adjacency: Unused, kept for interface compatibility
             tags: Optional list of tags for visibility filtering
             preselected_semantic_seeds: Graph-specific entry points derived from a shared semantic candidate pool
@@ -200,12 +196,16 @@ class LinkExpansionRetriever(GraphRetriever):
             if not all_seeds:
                 return GraphRetrieval([], timings)
 
-            seed_ids = list({s.id for s in all_seeds})
+            seed_ids = list(dict.fromkeys(s.id for s in all_seeds))
             timings.pattern_count = len(seed_ids)
 
             query_start = time.perf_counter()
 
             ops = pool.ops
+            config = get_config()
+            mode = config.entity_expansion_mode
+            weighted = mode == "weighted" and isinstance(ops, PostgreSQLOps)
+            include_entities = mode != "off" and not weighted
             if fact_type == "observation":
                 expanded = await self._expand_observations(
                     conn,
@@ -214,6 +214,7 @@ class LinkExpansionRetriever(GraphRetriever):
                     ops=ops,
                     created_after=created_after,
                     created_before=created_before,
+                    include_entities=include_entities,
                 )
             else:
                 expanded = await self._expand_combined(
@@ -224,10 +225,35 @@ class LinkExpansionRetriever(GraphRetriever):
                     ops=ops,
                     created_after=created_after,
                     created_before=created_before,
+                    include_entities=include_entities,
                 )
+            timings.db_queries = 1
+            if weighted:
+                timings.db_queries += 1
+                try:
+                    entity_rows = await asyncio.wait_for(
+                        expand_weighted_entities(
+                            conn,
+                            seed_ids if fact_type == "observation" else seed_ids[:WEIGHTED_ENTITY_SEED_LIMIT],
+                            fact_type,
+                            budget,
+                            min(24, config.link_expansion_per_entity_limit),
+                            query=query_text or "",
+                            embedding=query_embedding_str,
+                            tags=tags,
+                            tags_match=tags_match,
+                            tag_groups=tag_groups,
+                            window=UpdatedWindow(created_after, created_before, first_param_index=7),
+                        ),
+                        timeout=config.link_expansion_timeout,
+                    )
+                    expanded = LinkExpansionRows(
+                        entity=list(entity_rows), semantic=expanded.semantic, causal=expanded.causal
+                    )
+                except asyncio.TimeoutError:
+                    logger.warning("Weighted entity expansion timed out for %s", fact_type)
 
             timings.edge_load_time = time.perf_counter() - query_start
-            timings.db_queries = 1
             timings.edge_count = len(expanded.entity) + len(expanded.semantic) + len(expanded.causal)
 
         # Merge results with additive intra-score: entity + semantic + causal ∈ [0, 3].
@@ -246,7 +272,8 @@ class LinkExpansionRetriever(GraphRetriever):
 
         for row in expanded.entity:
             fact_id = str(row["id"])
-            entity_scores[fact_id] = math.tanh(row["score"] * 0.5)
+            score = math.tanh(row["score"] * 0.5)
+            entity_scores[fact_id] = score * WEIGHTED_ENTITY_SCORE_SCALE if weighted else score
             row_map[fact_id] = dict(row)
 
         for row in expanded.semantic:
@@ -306,6 +333,7 @@ class LinkExpansionRetriever(GraphRetriever):
         ops,
         created_after: datetime | None = None,
         created_before: datetime | None = None,
+        include_entities: bool = True,
     ) -> LinkExpansionRows:
         """
         Single-roundtrip CTE query combining entity, semantic, and causal expansions.
@@ -330,9 +358,29 @@ class LinkExpansionRetriever(GraphRetriever):
 
         # $1 seeds, $2 fact_type, $3 budget — the window binds after them.
         window = UpdatedWindow(after=created_after, before=created_before, first_param_index=4)
-        entity_cte = ops.build_entity_expansion_cte(mu, ue, per_entity_limit, window)
         semantic_causal_cte = ops.build_semantic_causal_cte(ml, mu, window)
+        params = [seed_ids, fact_type, budget, *window.params]
+        direct_query = f"""
+            WITH {semantic_causal_cte}
+            SELECT * FROM semantic_expanded
+            UNION ALL
+            SELECT * FROM causal_expanded
+            """
+        if not include_entities:
+            try:
+                direct_rows = await asyncio.wait_for(
+                    conn.fetch(direct_query, *params), timeout=config.link_expansion_timeout
+                )
+            except asyncio.TimeoutError:
+                logger.warning("Direct link expansion timed out for %s", fact_type)
+                direct_rows = []
+            return LinkExpansionRows(
+                entity=[],
+                semantic=[r for r in direct_rows if r["source"] == "semantic"],
+                causal=[r for r in direct_rows if r["source"] == "causal"],
+            )
 
+        entity_cte = ops.build_entity_expansion_cte(mu, ue, per_entity_limit, window)
         full_query = f"""
             WITH {entity_cte},
             {semantic_causal_cte}
@@ -342,8 +390,6 @@ class LinkExpansionRetriever(GraphRetriever):
             UNION ALL
             SELECT * FROM causal_expanded
             """
-
-        params = [seed_ids, fact_type, budget, *window.params]
 
         try:
             all_rows = await asyncio.wait_for(
@@ -355,14 +401,7 @@ class LinkExpansionRetriever(GraphRetriever):
                 f"[LinkExpansion] Entity expansion timed out after {config.link_expansion_timeout}s "
                 f"for fact_type={fact_type}, falling back to semantic+causal only"
             )
-            fallback_query = f"""
-                WITH {semantic_causal_cte}
-                SELECT * FROM semantic_expanded
-                UNION ALL
-                SELECT * FROM causal_expanded
-                LIMIT $3
-                """
-            all_rows = await conn.fetch(fallback_query, *params)
+            all_rows = await conn.fetch(f"{direct_query} LIMIT $3", *params)
 
         return LinkExpansionRows(
             entity=[r for r in all_rows if r["source"] == "entity"],
@@ -379,6 +418,7 @@ class LinkExpansionRetriever(GraphRetriever):
         ops,
         created_after: datetime | None = None,
         created_before: datetime | None = None,
+        include_entities: bool = True,
     ) -> LinkExpansionRows:
         """
         Observation-specific expansion.
@@ -392,7 +432,7 @@ class LinkExpansionRetriever(GraphRetriever):
         which DataAccessOps.expand_observations splits into per-signal rows.
         """
         source_ids_found: list = []
-        if logger.isEnabledFor(logging.DEBUG):
+        if include_entities and logger.isEnabledFor(logging.DEBUG):
             debug_rows = await conn.fetch(
                 f"""
                 SELECT id, source_memory_ids
@@ -433,6 +473,7 @@ class LinkExpansionRetriever(GraphRetriever):
                     budget,
                     per_entity_limit,
                     UpdatedWindow(after=created_after, before=created_before, first_param_index=3),
+                    **({} if include_entities else {"include_entities": False}),
                 ),
                 timeout=config.link_expansion_timeout,
             )

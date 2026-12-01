@@ -73,6 +73,7 @@ interface MemoryDetailModalProps {
   memoryId: string | null;
   onClose: () => void;
   initialTab?: string;
+  sharedEntityLinks?: Array<{ id: string; label: string; entities: string[] }>;
   // Fired after a curation change (invalidate/restore) so callers can refresh lists.
   onChanged?: () => void;
 }
@@ -81,6 +82,7 @@ export function MemoryDetailModal({
   memoryId,
   onClose,
   initialTab,
+  sharedEntityLinks,
   onChanged,
 }: MemoryDetailModalProps) {
   const t = useTranslations("memoryDetailModal");
@@ -289,6 +291,26 @@ export function MemoryDetailModal({
           <DialogHeader>
             <DialogTitle>{memory ? getMemoryTypeTitle() : t("defaultTitle")}</DialogTitle>
           </DialogHeader>
+
+          {!!sharedEntityLinks?.length && (
+            <details className="shrink-0 rounded-lg border border-border px-3 py-2 text-sm">
+              <summary className="cursor-pointer font-medium">
+                {t("sectionSharedEntityLinks")}
+              </summary>
+              <ul className="mt-2 max-h-40 space-y-2 overflow-y-auto">
+                {sharedEntityLinks.map(({ id, label, entities }) => (
+                  <li key={id} className="space-y-1">
+                    <div className="break-words text-xs text-muted-foreground">{label}</div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {entities.map((entity) => (
+                        <EntityChip key={entity} entity={entity} />
+                      ))}
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
 
           {loading ? (
             <div className="flex items-center justify-center py-20">

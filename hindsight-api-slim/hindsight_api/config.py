@@ -880,6 +880,7 @@ ENV_GZIP_MIN_SIZE = "HINDSIGHT_API_GZIP_MIN_SIZE"
 ENV_LOOP_LAG_REPORT_SECONDS = "HINDSIGHT_API_LOOP_LAG_REPORT_SECONDS"
 ENV_LOOP_LAG_METRIC = "HINDSIGHT_API_LOOP_LAG_METRIC"
 ENV_METRICS_WORKER_LABEL = "HINDSIGHT_API_METRICS_WORKER_LABEL"
+ENV_ENTITY_EXPANSION_MODE = "HINDSIGHT_API_ENTITY_EXPANSION_MODE"
 ENV_LINK_EXPANSION_PER_ENTITY_LIMIT = "HINDSIGHT_API_LINK_EXPANSION_PER_ENTITY_LIMIT"
 ENV_LINK_EXPANSION_TIMEOUT = "HINDSIGHT_API_LINK_EXPANSION_TIMEOUT"
 ENV_RETAIN_BATCH_DOCUMENT_WRITES = "HINDSIGHT_API_RETAIN_BATCH_DOCUMENT_WRITES"
@@ -1982,6 +1983,7 @@ DEFAULT_LOOP_LAG_REPORT_SECONDS = 0.0  # Event-loop lag probe report interval; 0
 DEFAULT_LOOP_LAG_METRIC = False  # Record every event-loop lag sample as a histogram
 DEFAULT_METRICS_WORKER_LABEL = False  # /metrics covers every worker, labelled api_worker=<slot>
 DEFAULT_LINK_EXPANSION_PER_ENTITY_LIMIT = 200  # Max target units per entity in graph expansion
+DEFAULT_ENTITY_EXPANSION_MODE = "weighted"
 DEFAULT_LINK_EXPANSION_TIMEOUT = 10.0  # Timeout (seconds) for entity expansion query
 # The bank's own row (name/disposition/mission) and its config, cached per process so a
 # store-owned retain -- which writes nothing to Postgres -- need not hold a pooled connection
@@ -2799,6 +2801,18 @@ def _parse_optional_choice(name: str, raw: str | None, allowed: frozenset[str]) 
         values = ", ".join(sorted(allowed))
         raise ValueError(f"{name} must be one of {values}, got {raw!r}")
     return normalized
+
+
+def _validate_entity_expansion_mode(value: str) -> Literal["legacy", "off", "weighted"]:
+    match value.strip().lower():
+        case "legacy":
+            return "legacy"
+        case "off":
+            return "off"
+        case "weighted":
+            return "weighted"
+        case _:
+            raise ValueError(f"{ENV_ENTITY_EXPANSION_MODE} must be legacy, off, or weighted")
 
 
 def _validate_extraction_mode(mode: str) -> str:
@@ -3965,6 +3979,7 @@ class HindsightConfig:
     loop_lag_report_seconds: float
     loop_lag_metric: bool
     metrics_worker_label: bool
+    entity_expansion_mode: Literal["legacy", "off", "weighted"]
     link_expansion_per_entity_limit: int
     link_expansion_timeout: float
     retain_batch_document_writes: bool
@@ -5681,6 +5696,9 @@ class HindsightConfig:
             loop_lag_report_seconds=float(os.getenv(ENV_LOOP_LAG_REPORT_SECONDS, str(DEFAULT_LOOP_LAG_REPORT_SECONDS))),
             loop_lag_metric=_parse_boolean_env(ENV_LOOP_LAG_METRIC, DEFAULT_LOOP_LAG_METRIC),
             metrics_worker_label=_parse_boolean_env(ENV_METRICS_WORKER_LABEL, DEFAULT_METRICS_WORKER_LABEL),
+            entity_expansion_mode=_validate_entity_expansion_mode(
+                os.getenv(ENV_ENTITY_EXPANSION_MODE, DEFAULT_ENTITY_EXPANSION_MODE)
+            ),
             link_expansion_per_entity_limit=int(
                 os.getenv(ENV_LINK_EXPANSION_PER_ENTITY_LIMIT, str(DEFAULT_LINK_EXPANSION_PER_ENTITY_LIMIT))
             ),

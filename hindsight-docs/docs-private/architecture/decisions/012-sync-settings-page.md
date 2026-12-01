@@ -10,7 +10,7 @@
 - **方案**：
   - **目录拆分**：`ops/settings.py` 的 `SETTING_GROUPS` 只保留本地设置；同步的三个字段移入 `SYNC_SETTING_GROUP`。`save-settings` 只接受本地键，新增的 `save-sync-settings` 只接受同步键，两条写路径互相拒绝对方的键（测试覆盖）。
   - **独立命令与路由**：新增 `hindsight-embed ops sync-settings`（读）与 `save-sync-settings`（stdin 写），控制平面对应 `/api/local/profiles/<profile>/sync-settings`。两者仍走同一套 loopback + ops token 门禁。
-  - **`/sync` 成为唯一入口**：页面服务端按 loopback 判定注入 ops token（非 loopback 部署不注入），客户端渲染“同步服务端”卡片（登录）、“同步设置”卡片（三个环境项）以及原有的状态/冲突/设备面板。
+  - **`/sync` 成为唯一入口**。页面服务端按 loopback 判定注入 ops token，客户端显示同步登录、设置、进度、失败原因和设备管理。
   - **`/local` 删除同步标签页**：`Tab` 类型、标签列表、渲染块、`syncPort` 与同步字段选择全部移除；仍保留 `group.id !== "sync"` 的过滤，以兼容旧 CLI 返回的合并目录。
   - **保留 ADR-009 的运行期约束**：登录仍由运行中的 daemon 完成（PAKE、设备凭据、唤醒调度器）。daemon 停止时 `/sync` 不再渲染连接表单，而是明确说明“登录不可用；下方设置仍可保存，下次启动生效”。旧 CLI 没有新命令时，页面回退到 `settings`/`save-settings` 读取同步组，功能不中断。
 - **影响范围**：`hindsight-embed/hindsight_embed/ops/{settings,service,cli}.py`、`hindsight-embed/tests/test_ops.py`、`hindsight-control-plane/src/lib/{ops,local-api}.ts`、`src/app/api/local/profiles/[profile]/sync-settings/route.ts`、`src/app/[locale]/sync/page.tsx`、`src/components/{sync-view,sync-settings-panel,local-settings-panel}.tsx`、`tests/components/sync-settings-panel.test.tsx`、`tests/lib/ops-contract.test.ts`。

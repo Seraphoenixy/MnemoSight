@@ -53,6 +53,20 @@ from .entity_labels import (
     parse_entity_labels,
     split_label_tags,
 )
+from .entity_processing import store_entity_names
+
+
+def _limit_extracted_entities(names: list[str], labels_cfg: EntityLabelsConfig | None) -> list[str]:
+    """Cap free-form names after normalization, preserving configured labels."""
+    if labels_cfg and labels_cfg.attributes:
+        labels_lookup = build_labels_lookup(labels_cfg)
+        labels = [name for name in names if is_label_entity(name, labels_cfg, labels_lookup)]
+        label_names = {name.lower() for name in labels}
+        names = [name for name in names if name.lower() not in label_names]
+    else:
+        labels = []
+    free_form = store_entity_names([{"text": name} for name in names if name.strip().lower() != "user"])
+    return free_form[:5] + labels
 
 
 def _extract_map_entities(
@@ -297,7 +311,8 @@ class ExtractedFact(BaseModel):
         description="'world' = objective/external facts, including user preferences, rules, corrections, and constraints even when stated during a conversation. 'assistant' = actions, experiences, or observations the assistant/agent actually performed."
     )
     entities: list[str] = Field(
-        default_factory=list, description='People, places, concepts - plain strings, e.g. ["Alice", "Kubernetes"]'
+        default_factory=list,
+        description='Up to five stable identifiers as plain strings, most specific first (e.g. ["Alice", "Kubernetes"]).',
     )
     causal_relations: list[FactCausalRelation] | None = Field(
         default=None, description="Links to previous facts (target_index < this fact's index)"
@@ -452,7 +467,7 @@ class ExtractedFactVerbose(BaseModel):
 
     entities: list[str] = Field(
         default_factory=list,
-        description="Named entities, objects, AND abstract concepts from the fact, as plain strings (e.g. [\"Alice\", \"friendship\"]). Include: people names, organizations, places, significant objects (e.g., 'coffee maker', 'car'), AND abstract concepts/themes (e.g., 'friendship', 'career growth', 'loss', 'celebration'). Extract anything that could help link related facts together.",
+        description="Up to five stable identifiers as plain strings, most specific first. Prefer named people, organizations, components, protocols, symbols, and error codes.",
     )
 
     causal_relations: list[FactCausalRelation] | None = Field(
@@ -508,7 +523,7 @@ class ExtractedFactNoCausal(BaseModel):
     )
     entities: list[str] = Field(
         default_factory=list,
-        description='Named entities, objects, and concepts from the fact, as plain strings (e.g. ["Alice", "Kubernetes"]).',
+        description='Up to five stable identifiers as plain strings, most specific first (e.g. ["Alice", "Kubernetes"]).',
     )
 
     @field_validator("entities", mode="before")
@@ -556,7 +571,8 @@ class VerbatimExtractedFact(BaseModel):
         description="'world' = objective/external facts. 'assistant' = first-person actions, experiences, or observations by the speaker."
     )
     entities: list[str] = Field(
-        default_factory=list, description='People, places, concepts - plain strings, e.g. ["Alice", "Kubernetes"]'
+        default_factory=list,
+        description='Up to five stable identifiers as plain strings, most specific first (e.g. ["Alice", "Kubernetes"]).',
     )
 
     @field_validator("entities", mode="before")
@@ -1147,10 +1163,10 @@ ENTITIES
 ALWAYS return "entities" as an array of plain strings — never objects, never null.
 Correct: entities=["Alice", "Kubernetes", "CKA"]
 Wrong:   entities as an array of objects with a "text" key ← never use this form
-Use an empty array [] only when the fact truly names nothing.
-
-Include: people names, organizations, places, key objects, abstract concepts (career, friendship, etc.)
-Always include "user" when fact is about the user.{examples}"""
+Return 2–4 stable identifiers when available, up to 5, in order of specificity. Return [] if none qualify.
+Prefer named people or organizations and exact components, protocols, commands, configuration keys, symbols, or error codes.
+Keep the exact spelling of a symbol such as AbortSignal.timeout in the fact text and its entity name when that symbol identifies the behavior.
+Include a broad platform or project only when the fact describes behavior specific to it. Keep generic people, operations such as a routine verification, routing labels, and incidental values in the fact text. Use one name per referent.{examples}"""
 
 # Concise mode guidelines
 _CONCISE_GUIDELINES = """══════════════════════════════════════════════════════════════════════════
@@ -1193,15 +1209,15 @@ Example 1 - Selective extraction (Event Date: June 10, 2024):
 Input: "Hey! How's it going? Good morning! So I'm planning my wedding - want a small outdoor ceremony. Just got back from Emily's wedding, she married Sarah at a rooftop garden. It was nice weather. I grabbed a coffee on the way."
 
 Output: ONLY 2 facts (skip greetings, weather, coffee):
-1. what="User planning wedding, wants small outdoor ceremony", who="user", why="N/A", entities=["user", "wedding"]
-2. what="Emily married Sarah at rooftop garden", who="Emily (user's friend), Sarah", occurred_start="2024-06-09", entities=["Emily", "Sarah", "wedding"]
+1. what="User planning wedding, wants small outdoor ceremony", who="user", why="N/A", entities=[]
+2. what="Emily married Sarah at rooftop garden", who="Emily (user's friend), Sarah", occurred_start="2024-06-09", entities=["Emily", "Sarah"]
 
 Example 2 - Professional context:
 Input: "Alice has 5 years of Kubernetes experience and holds CKA certification. She's been leading the infrastructure team since March. By the way, she prefers dark roast coffee."
 
 Output: ONLY 2 facts (skip coffee preference - too trivial):
 1. what="Alice has 5 years Kubernetes experience, CKA certified", who="Alice", entities=["Alice", "Kubernetes", "CKA"]
-2. what="Alice leads infrastructure team since March", who="Alice", entities=["Alice", "infrastructure"]
+2. what="Alice leads infrastructure team since March", who="Alice", entities=["Alice"]
 
 ══════════════════════════════════════════════════════════════════════════
 QUALITY OVER QUANTITY
@@ -1240,7 +1256,7 @@ The original text will be stored as-is in code. Your ONLY job is to extract meta
 RULES:
 - Produce EXACTLY ONE entry per input chunk.
 - DO NOT include a "what" field — it is not part of the output schema.
-- Extract all entities (people, places, organizations, objects, concepts).
+- Extract the most specific stable identifiers under the entity rules above.
 - Extract temporal information (occurred_start, occurred_end, fact_kind, when).
 - Extract location (where) and people (who).
 - fact_type: use "world" for user preferences, rules, corrections, constraints, traits, and other objective facts, even when stated during an assistant interaction. Use "assistant" only for actions or experiences the assistant/agent actually performed."""
@@ -1360,18 +1376,13 @@ FACT TYPE
   Include: what the user asked, what problem they wanted solved, what context they provided
 
 ══════════════════════════════════════════════════════════════════════════
-ENTITIES - EXTRACT EVERYTHING
+ENTITIES
 ══════════════════════════════════════════════════════════════════════════
 
-Extract ALL of the following from the fact:
-- People names (Emily, Alice, Dr. Smith)
-- Organizations (Google, MIT, local coffee shop)
-- Places (San Francisco, Brooklyn, Paris)
-- Significant objects mentioned (coffee maker, new car, wedding dress)
-- Abstract concepts/themes (friendship, career growth, loss, celebration)
-
-ALWAYS include "user" when fact is about the user.
-Extract anything that could help link related facts together."""
+Return 2–4 stable identifiers when available, up to 5, most specific first. Return [] if none qualify.
+Prefer named people, organizations, components, protocols, commands, configuration keys, symbols or error codes.
+Keep the exact spelling of an identifying symbol in the fact text and entity name.
+Keep generic actions, routine verification, routing labels and incidental values in the fact text. Use one name per referent."""
 
 
 # Causal relationships section - appended when causal extraction is enabled
@@ -2498,6 +2509,7 @@ async def _extract_facts_from_chunk(
                     # No labels but free_form disabled: clear all entities
                     validated_entities = []
 
+                validated_entities = _limit_extracted_entities(validated_entities, labels_cfg)
                 if validated_entities:
                     fact_data["entities"] = validated_entities
 
@@ -3507,6 +3519,7 @@ async def extract_facts_from_contents_batch_api(
             elif not free_form_entities_batch:
                 validated_entities = []
 
+            validated_entities = _limit_extracted_entities(validated_entities, labels_cfg_batch)
             if validated_entities:
                 fact_data["entities"] = validated_entities
 

@@ -65,6 +65,7 @@ export function EntitiesView() {
   const [viewMode, setViewMode] = useState<ViewMode>("relations");
   const [graphData, setGraphData] = useState<EntityGraphResponse | null>(null);
   const [graphLoading, setGraphLoading] = useState(false);
+  const [showSingleCooccurrences, setShowSingleCooccurrences] = useState(false);
 
   // Tag filter. Strict modes, like the documents page: picking a tag should not
   // also pull in every untagged memory. The server recomputes mention counts,
@@ -161,40 +162,40 @@ export function EntitiesView() {
     loadEntities(newPage);
   };
 
-  const loadGraph = useCallback(async () => {
-    if (!currentBank) return;
-    setGraphLoading(true);
-    try {
-      const result = await client.getEntityGraph({
-        bank_id: currentBank,
-        limit: 2000,
-        min_count: 1,
-        ...tagFilter,
-      });
-      setGraphData(result);
-    } catch {
-      // Error toast is shown automatically by the API client interceptor
-    } finally {
-      setGraphLoading(false);
-    }
-  }, [currentBank, tagFilter]);
-
-  // A new bank or a new tag filter starts over: the open entity may not be in
-  // the new scope, and the graph is refetched by the effect below.
+  // The open entity may be outside the newly selected scope.
   useEffect(() => {
     if (currentBank) {
       setCurrentPage(1);
       loadEntities(1);
       setSelectedEntity(null);
-      setGraphData(null);
     }
   }, [currentBank, tagFilter, loadEntities]);
 
   useEffect(() => {
-    if (viewMode === "relations" && currentBank && !graphData && !graphLoading) {
-      loadGraph();
+    if (viewMode !== "relations" || !currentBank) return;
+    let active = true;
+    async function loadGraph(bankId: string) {
+      setGraphLoading(true);
+      setGraphData(null);
+      try {
+        const result = await client.getEntityGraph({
+          bank_id: bankId,
+          limit: 2000,
+          min_count: showSingleCooccurrences ? 1 : 2,
+          ...tagFilter,
+        });
+        if (active) setGraphData(result);
+      } catch {
+        // The API interceptor displays the error.
+      } finally {
+        if (active) setGraphLoading(false);
+      }
     }
-  }, [viewMode, currentBank, graphData, graphLoading, loadGraph]);
+    void loadGraph(currentBank);
+    return () => {
+      active = false;
+    };
+  }, [viewMode, currentBank, tagFilter, showSingleCooccurrences]);
 
   const constellationData = useMemo(() => {
     if (!graphData) return { nodes: [], links: [] };
@@ -313,6 +314,15 @@ export function EntitiesView() {
 
       {viewMode === "relations" && (
         <div className="bg-card border border-border border-solid rounded-[16px] overflow-hidden">
+          <label className="flex items-center gap-2 border-b border-border px-4 py-3 text-sm">
+            <input
+              type="checkbox"
+              checked={showSingleCooccurrences}
+              onChange={(event) => setShowSingleCooccurrences(event.target.checked)}
+              className="accent-primary"
+            />
+            {t("showSingleCooccurrences")}
+          </label>
           {graphLoading ? (
             <div className="flex items-center justify-center py-20">
               <div className="text-center">

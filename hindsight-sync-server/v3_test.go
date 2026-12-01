@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -8,6 +9,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestRelayV3SyncConflictsAndBlobs(t *testing.T) {
@@ -227,5 +229,66 @@ func TestRelayV3PermanentDeleteRetiresObjectImmediately(t *testing.T) {
 	})
 	if stale.Code != http.StatusUpgradeRequired {
 		t.Fatalf("old client accepted after permanent deletion: %d", stale.Code)
+	}
+
+	// An upgraded relay backfills receipts before expiring the original events.
+	state.RetiredObjects = nil
+	if err := s.saveV3StateLocked(state); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.maintainV3Locked(time.Now().Add(2 * s.historyRetention)); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := newRelay(s.dir, testToken, defaultMaxRelayBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	state, err = reopened.loadV3StateLocked()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.MinSeq != 2 {
+		t.Fatalf("history floor = %d, want 2", state.MinSeq)
+	}
+	push := func(id, op, hash string, baseVersion int64) (result struct {
+		Accepted  []v3AcceptedItem `json:"accepted"`
+		Conflicts []v3ConflictItem `json:"conflicts"`
+	}) {
+		t.Helper()
+		body, err := json.Marshal(map[string]any{
+			"expected_epoch": state.Epoch,
+			"items": []v3PushItem{{
+				ClientSeq: 1, ObjectType: "document", BankID: "bank-1", ObjectID: id,
+				Op: op, LocalVersion: 1, BaseRelayVersion: baseVersion, ContentHash: strings.Repeat(hash, 64),
+				Payload: map[string]any{"id": id},
+			}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		request := httptest.NewRequest(http.MethodPost, v3ChangesPath, bytes.NewReader(body))
+		request.Header.Set("Authorization", "Bearer "+testToken)
+		request.Header.Set("X-Hindsight-Baseline-Protocol", "2")
+		response := httptest.NewRecorder()
+		reopened.handler().ServeHTTP(response, request)
+		if response.Code != http.StatusOK {
+			t.Fatalf("push failed: %d %s", response.Code, response.Body.String())
+		}
+		if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	if replay := push("doc-1", "upsert", "a", 0); len(replay.Conflicts) != 1 || !replay.Conflicts[0].RelayDeleted || replay.Conflicts[0].RelaySeq != 2 {
+		t.Fatalf("lost-ack replay result: %+v", replay)
+	}
+	if fresh := push("doc-2", "upsert", "b", 0); len(fresh.Accepted) != 1 {
+		t.Fatalf("new identity result: %+v", fresh)
+	}
+	if restore := push("doc-1", "restore", "c", 0); len(restore.Accepted) != 1 || restore.Accepted[0].RelayVersion <= 1 {
+		t.Fatalf("explicit restore result: %+v", restore)
+	}
+	if previousIncarnation := push("doc-1", "upsert", "d", 1); len(previousIncarnation.Conflicts) != 1 {
+		t.Fatalf("previous incarnation result: %+v", previousIncarnation)
 	}
 }

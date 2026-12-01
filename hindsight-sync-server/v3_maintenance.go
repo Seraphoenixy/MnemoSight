@@ -138,6 +138,7 @@ func (s *relay) maintainV3Locked(now time.Time) error {
 	removedTombstones := false
 	for key, record := range objects {
 		if record.Deleted {
+			st.RetiredObjects[v3ObjectDigest(key)] = record.Seq
 			delete(objects, key)
 			removedTombstones = true
 		}

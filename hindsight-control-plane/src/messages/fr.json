@@ -1087,6 +1087,7 @@
     "historyTab": "Historique"
   },
   "entitiesView": {
+    "showSingleCooccurrences": "Afficher les cooccurrences uniques",
     "viewRelations": "Relations",
     "viewList": "Liste",
     "loadingEntityGraph": "Chargement du graphe d'entités...",
@@ -1824,6 +1825,7 @@
     "measuringRate": "mesure de la vitesse…"
   },
   "memoryDetailModal": {
+    "sectionSharedEntityLinks": "Liens par entités communes",
     "defaultTitle": "Détails de la mémoire",
     "typeObservation": "Observation",
     "typeWorldFact": "Fait mondial",

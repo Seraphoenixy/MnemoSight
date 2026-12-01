@@ -12,7 +12,7 @@
  * of test that would have caught it.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 
 vi.mock("next-intl", () => ({
   useTranslations: () => Object.assign((key: string) => key, { rich: (key: string) => key }),
@@ -60,6 +60,26 @@ function memoryOfType(type: string) {
 
 beforeEach(() => getMemory.mockReset());
 afterEach(cleanup);
+
+it("lists the names behind a grouped entity link when expanded", async () => {
+  getMemory.mockResolvedValue(memoryOfType("world"));
+  render(
+    <MemoryDetailModal
+      memoryId="mem-1"
+      onClose={() => {}}
+      sharedEntityLinks={[{ id: "mem-2", label: "TUN probe configuration", entities: ["QUIC", "Naive"] }]}
+    />
+  );
+  const summary = screen.getByText("sectionSharedEntityLinks");
+  const details = summary.closest("details")!;
+  expect(details.open).toBe(false);
+  fireEvent.click(summary);
+  expect(details.open).toBe(true);
+  expect(screen.getByText("TUN probe configuration")).toBeTruthy();
+  expect(screen.getByText("QUIC")).toBeTruthy();
+  expect(screen.getByText("Naive")).toBeTruthy();
+  await waitFor(() => expect(getMemory).toHaveBeenCalled());
+});
 
 describe("memory dialog attachments", () => {
   // "world" is the overwhelmingly common case and the one that was broken.

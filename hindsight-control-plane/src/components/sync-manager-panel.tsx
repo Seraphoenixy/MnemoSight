@@ -18,46 +18,14 @@ import {
   client,
   type RelayDeviceInfo,
   type RelayDeviceProvisioned,
-  type SyncConflictDetailResponse,
-  type SyncObjectConflictRecord,
   type SyncStatusSnapshot,
 } from "@/lib/api";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Spinner } from "@/components/ui/spinner";
-
-type FieldChange = { path: string; local: unknown; remote: unknown };
-
-function isObject(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
-
-function fieldChanges(local: unknown, remote: unknown, path = ""): FieldChange[] {
-  if (isObject(local) && isObject(remote)) {
-    const keys = [...new Set([...Object.keys(local), ...Object.keys(remote)])].sort();
-    return keys.flatMap((key) =>
-      fieldChanges(
-        Object.hasOwn(local, key) ? local[key] : undefined,
-        Object.hasOwn(remote, key) ? remote[key] : undefined,
-        `${path}/${key.replaceAll("~", "~0").replaceAll("/", "~1")}`
-      )
-    );
-  }
-  return JSON.stringify(local) === JSON.stringify(remote)
-    ? []
-    : [{ path: path || "/", local, remote }];
-}
 
 function authStatusMeta(authStatus: string | undefined, preferZh: boolean) {
   switch (authStatus) {
@@ -68,7 +36,7 @@ function authStatusMeta(authStatus: string | undefined, preferZh: boolean) {
       };
     case "needs_prefer":
       return {
-        label: preferZh ? "需首次合并" : "Initial join required",
+        label: preferZh ? "等待接入" : "Waiting to join",
         tone: "amber" as const,
       };
     case "revoked":
@@ -113,17 +81,13 @@ export function SyncManagerPanel({
   settingsSlot?: React.ReactNode;
 }) {
   const [status, setStatus] = useState<SyncStatusSnapshot | null>(null);
-  const [conflicts, setConflicts] = useState<SyncObjectConflictRecord[]>([]);
   const [devices, setDevices] = useState<RelayDeviceInfo[]>([]);
   const [currentDeviceId, setCurrentDeviceId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const [unconfirmedOnly, setUnconfirmedOnly] = useState(false);
 
-  const [selectedDetail, setSelectedDetail] = useState<SyncConflictDetailResponse | null>(null);
-  const [noteInput, setNoteInput] = useState("");
   const [adminToken, setAdminToken] = useState("");
   const [adminTokenInput, setAdminTokenInput] = useState("");
   const [newDeviceName, setNewDeviceName] = useState("");
@@ -132,12 +96,8 @@ export function SyncManagerPanel({
   const refreshAll = useCallback(async () => {
     setError(null);
     try {
-      const [st, confPage] = await Promise.all([
-        client.getSyncStatus(),
-        client.listSyncConflicts({ limit: 100, offset: 0, unconfirmed_only: unconfirmedOnly }),
-      ]);
+      const st = await client.getSyncStatus();
       setStatus(st);
-      setConflicts(confPage.items);
       if (st.configured && adminToken) {
         try {
           const devResp = await client.listSyncDevices(adminToken);
@@ -154,75 +114,19 @@ export function SyncManagerPanel({
     } finally {
       setLoading(false);
     }
-  }, [unconfirmedOnly, adminToken]);
+  }, [adminToken]);
 
   useEffect(() => {
     void refreshAll();
   }, [refreshAll]);
 
-  const handleTriggerSync = async (prefer?: "local" | "remote") => {
+  const handleTriggerSync = async () => {
     setBusy(true);
     setError(null);
     setNotice(null);
     try {
-      const res = await client.triggerSync({ prefer, automatic: false });
+      const res = await client.triggerSync({ automatic: false });
       setNotice(res.message);
-      await refreshAll();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const openConflictDetail = async (id: string) => {
-    setBusy(true);
-    setError(null);
-    try {
-      const detail = await client.getSyncConflictDetail(id);
-      setSelectedDetail(detail);
-      setNoteInput(detail.conflict.confirmation?.note ?? "");
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleConfirm = async () => {
-    if (!selectedDetail) return;
-    setBusy(true);
-    setError(null);
-    try {
-      await client.confirmSyncConflict(selectedDetail.conflict.id, {
-        note: noteInput.trim() || null,
-      });
-      await openConflictDetail(selectedDetail.conflict.id);
-      await refreshAll();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleRestore = async (side: "local" | "remote") => {
-    if (!selectedDetail) return;
-    setBusy(true);
-    setError(null);
-    setNotice(null);
-    try {
-      await client.restoreSyncConflict(selectedDetail.conflict.id, {
-        side,
-        expected_version: selectedDetail.current_object_version,
-        note: noteInput.trim() || null,
-      });
-      setNotice(
-        preferZh
-          ? `已恢复 ${side} 版本并将作为新变更同步`
-          : `Restored ${side} payload and queued sync change`
-      );
-      setSelectedDetail(null);
       await refreshAll();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -299,47 +203,22 @@ export function SyncManagerPanel({
         </Alert>
       )}
 
-      {status?.auth_status && !["ok", "unconfigured"].includes(status.auth_status) && (
-        <Alert variant="destructive">
-          <ShieldAlert className="h-4 w-4" />
-          <AlertTitle>
-            {status.auth_status === "revoked"
-              ? preferZh
-                ? "设备凭据已被撤销"
-                : "Device credential revoked"
-              : status.auth_status === "needs_prefer"
+      {status?.auth_status &&
+        !["ok", "unconfigured", "needs_prefer"].includes(status.auth_status) && (
+          <Alert variant="destructive">
+            <ShieldAlert className="h-4 w-4" />
+            <AlertTitle>
+              {status.auth_status === "revoked"
                 ? preferZh
-                  ? "需要首次合并选择"
-                  : "Initial join choice required"
+                  ? "设备凭据已被撤销"
+                  : "Device credential revoked"
                 : preferZh
                   ? "中继认证失败"
                   : "Relay authentication failed"}
-          </AlertTitle>
-          <AlertDescription className="space-y-2">
-            <p>{status.last_error || status.last_message}</p>
-            {status.auth_status === "needs_prefer" && (
-              <div className="flex gap-2">
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={busy}
-                  onClick={() => void handleTriggerSync("local")}
-                >
-                  {preferZh ? "以本机为准加入" : "Join keeping Local"}
-                </Button>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={busy}
-                  onClick={() => void handleTriggerSync("remote")}
-                >
-                  {preferZh ? "以远端为准加入" : "Join keeping Remote"}
-                </Button>
-              </div>
-            )}
-          </AlertDescription>
-        </Alert>
-      )}
+            </AlertTitle>
+            <AlertDescription>{status.last_error || status.last_message} </AlertDescription>
+          </Alert>
+        )}
 
       {(() => {
         const configured = Boolean(status?.configured);
@@ -541,71 +420,6 @@ export function SyncManagerPanel({
 
       {settingsSlot}
 
-      <Card>
-        <CardHeader className="flex flex-row items-center justify-between gap-2">
-          <div>
-            <CardTitle className="text-base">
-              {preferZh ? "冲突记录与逐条复核" : "Object Sync Conflicts"}
-            </CardTitle>
-            <CardDescription>
-              {preferZh
-                ? "自动合并保留另一侧内容供逐条比对、确认与恢复。"
-                : "Concurrent edits to the same object keep the discarded side for comparison and restore."}
-            </CardDescription>
-          </div>
-          <label className="flex items-center gap-1.5 text-xs">
-            <input
-              type="checkbox"
-              checked={unconfirmedOnly}
-              onChange={(e) => setUnconfirmedOnly(e.target.checked)}
-            />
-            {preferZh ? "仅显示未确认" : "Unconfirmed only"}
-          </label>
-        </CardHeader>
-        <CardContent>
-          {conflicts.length === 0 ? (
-            <p className="text-xs text-muted-foreground">
-              {preferZh ? "暂无冲突记录。" : "No object sync conflicts recorded."}
-            </p>
-          ) : (
-            <div className="space-y-2">
-              {conflicts.map((c) => (
-                <div
-                  key={c.id}
-                  className="flex flex-wrap items-center justify-between gap-2 rounded-md border p-2.5 text-xs"
-                >
-                  <div className="space-y-0.5">
-                    <div className="font-medium">
-                      <span className="font-mono">{c.object_type}</span>{" "}
-                      <span className="text-muted-foreground">
-                        {c.bank_id ? `${c.bank_id}/` : ""}
-                        {c.object_id}
-                      </span>
-                    </div>
-                    <div className="text-muted-foreground">
-                      {preferZh ? `保留=${c.resolution}` : `kept=${c.resolution}`} · local@
-                      {c.local_device_id}(v
-                      {c.local_version}) vs remote@{c.remote_device_id}(v{c.remote_version}) ·{" "}
-                      {c.confirmation
-                        ? preferZh
-                          ? `已确认 (${c.confirmation.by})`
-                          : `confirmed (${c.confirmation.by})`
-                        : preferZh
-                          ? "待确认"
-                          : "awaiting review"}
-                      {c.restored_side ? ` · restored ${c.restored_side}` : ""}
-                    </div>
-                  </div>
-                  <Button size="sm" variant="outline" onClick={() => void openConflictDetail(c.id)}>
-                    {preferZh ? "查看差异 / 恢复" : "Inspect & Resolve"}
-                  </Button>
-                </div>
-              ))}
-            </div>
-          )}
-        </CardContent>
-      </Card>
-
       <details className="rounded-[16px] border border-border bg-card text-card-foreground">
         <summary className="cursor-pointer px-6 py-4">
           <span className="block text-sm font-semibold">
@@ -734,82 +548,6 @@ export function SyncManagerPanel({
           )}
         </div>
       </details>
-
-      <Dialog
-        open={selectedDetail !== null}
-        onOpenChange={(open) => !open && setSelectedDetail(null)}
-      >
-        <DialogContent className="max-w-4xl">
-          <DialogHeader>
-            <DialogTitle>
-              {selectedDetail
-                ? `${selectedDetail.conflict.object_type}: ${selectedDetail.conflict.object_id}`
-                : ""}
-            </DialogTitle>
-            <DialogDescription>
-              {selectedDetail
-                ? `Current object version: v${selectedDetail.current_object_version} · Automatically kept: ${selectedDetail.conflict.resolution}`
-                : ""}
-            </DialogDescription>
-          </DialogHeader>
-
-          {selectedDetail && (
-            <div className="space-y-4">
-              <div className="max-h-72 overflow-auto rounded border">
-                <table className="w-full table-fixed text-left text-xs">
-                  <thead>
-                    <tr>
-                      <th className="w-1/5 p-2">{preferZh ? "变更字段" : "Changed field"}</th>
-                      <th className="p-2">
-                        {preferZh ? "本地" : "Local"} · v{selectedDetail.conflict.local_version}
-                      </th>
-                      <th className="p-2">
-                        {preferZh ? "远端" : "Remote"} · v{selectedDetail.conflict.remote_version}
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {fieldChanges(
-                      selectedDetail.conflict.local_payload,
-                      selectedDetail.conflict.remote_payload
-                    ).map(({ path, local, remote }) => (
-                      <tr key={path} className="border-t align-top">
-                        <th className="break-all p-2 font-mono font-normal">{path}</th>
-                        {[local, remote].map((value, side) => (
-                          <td key={side} className="break-all p-2 font-mono whitespace-pre-wrap">
-                            {JSON.stringify(value, null, 2) ?? (preferZh ? "缺失" : "Absent")}
-                          </td>
-                        ))}
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-
-              <div className="space-y-1">
-                <Label className="text-xs">{preferZh ? "审核备注" : "Review note"}</Label>
-                <Input
-                  value={noteInput}
-                  placeholder={preferZh ? "可选：说明为何保留或恢复此版本" : "Optional audit note"}
-                  onChange={(e) => setNoteInput(e.target.value)}
-                />
-              </div>
-            </div>
-          )}
-
-          <DialogFooter className="flex flex-wrap gap-2">
-            <Button variant="outline" disabled={busy} onClick={() => void handleConfirm()}>
-              {preferZh ? "确认已审阅" : "Confirm Reviewed"}
-            </Button>
-            <Button variant="secondary" disabled={busy} onClick={() => void handleRestore("local")}>
-              {preferZh ? "恢复本地版本" : "Restore Local"}
-            </Button>
-            <Button disabled={busy} onClick={() => void handleRestore("remote")}>
-              {preferZh ? "恢复远端版本" : "Restore Remote"}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
     </div>
   );
 }

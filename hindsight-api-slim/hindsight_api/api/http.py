@@ -2367,7 +2367,7 @@ class MemoryGraphNode(OpenRowModel):
 class MemoryGraphEdgeData(OpenRowModel):
     """The payload of one edge between two memory units."""
 
-    id: str = Field(description="Edge ID (``<source>-<target>-<linkType>``)")
+    id: str = Field(description="Edge ID (``<source>-<target>-<linkType>``, plus ``-<entityName>`` for entity edges)")
     source: str = Field(description="Source memory unit ID")
     target: str = Field(description="Target memory unit ID")
     linkType: str = Field(default="", description="Link kind: 'entity', 'semantic', 'temporal', ...")

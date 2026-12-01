@@ -697,8 +697,9 @@ class OpenAIEmbeddings(Embeddings):
 class LlamaCppEmbeddings(OpenAIEmbeddings):
     """Managed local GGUF embeddings backed by ``llama-server --embedding``.
 
-    Supports ``BAAI/bge-small-en-v1.5`` (default, 384 dims), ``qwen3-0.6b`` /
-    ``Qwen/Qwen3-Embedding-0.6B`` (1024 dims), or any local ``.gguf`` file path.
+    Supports ``BAAI/bge-small-en-v1.5`` (384 dims), ``qwen3-0.6b`` /
+    ``Qwen/Qwen3-Embedding-0.6B`` (1024 dims), ``jina-v5-text-small-retrieval``
+    (1024 dims), or any local ``.gguf`` file path.
     """
 
     def __init__(
@@ -1893,6 +1894,61 @@ def embedding_model_id(embeddings: Embeddings) -> str:
     return f"{embeddings.provider_name}:{model}:{embeddings.dimension}"
 
 
+#: Official prompt pairs for asymmetric embedding models. Applied only when neither
+#: HINDSIGHT_API_EMBEDDINGS_QUERY_PREFIX nor HINDSIGHT_API_EMBEDDINGS_PASSAGE_PREFIX is
+#: set, so an explicitly configured pair always wins.
+_QWEN3_RETRIEVAL_INSTRUCTION = (
+    "Instruct: Given a user query or conversation context, retrieve relevant personal "
+    "memories, facts, and preferences\nQuery: "
+)
+_QWEN3_DEFAULT_PREFIXES: tuple[str, str] = (_QWEN3_RETRIEVAL_INSTRUCTION, "")
+_JINA_V5_DEFAULT_PREFIXES: tuple[str, str] = ("Query: ", "Document: ")
+
+
+def default_embedding_prefixes(model: str) -> tuple[str, str] | None:
+    """Return a known model's official ``(query_prefix, passage_prefix)`` pair.
+
+    Qwen3 embedding models expect a task instruction on the query side and raw text
+    on the passage side. Jina v5 retrieval models expect the short ``Query: `` /
+    ``Document: `` pair on both sides. Unknown models return ``None`` so callers
+    leave the configured (empty) prefixes untouched.
+    """
+    name = (model or "").strip().lower()
+    if not name:
+        return None
+    if "qwen3" in name:
+        return _QWEN3_DEFAULT_PREFIXES
+    if "jina" in name and "v5" in name:
+        return _JINA_V5_DEFAULT_PREFIXES
+    return None
+
+
+def _configured_embedding_model(config: "ConfigLike") -> str:
+    """The model name an embeddings config resolves to, for prefix defaults."""
+    provider = config.embeddings_provider.lower()
+    if provider in ("local", "llamacpp"):
+        return config.embeddings_local_model
+    if provider in ("openai", "openai-codex"):
+        return config.embeddings_openai_model
+    if provider == "openrouter":
+        return config.embeddings_openrouter_model
+    if provider == "requesty":
+        return config.embeddings_requesty_model
+    if provider == "litellm":
+        return config.embeddings_litellm_model
+    if provider == "google":
+        return config.embeddings_gemini_model
+    if provider == "cohere":
+        return config.embeddings_cohere_model
+    if provider == "zeroentropy":
+        return config.embeddings_zeroentropy_model
+    if provider == "nvidia":
+        return config.embeddings_nvidia_model
+    if provider == "hindsight":
+        return DEFAULT_EMBEDDINGS_HINDSIGHT_MODEL
+    return ""
+
+
 def create_embeddings_from_env() -> Embeddings:
     """
     Create an Embeddings instance based on configuration.
@@ -1926,6 +1982,30 @@ def _create_embeddings(config: "ConfigLike") -> Embeddings:
     # Providers with native input types (ZeroEntropy and NVIDIA) keep their own text handling.
     query_prefix = config.embeddings_query_prefix
     passage_prefix = config.embeddings_passage_prefix
+    # Only providers that forward client-side prefixes can take the built-in prompt pair.
+    # ZeroEntropy, NVIDIA and Gemini carry the query-vs-passage distinction natively.
+    prefix_providers = {
+        "tei",
+        "local",
+        "llamacpp",
+        "openai",
+        "openai-codex",
+        "openrouter",
+        "requesty",
+        "hindsight",
+        "litellm",
+    }
+    if not query_prefix and not passage_prefix and provider in prefix_providers:
+        prefix_model = _configured_embedding_model(config)
+        defaults = default_embedding_prefixes(prefix_model)
+        if defaults is not None:
+            query_prefix, passage_prefix = defaults
+            logger.info(
+                "Embeddings: no prefixes configured; applying built-in prompts for %s (query=%r, passage=%r)",
+                prefix_model,
+                query_prefix,
+                passage_prefix,
+            )
     if query_prefix or passage_prefix:
         logger.info(
             "Embeddings: asymmetric prefixes configured (query=%r, passage=%r)",

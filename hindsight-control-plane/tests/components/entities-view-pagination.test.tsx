@@ -21,10 +21,41 @@ vi.mock("@/components/data-view", () => ({
 }));
 
 import { EntitiesView } from "@/components/entities-view";
+import { convertHindsightGraphData } from "@/components/graph-data";
 
 afterEach(() => {
   cleanup();
   vi.resetAllMocks();
+});
+
+it("requests repeated co-occurrences by default and offers single occurrences", async () => {
+  api.listEntities.mockResolvedValue({ items: [], total: 0 });
+  api.getEntityGraph.mockResolvedValue({ nodes: [], edges: [] });
+  render(<EntitiesView />);
+  await waitFor(() => expect(api.getEntityGraph).toHaveBeenCalledWith(
+    expect.objectContaining({ bank_id: "test-bank", min_count: 2 })
+  ));
+  fireEvent.click(screen.getByRole("checkbox", { name: "showSingleCooccurrences" }));
+  await waitFor(() => expect(api.getEntityGraph).toHaveBeenLastCalledWith(
+    expect.objectContaining({ bank_id: "test-bank", min_count: 1 })
+  ));
+});
+
+it("groups entity edges per undirected pair and retains each distinct name", () => {
+  const { links } = convertHindsightGraphData({
+    edges: [
+      { data: { source: "a", target: "b", linkType: "entity", entityName: "QUIC" } },
+      { data: { source: "b", target: "a", linkType: "entity", entityName: "Naive" } },
+      { data: { source: "a", target: "b", linkType: "entity", entityName: "QUIC" } },
+      { data: { source: "a", target: "b", linkType: "causes" } },
+      { data: { source: "b", target: "a", linkType: "caused_by" } },
+    ],
+  });
+  expect(links.map(({ type, entities }) => ({ type, entities }))).toEqual([
+    { type: "entity", entities: ["Naive", "QUIC"] },
+    { type: "causes", entities: undefined },
+    { type: "caused_by", entities: undefined },
+  ]);
 });
 
 it("loads every page of linked memories instead of truncating the entity timeline at 500", async () => {

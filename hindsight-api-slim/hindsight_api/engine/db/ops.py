@@ -620,6 +620,8 @@ class DataAccessOps(ABC):
         budget: int,
         per_entity_limit: int,
         window: UpdatedWindow,
+        *,
+        include_entities: bool = True,
     ) -> LinkExpansionRows:
         """Observation-specific graph expansion.
 

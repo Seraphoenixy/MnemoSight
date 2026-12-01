@@ -22,7 +22,7 @@ export interface GraphLink {
   color?: string;
   width?: number;
   type?: string;
-  entity?: string;
+  entities?: string[];
   weight?: number;
   metadata?: Record<string, unknown>;
 }
@@ -71,15 +71,32 @@ export function convertHindsightGraphData(hindsightData: {
     };
   });
 
-  const links: GraphLink[] = (hindsightData.edges || []).map((e) => ({
-    source: e.data.source,
-    target: e.data.target,
-    color: e.data.color ?? undefined,
-    // Use linkType directly from API, fallback to lineStyle check, default to semantic
-    type: e.data.linkType || (e.data.lineStyle === "dashed" ? "temporal" : "semantic"),
-    entity: e.data.entityName, // API returns entityName
-    weight: e.data.weight ?? e.data.similarity,
-  }));
+  const links: GraphLink[] = [];
+  const entityLinks = new Map<string, { link: GraphLink; names: Set<string> }>();
+  for (const { data } of hindsightData.edges ?? []) {
+    const link: GraphLink = {
+      source: data.source,
+      target: data.target,
+      color: data.color ?? undefined,
+      type: data.linkType || (data.lineStyle === "dashed" ? "temporal" : "semantic"),
+      weight: data.weight ?? data.similarity,
+    };
+    if (link.type !== "entity") {
+      links.push(link);
+      continue;
+    }
+    const pair = JSON.stringify([link.source, link.target].sort());
+    let entry = entityLinks.get(pair);
+    if (!entry) {
+      entry = { link, names: new Set() };
+      entityLinks.set(pair, entry);
+      links.push(link);
+    }
+    if (data.entityName) entry.names.add(data.entityName);
+  }
+  for (const { link, names } of entityLinks.values()) {
+    link.entities = Array.from(names).sort((first, second) => first.localeCompare(second));
+  }
 
   return { nodes, links };
 }

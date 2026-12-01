@@ -26,7 +26,10 @@ async def test_retrieve_passes_configured_graph_seed_threshold(monkeypatch):
         seed_thresholds.append(kwargs["threshold"])
         return [RetrievalResult(id="seed", text="seed", fact_type=fact_type)]
 
-    async def fake_expand_combined(_conn, _seed_ids, _fact_type, _budget, *, ops, created_after, created_before):
+    async def fake_expand_combined(
+        _conn, _seed_ids, _fact_type, _budget, *, ops, created_after, created_before, include_entities
+    ):
+        assert include_entities
         return LinkExpansionRows(entity=[], semantic=[], causal=[])
 
     monkeypatch.setattr(link_expansion, "acquire_with_retry", fake_acquire_with_retry)
@@ -34,7 +37,7 @@ async def test_retrieve_passes_configured_graph_seed_threshold(monkeypatch):
     monkeypatch.setattr(
         link_expansion,
         "get_config",
-        lambda: SimpleNamespace(graph_seed_min_similarity=0.47),
+        lambda: SimpleNamespace(graph_seed_min_similarity=0.47, entity_expansion_mode="legacy"),
     )
     monkeypatch.setattr(retriever, "_expand_combined", fake_expand_combined)
 

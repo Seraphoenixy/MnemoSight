@@ -11,9 +11,14 @@ import (
 )
 
 func (s *relay) v3ObjectsDir() string { return filepath.Join(s.v3Dir(), "objects") }
-func (s *relay) v3ObjectPath(key string) string {
+
+func v3ObjectDigest(key string) string {
 	digest := sha256.Sum256([]byte(key))
-	return filepath.Join(s.v3ObjectsDir(), hex.EncodeToString(digest[:])+".json")
+	return hex.EncodeToString(digest[:])
+}
+
+func (s *relay) v3ObjectPath(key string) string {
+	return filepath.Join(s.v3ObjectsDir(), v3ObjectDigest(key)+".json")
 }
 
 // The marker makes importing the legacy full snapshot restartable.

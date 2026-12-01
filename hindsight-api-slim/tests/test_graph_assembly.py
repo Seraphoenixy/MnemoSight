@@ -61,6 +61,22 @@ def test_small_graph_keeps_every_edge() -> None:
     assert all(n["data"]["entities"] == "Alice" for n in data["nodes"])
 
 
+def test_entity_edges_between_the_same_pair_get_unique_ids() -> None:
+    a, b = _unit("world"), _unit("world")
+    entity_names = ["Alice", "Acme"]
+    entity_rows = [{"unit_id": a["id"], "entity_id": uuid.uuid4(), "canonical_name": name} for name in entity_names] + [
+        {"unit_id": b["id"], "entity_id": uuid.uuid4(), "canonical_name": name} for name in entity_names
+    ]
+
+    data = _assemble_graph_data([a, b], [], entity_rows, total_count=2, limit=10)
+
+    entity_edges = [e["data"] for e in data["edges"] if e["data"]["linkType"] == "entity"]
+    assert len(entity_edges) == 2
+    assert len({e["id"] for e in entity_edges}) == 2
+    assert {e["entityName"] for e in entity_edges} == set(entity_names)
+    GraphDataResponse.model_validate(data)
+
+
 def test_stored_links_filling_their_budget_leave_room_for_entity_edges() -> None:
     facts = [_unit("world") for _ in range(200)]
     stored = [

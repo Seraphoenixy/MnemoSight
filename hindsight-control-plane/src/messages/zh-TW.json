@@ -1087,6 +1087,7 @@
     "historyTab": "歷史"
   },
   "entitiesView": {
+    "showSingleCooccurrences": "顯示僅共現一次的關係",
     "viewRelations": "關係",
     "viewList": "清單",
     "loadingEntityGraph": "載入中實體圖...",
@@ -1824,6 +1825,7 @@
     "measuringRate": "正在測量速率…"
   },
   "memoryDetailModal": {
+    "sectionSharedEntityLinks": "共享實體連結",
     "defaultTitle": "記憶詳情",
     "typeObservation": "觀察",
     "typeWorldFact": "世界事實",

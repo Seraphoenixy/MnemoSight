@@ -11,6 +11,7 @@ import re
 import socket
 import tempfile
 import uuid
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from pathlib import Path
@@ -45,7 +46,7 @@ from .sync_journal import (
     mark_sync_conflict_applied,
     mark_sync_conflict_restored,
     mark_sync_tx_managed,
-    prepare_rebaseline_bank_conflicts,
+    prepare_bank_delete_conflicts,
     record_sync_change,
     upsert_sync_cursor,
 )
@@ -240,6 +241,21 @@ class RelayBaselinePage(BaseModel):
     items: list[RelayChangeItem] = Field(default_factory=list)
     authoritative: bool = False
     compacted: bool = False
+
+
+@dataclass(frozen=True)
+class BaselineResult:
+    cursor: SyncCursorRecord
+    pulled: int
+    conflicts: int
+    blobs_downloaded: int
+    writes: int
+
+
+@dataclass(frozen=True)
+class IncomingResult:
+    writes: int = 0
+    conflicts: int = 0
 
 
 class SyncExchangeResult(BaseModel):
@@ -674,10 +690,11 @@ async def _apply_incoming_item(
     blobs: dict[str, tuple[str, bytes]],
     file_storage: FileStorage | None = None,
     preserve_unit_ids: set[str] | None = None,
-) -> tuple[int, int]:
-    """Apply one incoming item with causal conflict detection. Returns ``(db_writes, conflicts_created)``."""
+    from_baseline: bool = False,
+) -> IncomingResult:
+    """Apply one relay event and preserve any replaced local changes."""
     if is_retired_sync_object_type(item.object_type):
-        return 0, 0
+        return IncomingResult()
     state: SyncObjectStateRecord | None = await get_object_state(
         conn,
         object_type=item.object_type,
@@ -688,56 +705,79 @@ async def _apply_incoming_item(
     )
     is_remote_delete = item.deleted or item.op == "delete"
 
-    # Self-echo when already cleanly synced at this exact version/hash.
-    if (
-        state is not None
-        and not state.dirty
-        and item.origin_device_id == device_id
-        and state.base_relay_version >= item.relay_version
-    ):
-        return 0, 0
+    # Relay sequence also orders deletes and restores, whose object versions can restart.
+    if state is not None and not from_baseline and item.seq <= state.last_relay_seq:
+        return IncomingResult()
 
-    # No-op idempotent state.
-    if state is not None and state.deleted == is_remote_delete and state.content_hash == item.content_hash:
+    child_writes = child_history = 0
+    if item.object_type == "bank" and is_remote_delete and not from_baseline and item.origin_device_id != device_id:
+        # Preserve pending changes before the bank deletion cascades over local rows.
+        children = await prepare_bank_delete_conflicts(conn, [item.bank_id], schema=schema)
+        if children and state is not None:
+            state = state.model_copy(update={"dirty": True})
+        dependent_deletes = [
+            item.model_copy(update={"object_type": child.object_type, "object_id": child.object_id, "relay_version": 0})
+            for child in children
+            if child.object_type != "bank"
+        ]
+        for dependent_delete in order_changes_for_apply(dependent_deletes):
+            applied = await _apply_incoming_item(
+                conn,
+                dependent_delete,
+                schema=schema,
+                device_id=device_id,
+                auto_resolve=auto_resolve,
+                automatic=automatic,
+                prefer=prefer,
+                blobs=blobs,
+                file_storage=file_storage,
+                preserve_unit_ids=preserve_unit_ids,
+            )
+            child_writes += applied.writes
+            child_history += applied.conflicts
+
+    relay_version = 0 if is_remote_delete else item.relay_version
+    local_payload = None
+    local_hash = ("deleted" if state.deleted else state.content_hash) if state is not None else None
+    if state is not None and state.dirty and not state.deleted and local_hash != item.content_hash:
+        # Trigger-captured edits may not have the canonical wire digest.
+        local_payload = await export_object_payload(
+            conn, object_type=item.object_type, bank_id=item.bank_id, object_id=item.object_id, schema=schema
+        )
+        local_hash = compute_content_hash(local_payload)
+
+    same_value = state is not None and state.deleted == is_remote_delete and local_hash == item.content_hash
+    pending_on_current_base = (
+        state is not None
+        and state.dirty
+        and (
+            item.origin_device_id == device_id or (not is_remote_delete and state.last_synced_hash == item.content_hash)
+        )
+    )
+    if state is not None and (same_value or pending_on_current_base):
         await mark_object_synced(
             conn,
             object_type=item.object_type,
             bank_id=item.bank_id,
             object_id=item.object_id,
-            relay_version=item.relay_version,
+            relay_version=relay_version,
+            relay_seq=item.seq,
             content_hash=item.content_hash,
             deleted=is_remote_delete,
             payload=item.payload,
             origin_device_id=item.origin_device_id,
             expected_last_seq=state.last_seq,
+            preserve_pending=not same_value,
             schema=schema,
         )
-        return 1, 0
+        return IncomingResult(writes=child_writes + 1, conflicts=child_history)
 
-    # Older historical upsert from before a local tombstone must never resurrect deletion.
-    if state is not None and state.deleted and not is_remote_delete and item.op != "restore":
-        if not state.dirty and item.relay_version <= state.base_relay_version:
-            return 0, 0
-
-    # Causal conflict check: both sides diverged from common base!
-    local_diverged = state is not None and state.dirty and item.origin_device_id != device_id
-    if local_diverged and state is not None:
+    if state is not None and state.dirty:
         decision: ConflictSide | None = prefer if prefer is not None else auto_resolve
         if decision is None:
             raise SyncManualChoiceRequired(
                 f"Conflict on {item.object_type} {item.object_id} without auto-resolution; specify --prefer local|remote"
             )
-        local_payload = (
-            None
-            if state.deleted
-            else await export_object_payload(
-                conn,
-                object_type=item.object_type,
-                bank_id=item.bank_id,
-                object_id=item.object_id,
-                schema=schema,
-            )
-        )
         await _preserve_conflict_blobs(
             conn, [local_payload, item.payload], blobs=blobs, schema=schema, file_storage=file_storage
         )
@@ -753,7 +793,7 @@ async def _apply_incoming_item(
             remote_version=item.relay_version,
             local_device_id=state.origin_device_id or device_id,
             remote_device_id=item.origin_device_id or "remote",
-            local_content_hash=state.content_hash,
+            local_content_hash=local_hash or "deleted",
             remote_content_hash=item.content_hash,
             local_payload=local_payload,
             remote_payload=None if is_remote_delete else item.payload,
@@ -769,36 +809,39 @@ async def _apply_incoming_item(
                 object_type=item.object_type,
                 bank_id=item.bank_id,
                 object_id=item.object_id,
-                relay_version=item.relay_version,
+                relay_version=relay_version,
+                relay_seq=item.seq,
                 content_hash=item.content_hash,
                 deleted=is_remote_delete,
                 payload=None if is_remote_delete else item.payload,
                 origin_device_id=item.origin_device_id,
                 expected_last_seq=state.last_seq,
+                replaced_payload=True,
                 schema=schema,
             )
             await mark_sync_conflict_applied(conn, conflict_rec.id, applied_version=item.relay_version, schema=schema)
-            return 2, 1
+            return IncomingResult(writes=child_writes + 2, conflicts=child_history + 1)
         else:
-            # Local wins: rebase local change onto remote's version so next push cleanly advances relay!
-            state_tbl = fq_table_explicit("sync_object_state", schema)
-            await conn.execute(
-                f"""
-                UPDATE {state_tbl}
-                SET base_relay_version = $4, updated_at = now()
-                WHERE object_type = $1 AND bank_id = $2 AND object_id = $3
-                """,
-                item.object_type,
-                item.bank_id,
-                item.object_id,
-                item.relay_version,
+            await mark_object_synced(
+                conn,
+                object_type=item.object_type,
+                bank_id=item.bank_id,
+                object_id=item.object_id,
+                relay_version=relay_version,
+                relay_seq=item.seq,
+                content_hash=item.content_hash,
+                deleted=is_remote_delete,
+                payload=None if is_remote_delete else item.payload,
+                origin_device_id=item.origin_device_id,
+                preserve_pending=True,
+                schema=schema,
             )
             rebased = await record_sync_change(
                 conn,
                 object_type=item.object_type,
                 bank_id=item.bank_id,
                 object_id=item.object_id,
-                op="delete" if state.deleted else "upsert",
+                op="delete" if state.deleted else "restore" if is_remote_delete else "upsert",
                 payload=local_payload,
                 origin_device_id=device_id,
                 schema=schema,
@@ -806,7 +849,7 @@ async def _apply_incoming_item(
             await mark_sync_conflict_applied(
                 conn, conflict_rec.id, applied_version=rebased.version if rebased else state.version, schema=schema
             )
-            return 1, 1
+            return IncomingResult(writes=child_writes + 1, conflicts=child_history + 1)
 
     # Non-conflicting apply.
     await _write_item_to_db(
@@ -817,15 +860,17 @@ async def _apply_incoming_item(
         object_type=item.object_type,
         bank_id=item.bank_id,
         object_id=item.object_id,
-        relay_version=item.relay_version,
+        relay_version=relay_version,
+        relay_seq=item.seq,
         content_hash=item.content_hash,
         deleted=is_remote_delete,
         payload=None if is_remote_delete else item.payload,
         origin_device_id=item.origin_device_id,
         expected_last_seq=state.last_seq if state is not None else None,
+        replaced_payload=True,
         schema=schema,
     )
-    return 1, 0
+    return IncomingResult(writes=child_writes + 1, conflicts=child_history)
 
 
 _ENTITY_INDEX_OBJECT_TYPES = frozenset({"document", "memory_unit", "observation"})
@@ -1204,7 +1249,8 @@ async def _synchronize_v3_inner(
                             object_type=accepted.object_type,
                             bank_id=accepted.bank_id,
                             object_id=accepted.object_id,
-                            relay_version=accepted.relay_version,
+                            relay_version=0 if accepted.deleted else accepted.relay_version,
+                            relay_seq=accepted.seq,
                             content_hash=accepted.content_hash,
                             deleted=accepted.deleted,
                             payload=None,
@@ -1218,67 +1264,24 @@ async def _synchronize_v3_inner(
                 )
                 initializing = True
 
-            # Check initial manual choice guard when an unjoined device already holds local objects.
             if cursor is None or not cursor.joined:
-                local_keys = await list_all_object_keys(conn, schema=schema)
-                if local_keys and head.last_seq > 0 and automatic and prefer is None:
-                    msg = (
-                        "Automatic initial sync paused: both this replica and the relay contain existing "
-                        "data. Run 'hindsight-admin sync --prefer local|remote' once to join safely."
-                    )
-                    await upsert_sync_cursor(
-                        conn,
-                        SyncCursorRecord(
-                            replica_id=replica_id,
-                            relay_url=relay_url,
-                            schema_name=schema,
-                            device_id=identity.device_id,
-                            relay_epoch=head.epoch,
-                            out_seq=0,
-                            in_seq=0,
-                            joined=False,
-                            auth_status="needs_prefer",
-                            last_error=msg,
-                            updated_at=now,
-                        ),
-                        schema=schema,
-                    )
-                    return SyncExchangeResult(
-                        status="needs_prefer",
-                        message=msg,
-                        device_id=identity.device_id,
-                        relay_version=head.relay_version,
-                        last_seq=head.last_seq,
-                        auth_status="needs_prefer",
-                        local_objects_scanned=len(local_keys),
-                        upload_bytes=client.upload_bytes,
-                        download_bytes=client.download_bytes,
+                async with conn.transaction():
+                    await mark_sync_tx_managed(conn)
+                    scanned += await _ensure_local_objects_indexed(
+                        conn, schema=schema, origin_device_id=identity.device_id
                     )
                 if cursor is None:
-                    async with conn.transaction():
-                        await mark_sync_tx_managed(conn)
-                        scanned += await _ensure_local_objects_indexed(
-                            conn, schema=schema, origin_device_id=identity.device_id
-                        )
                     cursor = SyncCursorRecord(
                         replica_id=replica_id,
                         relay_url=relay_url,
                         schema_name=schema,
                         device_id=identity.device_id,
-                        relay_epoch=head.epoch,
-                        out_seq=0,
-                        in_seq=0,
-                        joined=prefer is not None or len(local_keys) == 0,
-                        auth_status="ok",
                         updated_at=now,
                     )
-                    if not cursor.joined and local_keys and head.last_seq > 0:
-                        raise SyncManualChoiceRequired(
-                            "Both local library and relay have independent objects; pass --prefer local or --prefer remote"
-                        )
 
             # Defer applying remote writes while active background async operations are running.
-            if head.last_seq > cursor.in_seq and await has_active_async_operations(conn, schema=schema):
+            remote_pending = not cursor.joined or cursor.relay_epoch != head.epoch or head.last_seq > cursor.in_seq
+            if remote_pending and await has_active_async_operations(conn, schema=schema):
                 return SyncExchangeResult(
                     status="deferred",
                     message="Deferred remote apply until active async operations finish",
@@ -1292,40 +1295,36 @@ async def _synchronize_v3_inner(
                 )
 
             # 1. Pull remote changes incrementally (or rebaseline if cursor expired / epoch changed).
-            while cursor.in_seq < head.last_seq or cursor.relay_epoch != head.epoch:
-                pull_page = await client.pull_changes(
-                    after_seq=cursor.in_seq,
-                    limit=batch_max_items,
-                    max_bytes=batch_max_bytes,
-                    epoch=cursor.relay_epoch,
-                )
-                if pull_page.reset_required or (cursor.relay_epoch and pull_page.epoch != cursor.relay_epoch):
-                    p_cnt, c_cnt, dl_blobs, w_cnt, new_seq = await _apply_rebaseline(
+            while not cursor.joined or cursor.relay_epoch != head.epoch or cursor.in_seq < head.last_seq:
+                pull_page = None
+                if cursor.joined and cursor.relay_epoch == head.epoch:
+                    pull_page = await client.pull_changes(
+                        after_seq=cursor.in_seq,
+                        limit=batch_max_items,
+                        max_bytes=batch_max_bytes,
+                        epoch=cursor.relay_epoch,
+                    )
+                if pull_page is None or pull_page.reset_required or pull_page.epoch != cursor.relay_epoch:
+                    # Joining uses the current snapshot so historical edits cannot override the first merge.
+                    baseline = await _apply_rebaseline(
                         conn,
                         client,
+                        cursor=cursor,
                         schema=schema,
                         device_id=identity.device_id,
-                        auto_resolve=auto_side,
+                        auto_resolve=auto_side if cursor.joined or prefer is not None else "remote",
                         automatic=automatic,
                         prefer=prefer,
                         batch_max_items=batch_max_items,
                         file_storage=file_storage,
                     )
-                    pulled_count += p_cnt
-                    conflicts_created += c_cnt
-                    blobs_downloaded += dl_blobs
-                    db_writes += w_cnt
-                    cursor = cursor.model_copy(
-                        update={
-                            "relay_epoch": pull_page.epoch,
-                            "in_seq": new_seq,
-                            "joined": True,
-                            "updated_at": datetime.now(timezone.utc),
-                        }
-                    )
-                    await upsert_sync_cursor(conn, cursor, schema=schema)
+                    pulled_count += baseline.pulled
+                    conflicts_created += baseline.conflicts
+                    blobs_downloaded += baseline.blobs_downloaded
+                    db_writes += baseline.writes
+                    cursor = baseline.cursor
                     head = await client.head_status()
-                    break
+                    continue
 
                 if not pull_page.changes:
                     cursor = cursor.model_copy(
@@ -1341,11 +1340,13 @@ async def _synchronize_v3_inner(
                         break
                     continue
 
+                # Use the latest event per object before ordering dependencies within the page.
+                latest = {(item.object_type, item.bank_id, item.object_id): item for item in pull_page.changes}
+                ordered = order_changes_for_apply(list(latest.values()))
                 blobs, dl_blobs = await _ensure_blobs_for_items(
-                    conn, client, pull_page.changes, schema=schema, file_storage=file_storage
+                    conn, client, ordered, schema=schema, file_storage=file_storage
                 )
                 blobs_downloaded += dl_blobs
-                ordered = order_changes_for_apply(pull_page.changes)
 
                 async with conn.transaction():
                     await mark_sync_applying(conn)
@@ -1358,7 +1359,7 @@ async def _synchronize_v3_inner(
                     for item in ordered:
                         if is_retired_sync_object_type(item.object_type):
                             continue
-                        w_cnt, c_cnt = await _apply_incoming_item(
+                        applied = await _apply_incoming_item(
                             conn,
                             item,
                             schema=schema,
@@ -1370,10 +1371,10 @@ async def _synchronize_v3_inner(
                             file_storage=file_storage,
                             preserve_unit_ids=surviving_unit_ids,
                         )
-                        db_writes += w_cnt
-                        conflicts_created += c_cnt
+                        db_writes += applied.writes
+                        conflicts_created += applied.conflicts
                         pulled_count += 1
-                        if w_cnt and item.object_type in _ENTITY_INDEX_OBJECT_TYPES:
+                        if applied.writes and item.object_type in _ENTITY_INDEX_OBJECT_TYPES:
                             entity_banks.add(item.bank_id)
                     await _rebuild_entity_indexes(conn, schema=schema, bank_ids=entity_banks)
                     cursor = cursor.model_copy(
@@ -1427,14 +1428,22 @@ async def _synchronize_v3_inner(
                         )
                     chash = compute_content_hash(payload, deleted=st.deleted)
                     serialized_size = len(json.dumps(payload, default=str).encode("utf-8")) if payload else 64
+                    op = entry.op
+                    base_relay_version = st.base_relay_version
+                    if st.deleted:
+                        op = "delete"
+                    elif st.last_synced_hash == "deleted":
+                        # Edits made after a restore keep its intent until the relay confirms it.
+                        op = "restore"
+                        base_relay_version = 0
                     wire = {
                         "client_seq": st.last_seq,
                         "object_type": entry.object_type,
                         "bank_id": entry.bank_id,
                         "object_id": entry.object_id,
-                        "op": "delete" if st.deleted else entry.op,
+                        "op": op,
                         "local_version": st.version,
-                        "base_relay_version": st.base_relay_version,
+                        "base_relay_version": base_relay_version,
                         "content_hash": chash,
                         "payload": payload if not st.deleted else None,
                     }
@@ -1488,7 +1497,9 @@ async def _synchronize_v3_inner(
 
                         wire_items = [w for _, w in batch]
                         seq_span = ":".join(str(w["client_seq"]) for w in wire_items)
-                        batch_id = hashlib.sha256(f"{identity.device_id}:{seq_span}".encode()).hexdigest()[:32]
+                        # After a newer pull, a cached acceptance may describe an object since deleted.
+                        batch_key = f"{identity.device_id}:{cursor.relay_epoch}:{cursor.in_seq}:{seq_span}"
+                        batch_id = hashlib.sha256(batch_key.encode()).hexdigest()[:32]
                         push_res = await client.push_changes(
                             device_id=identity.device_id,
                             client_batch_id=batch_id,
@@ -1503,7 +1514,8 @@ async def _synchronize_v3_inner(
                                     object_type=acc.object_type,
                                     bank_id=acc.bank_id,
                                     object_id=acc.object_id,
-                                    relay_version=acc.relay_version,
+                                    relay_version=0 if acc.deleted else acc.relay_version,
+                                    relay_seq=acc.seq,
                                     content_hash=acc.content_hash,
                                     deleted=acc.deleted,
                                     payload=None,
@@ -1518,7 +1530,7 @@ async def _synchronize_v3_inner(
                             entity_banks = set()
                             for conf in push_res.conflicts:
                                 remote_equiv = RelayChangeItem(
-                                    seq=conf.relay_seq,
+                                    seq=conf.relay_seq or push_res.last_seq,
                                     object_type=conf.object_type,
                                     bank_id=conf.bank_id,
                                     object_id=conf.object_id,
@@ -1533,7 +1545,7 @@ async def _synchronize_v3_inner(
                                     conn, client, [remote_equiv], schema=schema, file_storage=file_storage
                                 )
                                 blobs_downloaded += dl_b
-                                w_c, c_c = await _apply_incoming_item(
+                                applied = await _apply_incoming_item(
                                     conn,
                                     remote_equiv,
                                     schema=schema,
@@ -1544,18 +1556,17 @@ async def _synchronize_v3_inner(
                                     blobs=blobs,
                                     file_storage=file_storage,
                                 )
-                                db_writes += w_c
-                                conflicts_created += c_c
-                                if w_c and remote_equiv.object_type in _ENTITY_INDEX_OBJECT_TYPES:
+                                db_writes += applied.writes
+                                conflicts_created += applied.conflicts
+                                if applied.writes and remote_equiv.object_type in _ENTITY_INDEX_OBJECT_TYPES:
                                     entity_banks.add(remote_equiv.bank_id)
                             await _rebuild_entity_indexes(conn, schema=schema, bank_ids=entity_banks)
 
-                            # Advance in_seq only if no concurrent foreign edits sit below last_seq.
-                            next_in_seq = (
-                                push_res.last_seq
-                                if push_res.last_seq == cursor.in_seq + len(push_res.accepted)
-                                else cursor.in_seq
-                            )
+                            # Idempotent accepts can refer to old events and cannot fill a gap.
+                            next_in_seq = cursor.in_seq
+                            for seq in sorted({accepted.seq for accepted in push_res.accepted}):
+                                if seq == next_in_seq + 1:
+                                    next_in_seq = seq
                             cursor = await upsert_sync_cursor(
                                 conn,
                                 cursor.model_copy(
@@ -1599,7 +1610,7 @@ async def _synchronize_v3_inner(
             return SyncExchangeResult(
                 status="synced" if (initializing or pushed_count or pulled_count or conflicts_created) else "idle",
                 message=(
-                    f"Synchronized: pushed {pushed_count}, pulled {pulled_count}, conflicts {conflicts_created}"
+                    f"Synchronized: pushed {pushed_count}, pulled {pulled_count}"
                     if (pushed_count or pulled_count or conflicts_created)
                     else "Already synchronized"
                 ),
@@ -1629,6 +1640,7 @@ async def _apply_rebaseline(
     conn: Any,
     client: RelayV3Client,
     *,
+    cursor: SyncCursorRecord,
     schema: str,
     device_id: str,
     auto_resolve: ConflictSide | None,
@@ -1636,21 +1648,19 @@ async def _apply_rebaseline(
     prefer: ConflictSide | None,
     batch_max_items: int,
     file_storage: FileStorage | None,
-) -> tuple[int, int, int, int, int]:
+) -> BaselineResult:
     """Rebuild checkpoint cleanly from ``GET /v3/baseline`` when cursor expires or epoch changes."""
     all_items: list[RelayChangeItem] = []
     offset = 0
     last_seq = 0
     epoch = None
     authoritative = False
-    compacted = False
     while True:
         page = await client.pull_baseline(offset=offset, limit=batch_max_items, epoch=epoch, last_seq=last_seq)
         if epoch is not None and (page.epoch != epoch or page.last_seq != last_seq):
             raise SyncError("Relay baseline changed while downloading. Retry from the first page")
         all_items.extend(page.items)
         authoritative = page.authoritative
-        compacted = page.compacted
         epoch = page.epoch
         last_seq = page.last_seq
         offset += len(page.items)
@@ -1664,15 +1674,12 @@ async def _apply_rebaseline(
     writes = 0
     async with conn.transaction():
         await mark_sync_applying(conn)
-        if authoritative:
+        if cursor.relay_epoch != epoch:
+            state_table = fq_table_explicit("sync_object_state", schema)
+            await conn.execute(f"UPDATE {state_table} SET last_relay_seq = 0 WHERE last_relay_seq <> 0")
+        if authoritative and cursor.joined:
             present = {(item.object_type, item.bank_id, item.object_id) for item in all_items}
-            # Before retirement, unsent creations remain independent of the
-            # baseline. Afterwards an absent creation may be a lost upload
-            # acknowledgement, so preserve its payload through conflict capture.
-            # After tombstone retirement, base=0 can also mean an upload whose
-            # acknowledgement was lost. Capture a conflict instead of silently
-            # treating the old identity as a never-published creation.
-            known_objects = await list_known_relay_objects(conn, schema=schema, include_unsent=compacted)
+            known_objects = await list_known_relay_objects(conn, schema=schema)
             missing_banks = {
                 known.bank_id
                 for known in known_objects
@@ -1683,7 +1690,7 @@ async def _apply_rebaseline(
                 for item in all_items
                 if item.object_type == "bank" and (item.deleted or item.op == "delete")
             )
-            unsent_children = await prepare_rebaseline_bank_conflicts(conn, sorted(missing_banks), schema=schema)
+            unsent_children = await prepare_bank_delete_conflicts(conn, sorted(missing_banks), schema=schema)
             candidates = {
                 (known.object_type, known.bank_id, known.object_id): known
                 for known in [*known_objects, *unsent_children]
@@ -1713,7 +1720,7 @@ async def _apply_rebaseline(
         for item in ordered:
             if is_retired_sync_object_type(item.object_type):
                 continue
-            w_c, c_c = await _apply_incoming_item(
+            applied = await _apply_incoming_item(
                 conn,
                 item,
                 schema=schema,
@@ -1724,14 +1731,29 @@ async def _apply_rebaseline(
                 blobs=blobs,
                 file_storage=file_storage,
                 preserve_unit_ids=preserved_units,
+                from_baseline=True,
             )
-            writes += w_c
-            conflicts += c_c
+            writes += applied.writes
+            conflicts += applied.conflicts
             pulled += 1
-            if w_c and item.object_type in _ENTITY_INDEX_OBJECT_TYPES:
+            if applied.writes and item.object_type in _ENTITY_INDEX_OBJECT_TYPES:
                 entity_banks.add(item.bank_id)
         await _rebuild_entity_indexes(conn, schema=schema, bank_ids=entity_banks)
-    return pulled, conflicts, dl_blobs, writes, last_seq
+        cursor = await upsert_sync_cursor(
+            conn,
+            cursor.model_copy(
+                update={
+                    "relay_epoch": epoch,
+                    "in_seq": last_seq,
+                    "joined": True,
+                    "auth_status": "ok",
+                    "last_error": None,
+                    "updated_at": datetime.now(timezone.utc),
+                }
+            ),
+            schema=schema,
+        )
+    return BaselineResult(cursor=cursor, pulled=pulled, conflicts=conflicts, blobs_downloaded=dl_blobs, writes=writes)
 
 
 async def restore_sync_conflict_object(

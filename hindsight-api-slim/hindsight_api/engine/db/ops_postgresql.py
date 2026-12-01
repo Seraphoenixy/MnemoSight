@@ -1183,6 +1183,8 @@ class PostgreSQLOps(DataAccessOps):
         budget: int,
         per_entity_limit: int,
         window: UpdatedWindow,
+        *,
+        include_entities: bool = True,
     ) -> LinkExpansionRows:
         # Array ops on source_memory_ids: unnest, a per-source @> GIN probe, COUNT(DISTINCT).
         #
@@ -1244,9 +1246,9 @@ class PostgreSQLOps(DataAccessOps):
         # Every predicate, score expression, ordering, limit, and the window bind
         # positions are exactly the two previous statements', now sharing one
         # snapshot. The caller splits the unioned rows by `source`.
-        all_rows = await conn.fetch(
+        entity_ctes = (
             f"""
-            WITH seed_sources AS (
+            seed_sources AS (
                 SELECT DISTINCT unnest(source_memory_ids) AS source_id
                 FROM {mu_table}
                 WHERE id = ANY($1::uuid[])
@@ -1311,6 +1313,14 @@ class PostgreSQLOps(DataAccessOps):
                 ORDER BY sc.score DESC
                 LIMIT $2
             ),
+        """
+            if include_entities
+            else ""
+        )
+        entity_results = "SELECT * FROM observation_entity_expanded UNION ALL" if include_entities else ""
+        all_rows = await conn.fetch(
+            f"""
+            WITH {entity_ctes}
             -- Exact v0.5.6 query shape: GROUP BY + MAX(weight) for semantic,
             -- DISTINCT ON for causal, hardcoded to fact_type='observation'.
             semantic_expanded AS (
@@ -1349,8 +1359,7 @@ class PostgreSQLOps(DataAccessOps):
                   {window.clause("mu")}
                 ORDER BY mu.id, ml.weight DESC LIMIT $2
             )
-            SELECT * FROM observation_entity_expanded
-            UNION ALL
+            {entity_results}
             SELECT * FROM semantic_expanded
             UNION ALL
             SELECT * FROM causal_expanded

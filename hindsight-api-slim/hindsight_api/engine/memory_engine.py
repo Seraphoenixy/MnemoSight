@@ -3006,10 +3006,16 @@ def _assemble_graph_data(
             seen_edges.add(edge_key)
             added += 1
             color, line_style = _GRAPH_LINK_STYLE.get(link_type, ("#999999", "solid"))
+            edge_id = f"{from_id}-{to_id}-{link_type}"
+            # One pair can share several entities. The entity name is part of the
+            # identity of those edges, so leaving it out makes the graph payload
+            # carry duplicate edge ids that renderers may collapse or overwrite.
+            if entity_name:
+                edge_id = f"{edge_id}-{entity_name}"
             edges.append(
                 {
                     "data": {
-                        "id": f"{from_id}-{to_id}-{link_type}",
+                        "id": edge_id,
                         "source": from_id,
                         "target": to_id,
                         "linkType": link_type,

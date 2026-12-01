@@ -4,11 +4,11 @@ Multi-device synchronization for local Hindsight PostgreSQL replicas using `hind
 
 ## Overview
 
-Each device runs an independent local PostgreSQL database and remains completely usable offline. Changes are tracked inside each PostgreSQL write transaction (`sync_object_state` and `sync_change_log`) and synchronized incrementally through a standalone Linux Go relay (`hindsight-sync-server`).
+Each device runs a local PostgreSQL database. Changes are tracked inside each PostgreSQL write transaction (`sync_object_state` and `sync_change_log`) and synchronized through the Linux Go relay (`hindsight-sync-server`). The relay provides the authoritative version of each synchronized object.
 
 - **Protocol v3 (Object-Level Sync)**: Synchronizes individual objects (`working_rule`, `bank`, `directive`, `document` with chunks/facts/entities/causal links, `memory_unit`, `observation`, `mental_model`, `knowledge_page`, `kb_document`, `webhook`) plus content-addressed attachments (`v3/blobs/<sha256>`).
-- **Causal Merge & Immediate Deletion**: Disjoint edits on different objects merge automatically across replicas. A client `op='delete'` removes the object from the relay immediately; the append-only change log remains the deletion receipt, and an authoritative protocol-2 baseline represents the object's absence. Explicit restores generate new causal versions (`op='restore'`).
-- **Per-Object Conflict Audit & Restore**: Concurrent conflicting edits to the same object keep the configured winner (default `remote` when `HINDSIGHT_SYNC_AUTO_RESOLVE=true`) while persisting the full local/remote snapshots and origin device IDs into `sync_conflicts` BEFORE applying the change. Both CLI and Control Plane allow line/JSON comparison, confirmation with notes, and optimistic-locked object restoration (`--expected-version`).
+- **Object Reconciliation**. Independent objects merge automatically. The client tracks the latest confirmed relay sequence per object to ignore replayed events. A deletion removes the object payload immediately and retains the identity digest and deletion sequence. Explicit restores create a new object version (`op='restore'`).
+- **Version Recovery**. When concurrent writes differ, the default policy applies the remote version and retains both snapshots in the local recovery journal before replacing the local payload. The Control Plane shows progress and failures. The CLI provides comparison and restoration with optimistic version checking (`--expected-version`).
 - **Rebuildable vs Synced Data**: Canonical documents, facts, entities, causal links, observations, mental models, working rules, directives, pages, webhooks, and KB documents/passages are synced transactionally; `bank_stats_cache`, FTS vectors, and per-bank vector indexes remain derived/local.
 
 ## 历史保留与空间回收
@@ -27,7 +27,7 @@ Each device runs an independent local PostgreSQL database and remains completely
 
 对象状态保存在 `v3/objects/<key-hash>.json`，普通提交的恢复日志只包含变更对象。启动时会导入旧 `objects.json`，持久化完成标记后移除旧文件；中断的迁移和提交可在下次访问时继续。维护替换日志与对象删除共用提交恢复流程。基线分页固定在首个请求取得的状态，最多缓存两个基线，空闲五分钟后过期。
 
-客户端提交永久删除时，中继立即删除对应对象记录，并在 `changes.jsonl` 保留删除事件；删除事件是唯一的删除凭证，不写入对象墓碑。中继启动和周期维护会立即清理旧版本遗留的 `Deleted` 对象，并按删除事件把 `baseline_protocol` 切到 2。协议 2 基线具有缺席删除语义：缺席删除只涉及之前有共同中继版本的对象，未上传的新对象保留；基线压缩后，缺席的待上传创建会先进入 `sync_conflicts`，再按 local/remote 策略处理。此时无法仅凭本地零版本区分“从未上传”和“上传成功但确认丢失”，因此载荷须先保存到冲突记录。库级删除也会先捕获未上传子对象的载荷。基线保留的独立记忆不会随来源文档的缺席删除而被级联清除。
+客户端提交永久删除时，中继立即移除对象记录，并在 `changes.jsonl` 写入删除事件。日志压缩后，中继仍在状态文件中保留对象标识摘要和删除序号。更新中继时，仍在日志中的旧删除事件会补入该索引。待上传的新对象在重建基线时继续排队。已确认同步的对象若在权威基线中缺席，则按删除处理。对于创建成功但回执丢失的对象，重试上传时由中继凭删除序号识别已删除的标识。库级删除会先保存受级联删除影响的待上传子对象。基线保留的独立记忆不会随来源文档的缺席删除被级联清除。
 
 客户端通过 `X-Hindsight-Baseline-Protocol: 2` 声明支持。首次永久删除把中继切到协议 2 后，旧客户端的基线与推送请求返回 HTTP 426，需升级客户端。部署时应先更新所有客户端，再更新中继。旧游标若落在保留窗口之前，会收到 `reset_required` 并改用基线；不要直接截断日志。
 
@@ -60,7 +60,7 @@ Set on each Hindsight API / daemon process:
 
 When auto-sync is disabled, both timer and focus checks are suspended. Manual sync remains available. A rejected credential suspends automatic requests until the local credential changes or a manual retry succeeds. A rate-limited relay can delay the next request with `Retry-After`.
 
-When joining a second replica that already holds independent data alongside a populated relay, automatic sync pauses in `needs_prefer` until an operator chooses `hindsight-admin sync --prefer local|remote <url> --state-dir <dir>` (or confirms in Control Plane `/local` -> **Sync**).
+When a replica first joins a populated relay, it downloads the current baseline and uploads independent local objects. For a matching ID with different content, the default join keeps the current remote version. An explicit `--prefer local` remains available for operator-directed recovery.
 
 ## Per-Device Credentials & Revocation
 
@@ -100,17 +100,14 @@ hindsight-admin sync-device rotate https://sync.example.com dev-xxxx --state-dir
 hindsight-admin sync-device revoke https://sync.example.com dev-xxxx
 ```
 
-## Conflict Review & Restore
+## Recovering a Sync Version
 
 ```bash
-# List pending and historical object conflicts (plus legacy snapshot conflicts)
+# List recoverable versions and legacy snapshot records
 hindsight-admin sync-conflicts --state-dir ~/.local/share/hindsight-sync-a
 
 # Inspect side-by-side metadata and unified JSON diff
 hindsight-admin sync-conflicts --show <conflict-id> --diff
-
-# Confirm review with audit note
-hindsight-admin sync-conflicts --confirm <conflict-id> --note "Verified merged version"
 
 # Restore local or remote payload with optimistic version check (prevents overwriting newer edits)
 hindsight-admin sync-conflicts --restore <conflict-id> --side local --expected-version <cur_ver> --note "Keep local edit"

@@ -26,6 +26,8 @@ from hindsight_api.engine.cross_encoder import CrossEncoderModel
 from hindsight_api.engine.db_utils import acquire_with_retry
 from hindsight_api.engine.embeddings import Embeddings
 from hindsight_api.engine.query_analyzer import DateparserQueryAnalyzer
+from hindsight_api.engine.sync_journal import compute_content_hash
+from hindsight_api.engine.sync_objects_codec import apply_object_payload, working_rule_record_to_payload
 from hindsight_api.engine.sync_scheduler import SyncScheduler
 from hindsight_api.engine.sync_service import (
     RelayV3Client,
@@ -119,6 +121,7 @@ class _MockRelayV3Server:
     authoritative: bool = False
     compacted: bool = False
     objects: dict[tuple[str, str, str], dict[str, Any]] = field(default_factory=dict)
+    retired: dict[tuple[str, str, str], int] = field(default_factory=dict)
     changes: list[dict[str, Any]] = field(default_factory=list)
     blobs: dict[str, bytes] = field(default_factory=dict)
     committed_batches: dict[str, dict[str, Any]] = field(default_factory=dict)
@@ -161,6 +164,7 @@ class _MockRelayV3Server:
         for it in items:
             key = (it["object_type"], it.get("bank_id", ""), it["object_id"])
             existing = self.objects.get(key)
+            retired_seq = self.retired.get(key, 0)
             is_del = it["op"] == "delete"
             if existing is not None:
                 if existing["deleted"] == is_del and existing["content_hash"] == it["content_hash"]:
@@ -196,7 +200,7 @@ class _MockRelayV3Server:
                         }
                     )
                     continue
-            elif it.get("base_relay_version", 0) != 0:
+            elif it.get("base_relay_version", 0) != 0 or (retired_seq and it["op"] != "restore"):
                 conflicts.append(
                     {
                         "client_seq": it["client_seq"],
@@ -211,14 +215,14 @@ class _MockRelayV3Server:
                         "relay_deleted": True,
                         "relay_payload": None,
                         "relay_device_id": "",
-                        "relay_seq": 0,
+                        "relay_seq": retired_seq,
                     }
                 )
                 continue
 
             self.last_seq += 1
             self.relay_version += 1
-            next_obj_ver = 1 if existing is None else existing["relay_version"] + 1
+            next_obj_ver = retired_seq + 1 if existing is None else existing["relay_version"] + 1
             rec = {
                 "seq": self.last_seq,
                 "object_type": key[0],
@@ -233,7 +237,12 @@ class _MockRelayV3Server:
                 "origin_device_id": origin,
                 "updated_at": "2026-11-25T12:00:00Z",
             }
-            self.objects[key] = rec
+            if is_del:
+                self.objects.pop(key, None)
+                self.retired[key] = self.last_seq
+            else:
+                self.objects[key] = rec
+                self.retired.pop(key, None)
             self.changes.append(rec)
             accepted.append(
                 {
@@ -858,12 +867,27 @@ async def test_dual_replica_disjoint_merge_tombstones_conflicts_and_revocation(
         )
         assert ok_res.auth_status == "ok"
 
-        # 8. Initial auto-join guard when BOTH unjoined DB and relay contain independent data.
+        # 8. Automatic first join merges independent objects and adopts the relay value on an ID match.
         mem_c, schema_c = await _create_replica(pg0_db_url)
         try:
             rc_c = RequestContext()
             rules_c = WorkingRulesService(mem_c)
             await rules_c.mutate_working_rule(action="add", content="Unjoined local C rule", request_context=rc_c)
+            matching_rule = next(
+                rule
+                for rule in (await rules_a.list_working_rules(request_context=rc_a)).items
+                if rule.content == "Never commit secrets (B)"
+            )
+            payload = working_rule_record_to_payload(matching_rule)
+            async with acquire_with_retry(await mem_c._get_backend()) as conn_c:
+                await apply_object_payload(
+                    conn_c,
+                    object_type="working_rule",
+                    bank_id="",
+                    object_id=matching_rule.id,
+                    payload={**payload, "content": "Independent edit on C"},
+                    schema=schema_c,
+                )
             c_auto = await synchronize_v3(
                 database_url=pg0_db_url,
                 schema=schema_c,
@@ -872,7 +896,15 @@ async def test_dual_replica_disjoint_merge_tombstones_conflicts_and_revocation(
                 state_dir=tmp_path / "state_c",
                 automatic=True,
             )
-            assert c_auto.status == "needs_prefer"
+            assert c_auto.status == "synced" and c_auto.conflicts_created == 1
+            joined_rules = {item.content for item in (await rules_c.list_working_rules(request_context=rc_c)).items}
+            assert {"Unjoined local C rule", "Never commit secrets (B)"} <= joined_rules
+            assert "Independent edit on C" not in joined_rules
+            assert any(
+                item["payload"]["content"] == "Unjoined local C rule"
+                for key, item in relay_state.objects.items()
+                if key[0] == "working_rule"
+            )
         finally:
             await mem_c.close()
 
@@ -1426,6 +1458,102 @@ async def test_retired_audit_log_objects_ignored_on_pull_and_rebaseline(pg0_db_u
 
 
 @pytest.mark.asyncio
+async def test_acknowledged_relay_events_do_not_replace_a_pending_edit(pg0_db_url: str, relay_server, tmp_path: Path):
+    relay_url, token, relay = relay_server
+    memory, schema = await _create_replica(pg0_db_url)
+    rules = WorkingRulesService(memory)
+    context = RequestContext()
+    try:
+        rule = (await rules.mutate_working_rule(action="add", content="confirmed value", request_context=context)).rule
+        assert rule is not None
+        payload = working_rule_record_to_payload(rule)
+        previous = {**payload, "content": "earlier value"}
+        wire = {
+            "object_type": "working_rule",
+            "object_id": rule.id,
+            "client_seq": 1,
+            "local_version": 1,
+            "op": "upsert",
+        }
+        assert relay._apply_items(
+            "another-device", [{**wire, "payload": previous, "content_hash": compute_content_hash(previous)}]
+        )[0]
+        assert relay._apply_items(
+            "another-device",
+            [{**wire, "base_relay_version": 1, "payload": payload, "content_hash": compute_content_hash(payload)}],
+        )[0]
+        relay.initialized = True
+        relay.authoritative = True
+        state_dir = tmp_path / "replayed-events"
+        joined = await synchronize_v3(
+            database_url=pg0_db_url, schema=schema, relay_url=relay_url, token=token, state_dir=state_dir
+        )
+        assert joined.conflicts_created == 0 and joined.in_seq == 2
+        async with acquire_with_retry(await memory._get_backend()) as conn:
+            # The global cursor can lag an object acknowledgement after a concurrent push.
+            await conn.execute(f'UPDATE "{schema}".sync_cursors SET in_seq = 0')
+        await rules.mutate_working_rule(
+            action="replace", old_text="confirmed value", content="pending local edit", request_context=context
+        )
+        synced = await synchronize_v3(
+            database_url=pg0_db_url, schema=schema, relay_url=relay_url, token=token, state_dir=state_dir
+        )
+        assert synced.conflicts_created == 0 and synced.pushed_count == 1
+        assert relay.objects[("working_rule", "", rule.id)]["payload"]["content"] == "pending local edit"
+
+        async with acquire_with_retry(await memory._get_backend()) as conn:
+            # The sequence migration causes the next sync to refresh the baseline.
+            await conn.execute(f"UPDATE \"{schema}\".sync_cursors SET relay_epoch = ''")
+        await rules.mutate_working_rule(
+            action="replace",
+            old_text="pending local edit",
+            content="edit awaiting upload after upgrade",
+            request_context=context,
+        )
+        upgraded = await synchronize_v3(
+            database_url=pg0_db_url, schema=schema, relay_url=relay_url, token=token, state_dir=state_dir
+        )
+        assert upgraded.conflicts_created == 0 and upgraded.pushed_count == 1
+        assert (
+            relay.objects[("working_rule", "", rule.id)]["payload"]["content"] == "edit awaiting upload after upgrade"
+        )
+
+        current = relay.objects[("working_rule", "", rule.id)]
+        deletion, _, _ = relay._apply_items(
+            "another-device",
+            [{**wire, "op": "delete", "base_relay_version": current["relay_version"], "content_hash": "deleted"}],
+        )
+        assert deletion
+        await synchronize_v3(
+            database_url=pg0_db_url, schema=schema, relay_url=relay_url, token=token, state_dir=state_dir
+        )
+        async with acquire_with_retry(await memory._get_backend()) as conn:
+            await apply_object_payload(
+                conn, object_type="working_rule", bank_id="", object_id=rule.id, payload=payload, schema=schema
+            )
+            # Before per-object relay sequences, a confirmed delete kept its object version.
+            await conn.execute(
+                f'UPDATE "{schema}".sync_object_state SET base_relay_version = $1 '
+                "WHERE object_type = 'working_rule' AND bank_id = '' AND object_id = $2",
+                deletion[0]["relay_version"],
+                rule.id,
+            )
+            await conn.execute(f"UPDATE \"{schema}\".sync_cursors SET relay_epoch = ''")
+        restored = await synchronize_v3(
+            database_url=pg0_db_url, schema=schema, relay_url=relay_url, token=token, state_dir=state_dir
+        )
+        assert restored.conflicts_created == 0 and restored.pushed_count == 1
+        assert relay.objects[("working_rule", "", rule.id)]["payload"]["content"] == "confirmed value"
+    finally:
+        await memory.close()
+        conn = await asyncpg.connect(pg0_db_url)
+        try:
+            await conn.execute(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE')
+        finally:
+            await conn.close()
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("resolution", ["local", "remote"])
 async def test_compacted_authoritative_baseline_deletes_missing_synced_objects(
     pg0_db_url: str, relay_server, tmp_path: Path, resolution: str
@@ -1449,8 +1577,31 @@ async def test_compacted_authoritative_baseline_deletes_missing_synced_objects(
             action="replace", old_text="common base", content="offline edit", request_context=context
         )
         relay.objects.pop(("working_rule", "", dirty.id))
-        # A creation without a relay acknowledgement retains its conflict payload.
-        await rules.mutate_working_rule(action="add", content="unsent creation", request_context=context)
+        unsent = (
+            await rules.mutate_working_rule(action="add", content="unsent creation", request_context=context)
+        ).rule
+        assert unsent is not None
+        submitted = (
+            await rules.mutate_working_rule(
+                action="add", content="submitted without acknowledgement", request_context=context
+            )
+        ).rule
+        assert submitted is not None
+        payload = working_rule_record_to_payload(submitted)
+        wire = {
+            "object_type": "working_rule",
+            "object_id": submitted.id,
+            "client_seq": 1,
+            "local_version": 1,
+            "op": "upsert",
+            "base_relay_version": 0,
+            "content_hash": compute_content_hash(payload),
+            "payload": payload,
+        }
+        assert relay._apply_items("device-with-lost-ack", [wire])[0]
+        assert relay._apply_items(
+            "other-device", [{**wire, "op": "delete", "base_relay_version": 1, "content_hash": "deleted"}]
+        )[0]
         relay.objects.pop(("working_rule", "", rule.id))
         relay.changes.clear()
         relay.epoch = "compacted-authoritative-epoch"
@@ -1466,16 +1617,26 @@ async def test_compacted_authoritative_baseline_deletes_missing_synced_objects(
         )
         assert result.status == "synced"
         remaining = await rules.list_working_rules(request_context=context)
-        expected = {"unsent creation", "offline edit"} if resolution == "local" else set()
+        expected = {"unsent creation"}
+        if resolution == "local":
+            # The push result queues an explicit restore for the next cycle.
+            expected.update({"offline edit", "submitted without acknowledgement"})
         assert {item.content for item in remaining.items} == expected
         assert result.conflicts_created == 2
         async with acquire_with_retry(await memory._get_backend()) as conn:
             snapshots = await conn.fetch(
                 f'SELECT local_payload FROM "{schema}".sync_conflicts WHERE object_type=$1', "working_rule"
             )
-            assert any("unsent creation" in str(row["local_payload"]) for row in snapshots)
+            assert not any("unsent creation" in str(row["local_payload"]) for row in snapshots)
+            assert any("submitted without acknowledgement" in str(row["local_payload"]) for row in snapshots)
             assert any("offline edit" in str(row["local_payload"]) for row in snapshots)
         assert ("working_rule", "", rule.id) not in relay.objects
+        assert ("working_rule", "", unsent.id) in relay.objects
+        if resolution == "local":
+            await synchronize_v3(
+                database_url=pg0_db_url, schema=schema, relay_url=relay_url, token=token, state_dir=state_dir
+            )
+        assert (("working_rule", "", submitted.id) in relay.objects) == (resolution == "local")
     finally:
         await memory.close()
         conn = await asyncpg.connect(pg0_db_url)
@@ -1487,8 +1648,9 @@ async def test_compacted_authoritative_baseline_deletes_missing_synced_objects(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("resolution", ["local", "remote"])
-async def test_compacted_bank_preserves_or_archives_unsent_child_payloads(
-    pg0_db_url: str, relay_server, tmp_path: Path, resolution: str
+@pytest.mark.parametrize("reset_cursor", [True, False], ids=["baseline", "incremental"])
+async def test_bank_deletion_preserves_or_archives_unsent_child_payloads(
+    pg0_db_url: str, relay_server, tmp_path: Path, resolution: str, reset_cursor: bool
 ):
     relay_url, token, relay = relay_server
     memory, schema = await _create_replica(pg0_db_url)
@@ -1507,11 +1669,27 @@ async def test_compacted_bank_preserves_or_archives_unsent_child_payloads(
             contents=[{"content": "new offline body", "document_id": "offline-child"}],
             request_context=context,
         )
-        relay.objects = {key: value for key, value in relay.objects.items() if key[1] != bank_id}
-        relay.changes.clear()
-        relay.epoch = "compacted-bank-epoch"
-        relay.authoritative = True
-        relay.compacted = True
+        if reset_cursor:
+            relay.objects = {key: value for key, value in relay.objects.items() if key[1] != bank_id}
+            relay.changes.clear()
+            relay.epoch = "compacted-bank-epoch"
+            relay.authoritative = True
+            relay.compacted = True
+        else:
+            record = relay.objects[("bank", bank_id, bank_id)]
+            accepted, _, _ = relay._apply_items(
+                "other-device",
+                [
+                    {
+                        **record,
+                        "client_seq": 1,
+                        "op": "delete",
+                        "base_relay_version": record["relay_version"],
+                        "content_hash": "deleted",
+                    }
+                ],
+            )
+            assert accepted
         result = await synchronize_v3(
             prefer=resolution,
             database_url=pg0_db_url,

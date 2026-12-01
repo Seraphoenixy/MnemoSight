@@ -37,6 +37,7 @@ type v3State struct {
 	CommittedBatches map[string]string `json:"committed_batches,omitempty"`
 	MinSeq           int64             `json:"min_seq,omitempty"`
 	BaselineProtocol int               `json:"baseline_protocol,omitempty"`
+	RetiredObjects   map[string]int64  `json:"retired_objects"`
 }
 
 type v3ObjectRecord struct {
@@ -179,7 +180,40 @@ func (s *relay) loadV3StateLocked() (*v3State, error) {
 	if st.CommittedBatches == nil {
 		st.CommittedBatches = map[string]string{}
 	}
+	if st.RetiredObjects == nil {
+		if err := s.backfillV3DeletionReceipts(&st); err != nil {
+			return nil, err
+		}
+	}
 	return &st, nil
+}
+
+func (s *relay) backfillV3DeletionReceipts(st *v3State) error {
+	// Retained events provide deletion evidence for relays upgraded in place.
+	st.RetiredObjects = make(map[string]int64)
+	f, err := os.Open(s.v3ChangesPath())
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	scanner := bufio.NewScanner(f)
+	scanner.Buffer(make([]byte, 64*1024), maxV3BodyBytes)
+	for scanner.Scan() {
+		var entry v3ChangeLogEntry
+		if err := json.Unmarshal(scanner.Bytes(), &entry); err != nil {
+			return err
+		}
+		key := v3ObjectDigest(v3ObjectKey(entry.ObjectType, entry.BankID, entry.ObjectID))
+		if entry.Deleted {
+			st.RetiredObjects[key] = entry.Seq
+		} else {
+			delete(st.RetiredObjects, key)
+		}
+	}
+	return scanner.Err()
 }
 
 func (s *relay) newV3StateLocked() (*v3State, error) {
@@ -199,6 +233,7 @@ func (s *relay) newV3StateLocked() (*v3State, error) {
 		RelayVersion:     0,
 		LastSeq:          0,
 		CommittedBatches: map[string]string{},
+		RetiredObjects:   map[string]int64{},
 	}, nil
 }
 
@@ -416,6 +451,8 @@ func (s *relay) applyV3PushLocked(
 
 	for _, item := range items {
 		key := v3ObjectKey(item.ObjectType, item.BankID, item.ObjectID)
+		digest := v3ObjectDigest(key)
+		retiredSeq := st.RetiredObjects[digest]
 		existing := objs[key]
 		isDelete := item.Op == "delete"
 		if existing != nil {
@@ -452,8 +489,8 @@ func (s *relay) applyV3PushLocked(
 				})
 				continue
 			}
-		} else if item.BaseRelayVersion != 0 {
-			// Caller expected a version > 0 that doesn't exist.
+		} else if item.BaseRelayVersion != 0 || (retiredSeq > 0 && item.Op != "restore") {
+			// A lost creation acknowledgement still cannot replay a confirmed deletion.
 			conflicts = append(conflicts, v3ConflictItem{
 				ClientSeq:        item.ClientSeq,
 				ObjectType:       item.ObjectType,
@@ -467,7 +504,7 @@ func (s *relay) applyV3PushLocked(
 				RelayDeleted:     true,
 				RelayPayload:     nil,
 				RelayDeviceID:    "",
-				RelaySeq:         0,
+				RelaySeq:         retiredSeq,
 			})
 			continue
 		}
@@ -477,6 +514,9 @@ func (s *relay) applyV3PushLocked(
 		var nextObjVersion int64 = 1
 		if existing != nil {
 			nextObjVersion = existing.RelayVersion + 1
+		} else if retiredSeq > 0 {
+			// A restored object must not accept writes based on its previous incarnation.
+			nextObjVersion = retiredSeq + 1
 		}
 		rec := &v3ObjectRecord{
 			ObjectType:     item.ObjectType,
@@ -493,12 +533,13 @@ func (s *relay) applyV3PushLocked(
 		}
 		if isDelete {
 			rec.Payload = nil
-			// The change-log entry is the deletion receipt. Keeping a Deleted
-			// object record would turn it into a retained tombstone.
+			// Keep only the identity digest and event sequence after history compaction.
 			delete(objs, key)
+			st.RetiredObjects[digest] = rec.Seq
 			st.BaselineProtocol = 2
 		} else {
 			objs[key] = rec
+			delete(st.RetiredObjects, digest)
 		}
 		newLog = append(newLog, v3ChangeLogEntry{
 			Seq:              st.LastSeq,

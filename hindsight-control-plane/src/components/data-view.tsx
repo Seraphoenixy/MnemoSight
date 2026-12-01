@@ -194,6 +194,7 @@ export function DataView({
   const [selectedScope, setSelectedScope] = useState<string[] | null>(null);
   const [currentPage, setCurrentPage] = useState(1);
   const [modalMemoryId, setModalMemoryId] = useState<string | null>(null);
+  const [graphMemoryId, setGraphMemoryId] = useState<string | null>(null);
   // Table view: toggle between live facts (graph-fed) and invalidated facts (archive).
   const [showInvalidated, setShowInvalidated] = useState(false);
   const [invalidatedRows, setInvalidatedRows] = useState<MemoryRow[]>([]);
@@ -419,8 +420,25 @@ export function DataView({
   // Handle node click in graph - show in panel
   const handleGraphNodeClick = useCallback((node: GraphNode) => {
     // Open the memory dialog for the clicked node (same dialog the table/timeline use).
+    setGraphMemoryId(node.id);
     setModalMemoryId(node.id);
   }, []);
+
+  const sharedEntityLinks = useMemo(() => {
+    if (!graphMemoryId || graphMemoryId !== modalMemoryId) return [];
+    const labels = new Map(graph2DData.nodes.map((node) => [node.id, node.label]));
+    return graph2DData.links.flatMap((link) => {
+      if (!link.entities?.length) return [];
+      const neighbor =
+        link.source === graphMemoryId
+          ? link.target
+          : link.target === graphMemoryId
+            ? link.source
+            : null;
+      if (!neighbor) return [];
+      return [{ id: neighbor, label: labels.get(neighbor) ?? neighbor, entities: link.entities }];
+    });
+  }, [graph2DData, graphMemoryId, modalMemoryId]);
 
   // Memoized color functions to prevent graph re-initialization
   // Uses brand colors: primary blue (#0074d9), teal (#009296), amber for entity, purple for causal
@@ -1374,7 +1392,11 @@ export function DataView({
       {/* Memory Detail Modal */}
       <MemoryDetailModal
         memoryId={modalMemoryId}
-        onClose={() => setModalMemoryId(null)}
+        sharedEntityLinks={sharedEntityLinks}
+        onClose={() => {
+          setModalMemoryId(null);
+          setGraphMemoryId(null);
+        }}
         onChanged={() => {
           invalidateGraphCache(currentBank || undefined);
           if (showInvalidated) loadInvalidated();

@@ -1087,6 +1087,7 @@
     "historyTab": "历史"
   },
   "entitiesView": {
+    "showSingleCooccurrences": "显示仅共现一次的关系",
     "viewRelations": "关系",
     "viewList": "列表",
     "loadingEntityGraph": "正在加载实体图...",
@@ -1824,6 +1825,7 @@
     "measuringRate": "正在测量速率…"
   },
   "memoryDetailModal": {
+    "sectionSharedEntityLinks": "共享实体链接",
     "defaultTitle": "记忆详情",
     "typeObservation": "观察",
     "typeWorldFact": "世界事实",
