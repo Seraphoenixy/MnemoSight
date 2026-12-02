@@ -1,10 +1,10 @@
 """
-Single-flight lock for an on-disk OAuth credential store.
+Single-flight lock for an on-disk credential store.
 
-The OAuth-backed providers (Codex, Nous, xai-oauth) refresh a rotating token and
-write it back to a JSON store that other processes read too. The refresh awaits
+The Hindsight Inference decision-model client refreshes a rotating token and
+writes it back to a JSON store that other processes read too. The refresh awaits
 the network, so whatever serialises it is held across ``await`` — which rules out
-the path-keyed ``threading.Lock`` these managers used while the refresh was sync
+the path-keyed ``threading.Lock`` this manager used while the refresh was sync
 (held across ``await``, it would block the loop instead of yielding). Two layers
 replace it:
 

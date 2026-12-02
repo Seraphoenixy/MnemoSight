@@ -565,7 +565,7 @@ class OpenAIEmbeddings(Embeddings):
         return "openai"
 
     def _loop_client(self) -> Any:
-        """This loop's AsyncOpenAI, carrying the current ``api_key`` (a Codex refresh rotates it)."""
+        """This loop's AsyncOpenAI, carrying the currently configured ``api_key``."""
         assert self._clients is not None
         client = self._clients.get()
         if client.api_key != self.api_key:
@@ -745,76 +745,6 @@ class LlamaCppEmbeddings(OpenAIEmbeddings):
                 self.base_url = new_base
                 if self._client is not None:
                     self._client.base_url = new_base
-            return await super().encode(texts)
-
-
-class CodexOAuthEmbeddings(OpenAIEmbeddings):
-    """
-    OpenAI embeddings using the Codex/ChatGPT OAuth token from the Codex
-    ``auth.json`` (``$CODEX_HOME/auth.json``, or ``~/.codex/auth.json`` when unset).
-
-    Codex OAuth is an LLM-provider auth path in Hindsight, but the same bearer token
-    can also authenticate against the standard OpenAI embeddings endpoint. This keeps
-    embeddings on the user's existing Codex subscription/OAuth path without requiring
-    a separate OpenAI/OpenRouter/Gemini/Cohere API key.
-
-    Token refresh is handled automatically: the manager proactively refreshes the
-    access_token before it expires and reactively refreshes on 401 responses from
-    the embeddings API.
-    """
-
-    def __init__(
-        self,
-        model: str = DEFAULT_EMBEDDINGS_OPENAI_MODEL,
-        batch_size: int = 100,
-        dimensions: int | None = None,
-        max_retries: int = 3,
-        query_prefix: str = "",
-        passage_prefix: str = "",
-        retry_policy: RetryPolicy | None = None,
-    ):
-        from .providers.codex_auth import CodexAuthManager
-
-        self._auth_manager = CodexAuthManager.from_file()
-        super().__init__(
-            api_key=self._auth_manager.access_token,
-            model=model,
-            base_url="https://api.openai.com/v1",
-            batch_size=batch_size,
-            dimensions=dimensions,
-            max_retries=max_retries,
-            query_prefix=query_prefix,
-            passage_prefix=passage_prefix,
-            retry_policy=retry_policy,
-        )
-
-    @property
-    def provider_name(self) -> str:
-        return "openai-codex"
-
-    async def encode(self, texts: list[str]) -> list[list[float]]:
-        """Generate embeddings, refreshing the OAuth token if needed.
-
-        Proactively refreshes before the call when the token is near expiry,
-        and reactively refreshes once on a 401 from the OpenAI embeddings API.
-        The per-loop clients pick up a rotated ``api_key`` on their next request.
-        """
-        from openai import AuthenticationError
-
-        # Proactive refresh — cheap when fresh (JWT exp decode + compare).
-        await self._auth_manager.ensure_fresh_token()
-        self.api_key = self._auth_manager.access_token
-
-        try:
-            return await super().encode(texts)
-        except AuthenticationError:
-            # Reactive refresh — token was valid by the JWT clock but the
-            # server rejected it (rotated server-side, race, etc.).
-            await self._auth_manager.refresh_tokens(
-                reason="reactive (401 from embeddings API)",
-                force=True,
-            )
-            self.api_key = self._auth_manager.access_token
             return await super().encode(texts)
 
 
@@ -1928,7 +1858,7 @@ def _configured_embedding_model(config: "ConfigLike") -> str:
     provider = config.embeddings_provider.lower()
     if provider in ("local", "llamacpp"):
         return config.embeddings_local_model
-    if provider in ("openai", "openai-codex"):
+    if provider == "openai":
         return config.embeddings_openai_model
     if provider == "openrouter":
         return config.embeddings_openrouter_model
@@ -1978,6 +1908,8 @@ def create_embeddings_from_env() -> Embeddings:
 def _create_embeddings(config: "ConfigLike") -> Embeddings:
     """Build one embeddings backend from the ``embeddings_*`` fields of ``config``."""
     provider = config.embeddings_provider.lower()
+    if provider == "openai-codex":
+        raise ValueError("Codex login for embeddings was removed. Configure OpenAI embeddings with an API key.")
 
     # Providers with native input types (ZeroEntropy and NVIDIA) keep their own text handling.
     query_prefix = config.embeddings_query_prefix
@@ -1989,7 +1921,6 @@ def _create_embeddings(config: "ConfigLike") -> Embeddings:
         "local",
         "llamacpp",
         "openai",
-        "openai-codex",
         "openrouter",
         "requesty",
         "hindsight",
@@ -2064,20 +1995,6 @@ def _create_embeddings(config: "ConfigLike") -> Embeddings:
                 query_prefix=query_prefix,
                 passage_prefix=passage_prefix,
                 extra_body=config.embeddings_openai_extra_body,
-                retry_policy=_retry_policy_from_config(config),
-            ),
-            config,
-        )
-    elif provider == "openai-codex":
-        model = config.embeddings_openai_model
-        return _with_request_concurrency(
-            CodexOAuthEmbeddings(
-                model=model,
-                batch_size=config.embeddings_openai_batch_size,
-                dimensions=config.embeddings_openai_dimensions,
-                max_retries=config.embeddings_max_retries,
-                query_prefix=query_prefix,
-                passage_prefix=passage_prefix,
                 retry_policy=_retry_policy_from_config(config),
             ),
             config,
@@ -2244,6 +2161,6 @@ def _create_embeddings(config: "ConfigLike") -> Embeddings:
     else:
         raise ValueError(
             f"Unknown embeddings provider: {provider}. "
-            f"Supported: 'local', 'llamacpp', 'tei', 'openai', 'openai-codex', 'openrouter', 'requesty', 'cohere', 'google', "
+            f"Supported: 'local', 'llamacpp', 'tei', 'openai', 'openrouter', 'requesty', 'cohere', 'google', "
             f"'zeroentropy', 'hindsight', 'nvidia', 'litellm'"
         )

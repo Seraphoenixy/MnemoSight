@@ -36,7 +36,6 @@ from hindsight_api.engine.response_models import (
 )
 from hindsight_api.engine.structured_output import _SUBSCHEMA_NAME_MAPS, provider_json_schema, strict_json_schema
 from hindsight_api.metrics import get_metrics_collector
-from hindsight_api.provider_auth import requires_api_key
 from hindsight_api.worker.stage import set_stage
 
 from ..response_models import LLMCallResult
@@ -260,7 +259,7 @@ class AnthropicLLM(LLMInterface):
         super().__init__(provider, api_key, base_url, model, reasoning_effort, timeout=timeout, **kwargs)
         self._warn_reasoning_effort_unsupported()
 
-        if not self.api_key and requires_api_key(provider):
+        if not self.api_key:
             raise ValueError("API key is required for Anthropic provider")
 
         # User-configured extra body params (merged into every Messages API call)
@@ -279,10 +278,7 @@ class AnthropicLLM(LLMInterface):
             # backoff (mirrors ``OpenAICompatibleLLM`` so the two providers behave
             # consistently).
             client_kwargs: dict[str, Any] = {"max_retries": 0}
-            # No key: the SDK resolves credentials itself (Workload Identity Federation).
-            # An explicit api_key would outrank that, so only pass one when set.
-            if self.api_key:
-                client_kwargs["api_key"] = self.api_key
+            client_kwargs["api_key"] = self.api_key
             if self.base_url:
                 client_kwargs["base_url"] = self.base_url
             # Per-phase so the connect leg is capped independently (issue #3881). Built
@@ -390,7 +386,7 @@ class AnthropicLLM(LLMInterface):
                 schema = _for_native_output(strict_json_schema(response_format))
             else:
                 schema = provider_json_schema(response_format)
-                schema_msg = f"You must respond with valid JSON matching this schema:\n{json.dumps(schema, indent=2, ensure_ascii=False)}"
+                schema_msg = f"You must respond with valid JSON matching this schema:\n{json.dumps(schema, separators=(',', ':'), ensure_ascii=False)}"
 
         # Prepare parameters
         call_params: dict[str, Any] = {
@@ -653,7 +649,7 @@ class AnthropicLLM(LLMInterface):
                 params["output_config"] = {"format": {"type": "json_schema", "schema": _for_native_output(schema)}}
             else:
                 schema_msg = "You must respond with valid JSON matching this schema:\n" + json.dumps(
-                    schema, indent=2, ensure_ascii=False
+                    schema, separators=(",", ":"), ensure_ascii=False
                 )
 
         if system_prompt or schema_msg:

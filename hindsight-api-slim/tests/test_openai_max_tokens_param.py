@@ -51,22 +51,17 @@ class TestMaxTokensParamName:
         assert azure_gpt5._max_tokens_param_name() == "max_completion_tokens"
 
         # Even a Mistral-style custom base_url must not downgrade a reasoning model
-        for model in ("gpt-5", "gpt-5-mini", "o1-mini", "o3", "deepseek-r1"):
+        for model in ("gpt-5", "gpt-5-mini", "o1-mini", "o3"):
             llm = _make("openai", model, base_url="https://some-proxy.example.com/v1")
             assert llm._max_tokens_param_name() == "max_completion_tokens", model
 
-    def test_groq_uses_max_completion_tokens(self):
-        llm = _make("groq", "openai/gpt-oss-120b", base_url="https://api.groq.com/openai/v1")
+    def test_managed_llamacpp_uses_max_completion_tokens(self):
+        from hindsight_api.engine.providers.llamacpp_llm import LlamaCppLLM
+
+        llm = LlamaCppLLM(
+            provider="openai",
+            api_key="",
+            base_url="http://localhost:8080/v1",
+            model="some-model",
+        )
         assert llm._max_tokens_param_name() == "max_completion_tokens"
-
-    def test_llamacpp_uses_max_completion_tokens(self):
-        llm = _make("llamacpp", "some-model", base_url="http://localhost:8080/v1")
-        assert llm._max_tokens_param_name() == "max_completion_tokens"
-
-    def test_ollama_uses_max_tokens(self):
-        llm = _make("ollama", "gemma3:12b", base_url="http://localhost:11434/v1")
-        assert llm._max_tokens_param_name() == "max_tokens"
-
-    def test_lmstudio_uses_max_tokens(self):
-        llm = _make("lmstudio", "openai/gpt-oss-20b", base_url="http://localhost:1234/v1")
-        assert llm._max_tokens_param_name() == "max_tokens"

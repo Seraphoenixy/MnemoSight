@@ -641,8 +641,8 @@ class TestLLMMetrics:
     def test_record_llm_call_increments_call_counter(self, collector):
         """Test that record_llm_call increments the call counter."""
         collector.record_llm_call(
-            provider="gemini",
-            model="gemini-pro",
+            provider="openai",
+            model="gpt-test",
             scope="memory",
             duration=2.0,
             success=True,
@@ -652,8 +652,8 @@ class TestLLMMetrics:
         collector.llm_calls_total.add.assert_called_once()
         call_args = collector.llm_calls_total.add.call_args
         assert call_args[0][0] == 1
-        assert call_args[0][1]["provider"] == "gemini"
-        assert call_args[0][1]["model"] == "gemini-pro"
+        assert call_args[0][1]["provider"] == "openai"
+        assert call_args[0][1]["model"] == "gpt-test"
         assert call_args[0][1]["scope"] == "memory"
 
     def test_record_llm_call_different_scopes(self, collector):

@@ -596,7 +596,8 @@ function Loaded({ token }: { token: string }) {
         wantedNames.push(merged("HINDSIGHT_API_RERANKER_LOCAL_MODEL", "hindsight-ai/hs-rerank-1"));
       }
       const llmProv = merged("HINDSIGHT_API_LLM_PROVIDER", "").trim().toLowerCase();
-      if (llmProv === "llamacpp") {
+      const llmBaseUrl = merged("HINDSIGHT_API_LLM_BASE_URL", "").trim().toLowerCase();
+      if (llmProv === "openai" && llmBaseUrl === "llamacpp://managed") {
         wantedNames.push(merged("HINDSIGHT_API_LLM_MODEL", ""));
       }
 
@@ -777,7 +778,17 @@ function Loaded({ token }: { token: string }) {
             localModels={localModels?.models}
             onDownloadLocalModel={(modelName) => void handleDownloadLocalModel(modelName)}
             onChange={(value) => {
-              setDraft((d) => ({ ...d, [field.key]: value }));
+              setDraft((d) => {
+                const next = { ...d, [field.key]: value };
+                if (
+                  field.key === "HINDSIGHT_API_LLM_PROVIDER" &&
+                  value !== "openai" &&
+                  d.HINDSIGHT_API_LLM_BASE_URL === "llamacpp://managed"
+                ) {
+                  next.HINDSIGHT_API_LLM_BASE_URL = "";
+                }
+                return next;
+              });
               if (
                 field.key === "HINDSIGHT_API_LLM_PROVIDER" ||
                 field.key === "HINDSIGHT_API_LLM_BASE_URL" ||

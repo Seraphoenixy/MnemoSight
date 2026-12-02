@@ -1,4 +1,4 @@
-"""Base URL normalization for local OpenAI-compatible providers (LM Studio, Ollama).
+"""Base URL normalization for local OpenAI Chat Completions endpoints.
 
 LM Studio's server UI advertises its address as a bare host (``http://localhost:1234``),
 so users commonly set ``HINDSIGHT_API_LLM_BASE_URL`` to that. Without normalization the
@@ -15,7 +15,7 @@ def _base_url(provider: str, base_url: str, api_key: str = "") -> str:
     return OpenAICompatibleLLM(provider=provider, api_key=api_key, base_url=base_url, model="test-model").base_url
 
 
-@pytest.mark.parametrize("provider", ["lmstudio", "ollama"])
+@pytest.mark.parametrize("provider", ["openai"])
 @pytest.mark.parametrize(
     ("given", "expected"),
     [
@@ -32,15 +32,16 @@ def _base_url(provider: str, base_url: str, api_key: str = "") -> str:
     ],
 )
 def test_local_provider_base_url_normalized(provider: str, given: str, expected: str):
-    assert _base_url(provider, given) == expected
+    api_key = "" if "localhost" in given else "sk-test"
+    assert _base_url(provider, given, api_key=api_key) == expected
 
 
-def test_lmstudio_bare_host_targets_v1_chat_completions():
+def test_local_bare_host_targets_v1_chat_completions():
     """The constructed OpenAI client must POST to /v1/chat/completions, not /chat/completions."""
-    llm = OpenAICompatibleLLM(provider="lmstudio", api_key="", base_url="http://localhost:1234", model="qwen")
+    llm = OpenAICompatibleLLM(provider="openai", api_key="", base_url="http://localhost:1234", model="qwen")
     assert str(llm._client.base_url).rstrip("/") == "http://localhost:1234/v1"
 
 
-def test_non_local_provider_base_url_untouched():
-    """Cloud/proxy providers keep an explicit host with no path verbatim (path is provider-specific)."""
-    assert _base_url("openrouter", "https://gateway.example.com", api_key="sk-x") == "https://gateway.example.com"
+def test_remote_provider_base_url_untouched():
+    """A remote proxy keeps an explicit host with no path verbatim."""
+    assert _base_url("openai", "https://gateway.example.com", api_key="sk-x") == "https://gateway.example.com"

@@ -2,7 +2,6 @@
 LLM wrapper for unified configuration across providers.
 """
 
-import importlib.util
 import json
 import logging
 import re
@@ -15,16 +14,6 @@ from json_repair import repair_json
 from pydantic import BaseModel
 
 from .._cross_loop import CrossLoopSemaphore
-from .llm_interface import validate_ollama_num_ctx
-from .response_models import LLMCallResult, TokenUsage
-
-# Vertex AI credentials (for LLMProvider to pass to GeminiLLM). Only checked for
-# here; google-auth is imported where a key is actually loaded, not on every start.
-try:
-    VERTEXAI_AVAILABLE = importlib.util.find_spec("google.oauth2") is not None
-except ModuleNotFoundError:  # no `google` namespace package at all
-    VERTEXAI_AVAILABLE = False
-
 from ..config import (
     ENV_CONSOLIDATION_LLM_MAX_CONCURRENT,
     ENV_MENTAL_MODEL_REFRESH_LLM_MAX_CONCURRENT,
@@ -32,7 +21,7 @@ from ..config import (
     ENV_RETAIN_LLM_MAX_CONCURRENT,
     _get_raw_config,
 )
-from ..provider_auth import is_custom_llm_provider
+from ..provider_auth import MANAGED_LLAMA_CPP_URL, validate_llm_provider
 
 # Re-exported: this module is where callers have always imported it from.
 from ..provider_auth import requires_api_key as requires_api_key
@@ -44,12 +33,12 @@ from .llm_interface import (
     LLMToolChoice,
     LLMToolChoiceMode,
     PromptCachePrefix,
-    ProviderUnavailableError,
 )
 from .llm_interface import (
     OutputTooLongError as OutputTooLongError,
 )
 from .llm_transport import configure_http_logging
+from .response_models import LLMCallResult, TokenUsage
 
 if TYPE_CHECKING:
     from .multi_llm import MultiLLMProvider
@@ -62,7 +51,7 @@ logger = logging.getLogger(__name__)
 configure_http_logging()
 
 # Global semaphore to limit concurrent LLM requests across all instances.
-# Set HINDSIGHT_API_LLM_MAX_CONCURRENT=1 for local LLMs (LM Studio, Ollama).
+# Set HINDSIGHT_API_LLM_MAX_CONCURRENT=1 for local LLM servers.
 #
 # CrossLoopSemaphore, not asyncio.Semaphore: this is module-level state shared by
 # every event loop in the process, and an asyncio.Semaphore binds to whichever loop
@@ -498,258 +487,41 @@ def reask_messages(messages: list[dict[str, Any]], reply: Any, correction: str) 
     return [*messages, {"role": "assistant", "content": text}, {"role": "user", "content": correction}]
 
 
-def _create_custom_llm_provider(
-    *,
-    provider: str,
-    api_key: str,
-    base_url: str,
-    model: str,
-    reasoning_effort: str | None,
-    timeout: float | None,
-    extra_body: dict[str, Any] | None,
-    default_headers: dict[str, str] | None,
-) -> LLMInterface:
-    """Build the operator's own provider named by ``provider`` (``package.module:ClassName``).
-
-    The class must subclass ``LLMInterface``. It is constructed with keyword arguments
-    only: the ``LLMInterface.__init__`` ones plus ``extra_body`` and ``default_headers``,
-    so a subclass of ``OpenAICompatibleLLM`` takes them as-is and a direct
-    ``LLMInterface`` subclass receives the last two in ``**kwargs``.
-    """
-    # Lazy: the extensions package imports the engine.
-    from ..extensions.loader import ExtensionLoadError, resolve_class_path
-
-    try:
-        provider_class = resolve_class_path(provider, LLMInterface)
-    except ExtensionLoadError as e:
-        raise ValueError(f"Cannot load custom LLM provider {provider!r}: {e}") from e
-    return provider_class(
-        provider=provider,
-        api_key=api_key,
-        base_url=base_url,
-        model=model,
-        reasoning_effort=reasoning_effort,
-        timeout=timeout,
-        extra_body=extra_body,
-        default_headers=default_headers,
-    )
-
-
 def create_llm_provider(
     provider: str,
     api_key: str,
     base_url: str,
     model: str,
     reasoning_effort: str | None,
-    groq_service_tier: str | None = None,
     openai_service_tier: str | None = None,
-    bedrock_service_tier: str | None = None,
     extra_body: dict[str, Any] | None = None,
     default_headers: dict[str, str] | None = None,
-    vertexai_project_id: str | None = None,
-    vertexai_region: str | None = None,
-    vertexai_credentials: Any = None,
-    gemini_safety_settings: list | None = None,
-    prompt_cache_enabled: bool = False,
-    litellmrouter_config: dict[str, Any] | None = None,
-    gemini_service_tier: str | None = None,
     timeout: float | None = None,
-    ollama_num_ctx: int | None = None,
     cache_affinity: str | None = None,
-    structured_output_in_prompt: bool = False,
-    # Appended rather than inserted: some callers still pass the older settings
-    # positionally (guarded by the positional-compatibility tests in
-    # tests/test_llm_wrapper.py), so a parameter added mid-list silently steals
-    # another one's slot. New parameters go at the end.
-    codex_home: str | None = None,
-) -> Any:  # Returns LLMInterface
-    """
-    Factory function to create the appropriate LLM provider implementation.
-
-    Args:
-        provider: Provider name ("openai", "groq", "ollama", "gemini", "anthropic", etc.).
-        api_key: API key (may be None for local providers or OAuth providers).
-        base_url: Base URL for the API.
-        model: Model name.
-        reasoning_effort: Reasoning effort level for supported providers, or None when
-            the operator configured none (providers then fall back to the default level
-            and may skip the parameter entirely).
-        groq_service_tier: Groq service tier (for Groq provider) - "on_demand", "flex", or "auto".
-        openai_service_tier: OpenAI service tier (for OpenAI provider) - None (default) or "flex" (50% cheaper).
-        bedrock_service_tier: Bedrock service tier (for Bedrock provider) - None (default), "flex", "priority", or "reserved".
-        gemini_service_tier: Gemini service tier (for Gemini provider) - None (default) or "flex" (50% cheaper).
-        ollama_num_ctx: Native Ollama context window override. None lets Ollama use the
-            model/server default.
-        extra_body: Extra request-body params merged into the provider's native
-            call. Threaded into OpenAI-compatible, Fireworks, Anthropic, Gemini/
-            VertexAI and LiteLLM providers (each merges them in its own parameter
-            space). Keys must use each provider's native names (e.g. ``max_tokens``
-            for OpenAI/Anthropic vs ``max_output_tokens`` for Gemini).
-        default_headers: Custom headers passed to provider SDK clients (used by operators
-            routing through proxies / request-tracing middleware). Wired into the Anthropic
-            provider, the ``OpenAICompatibleLLM`` branch, ``fireworks``, ``nous`` and the
-            Responses API (SDK ``default_headers``), and into the LiteLLM-backed providers —
-            ``litellm``, ``litellmrouter`` and ``bedrock`` — as the LiteLLM ``extra_headers``
-            completion kwarg; other providers may opt in as needed.
-        cache_affinity: Backend prompt-cache pinning mode, forwarded to the
-            ``OpenAICompatibleLLM`` branch, ``fireworks`` and ``nous`` (all three share the
-            OpenAI-compatible wire format): "none" (default), "xai_conv_id",
-            "openai_prompt_cache_key", or "auto". Providers on other branches do their own
-            cache work or none at all. See ``engine/cache_affinity.py``.
-        structured_output_in_prompt: Give the LiteLLM-backed providers (``litellm``,
-            ``litellmrouter``, ``bedrock``) the structured-output schema in the prompt
-            instead of ``response_format``. For backends that reject the response_format
-            route — see ``HINDSIGHT_API_LLM_STRUCTURED_OUTPUT_IN_PROMPT``. Other
-            providers ignore it.
-        vertexai_project_id: Vertex AI project ID (for VertexAI provider).
-        vertexai_region: Vertex AI region (for VertexAI provider).
-        vertexai_credentials: Vertex AI credentials object (for VertexAI provider).
-        timeout: Per-request LLM timeout in seconds (resolved by the caller from the
-            per-operation/global config). Threaded into the providers that honour a
-            configurable request timeout (LiteLLM, LiteLLM Router, OpenAI-compatible,
-            Nous). ``None`` lets each provider fall back to its own default
-            (``HINDSIGHT_API_LLM_TIMEOUT`` / ``DEFAULT_LLM_TIMEOUT`` for those four;
-            Anthropic and Gemini keep their provider-specific defaults).
-        codex_home: Codex credentials directory (for the openai-codex provider); overrides
-            the process-wide ``CODEX_HOME``.
-
-    Returns:
-        LLMInterface implementation for the specified provider.
-    """
-    ollama_num_ctx = validate_ollama_num_ctx(ollama_num_ctx)
-
-    # Each provider (and its SDK) loads only when chosen; see providers/__init__.py.
+) -> LLMInterface:
+    """Build one of the generation protocols or an internal inference mode."""
     from . import providers
 
-    if is_custom_llm_provider(provider):
-        return _create_custom_llm_provider(
-            provider=provider,
-            api_key=api_key,
-            base_url=base_url,
-            model=model,
-            reasoning_effort=reasoning_effort,
-            timeout=timeout,
-            extra_body=extra_body,
-            default_headers=default_headers,
+    provider = validate_llm_provider(provider)
+    args = (provider, api_key, base_url, model, reasoning_effort)
+    if provider == "mock":
+        return providers.MockLLM(*args)
+    if provider == "none":
+        return providers.NoneLLM(*args)
+    if provider == "anthropic":
+        return providers.AnthropicLLM(*args, timeout=timeout, default_headers=default_headers, extra_body=extra_body)
+    if provider == "openai-responses":
+        return providers.OpenAIResponsesLLM(
+            *args, timeout=timeout, openai_service_tier=openai_service_tier, default_headers=default_headers, extra_body=extra_body
         )
-
-    provider_lower = provider.lower()
-    if provider_lower == "gemini":
-        from ..config import parse_gemini_service_tier
-
-        gemini_service_tier = parse_gemini_service_tier(gemini_service_tier)
-    else:
-        gemini_service_tier = None
-
-    if provider_lower == "openai-codex":
-        return providers.CodexLLM(
-            provider=provider,
-            api_key=api_key,
-            base_url=base_url,
-            model=model,
-            reasoning_effort=reasoning_effort,
-            extra_body=extra_body,
-            codex_home=codex_home,
-            timeout=timeout,
-        )
-
-    elif provider_lower == "cursor":
-        return providers.CursorLLM(
-            provider=provider,
-            api_key=api_key,
-            base_url=base_url,
-            model=model,
-            reasoning_effort=reasoning_effort,
-            timeout=timeout,
-        )
-
-    elif provider_lower == "antigravity":
-        return providers.AntigravityLLM(
-            provider=provider,
-            api_key=api_key,
-            base_url=base_url,
-            model=model,
-            reasoning_effort=reasoning_effort,
-            timeout=timeout,
-        )
-
-    elif provider_lower == "claude-code":
-        raise ValueError(
-            "The built-in 'claude-code' provider (Claude Agent SDK) has been removed in this private build. "
-            "Use provider 'anthropic' with HINDSIGHT_API_LLM_API_KEY for the Anthropic API."
-        )
-
-    elif provider_lower == "github-copilot":
-        return providers.GitHubCopilotLLM(
-            provider=provider,
-            api_key=api_key,
-            base_url=base_url,
-            model=model,
-            reasoning_effort=reasoning_effort,
-            timeout=timeout,
-        )
-
-    elif provider_lower == "mock":
-        return providers.MockLLM(
-            provider=provider,
-            api_key=api_key,
-            base_url=base_url,
-            model=model,
-            reasoning_effort=reasoning_effort,
-        )
-
-    elif provider_lower == "none":
-        return providers.NoneLLM(
-            provider=provider,
-            api_key=api_key,
-            base_url=base_url,
-            model=model,
-            reasoning_effort=reasoning_effort,
-        )
-
-    elif provider_lower in ("gemini", "vertexai"):
-        return providers.GeminiLLM(
-            provider=provider,
-            api_key=api_key,
-            base_url=base_url,
-            model=model,
-            reasoning_effort=reasoning_effort,
-            timeout=timeout,
-            vertexai_project_id=vertexai_project_id,
-            vertexai_region=vertexai_region,
-            vertexai_credentials=vertexai_credentials,
-            gemini_safety_settings=gemini_safety_settings,
-            gemini_service_tier=gemini_service_tier,
-            prompt_cache_enabled=prompt_cache_enabled,
-            extra_body=extra_body,
-        )
-
-    elif provider_lower == "anthropic":
-        return providers.AnthropicLLM(
-            provider=provider,
-            api_key=api_key,
-            base_url=base_url,
-            model=model,
-            reasoning_effort=reasoning_effort,
-            default_headers=default_headers,
-            extra_body=extra_body,
-            timeout=timeout,
-        )
-
-    elif provider_lower in ("litellm", "litellmrouter", "bedrock"):
-        raise ValueError(
-            f"LLM provider '{provider}' (LiteLLM-backed) has been removed in this private build. "
-            "Use a native provider such as 'openai', 'deepseek', 'anthropic', 'gemini', or 'openai-codex'."
-        )
-
-    elif provider_lower == "llamacpp":
+    if provider == "openai" and base_url == MANAGED_LLAMA_CPP_URL:
         from ..config import get_config
 
         config = get_config()
         return providers.LlamaCppLLM(
             provider=provider,
             api_key=api_key,
-            base_url=base_url,
+            base_url="" if base_url == MANAGED_LLAMA_CPP_URL else base_url,
             model=model,
             reasoning_effort=reasoning_effort,
             extra_body=extra_body,
@@ -761,131 +533,21 @@ def create_llm_provider(
             no_grammar=config.llamacpp_no_grammar,
             extra_args=config.llamacpp_extra_args,
         )
-
-    elif provider_lower == "fireworks":
-        # Fireworks online inference is OpenAI-compatible; FireworksLLM adds the
-        # native (non-OpenAI) batch API on top. The existing LiteLLM
-        # ``fireworks_ai/...`` online path (provider="litellm") is untouched.
-        return providers.FireworksLLM(
-            provider=provider,
-            api_key=api_key,
-            base_url=base_url,
-            model=model,
-            reasoning_effort=reasoning_effort,
-            extra_body=extra_body,
-            default_headers=default_headers,
-            cache_affinity=cache_affinity,
-            timeout=timeout,
-        )
-
-    elif provider_lower == "nous":
-        # Nous Portal is OpenAI-compatible on the wire; NousLLM adds rotating
-        # inference:invoke JWT auth read natively from ~/.hermes/auth.json
-        # (no static api_key, no hermes_cli dependency — same shape as Codex).
-        # default_headers/cache_affinity ride NousLLM's **kwargs passthrough to
-        # OpenAICompatibleLLM.__init__ unchanged (see NousLLM.__init__).
-        from hindsight_api.engine.providers.nous_llm import NousLLM
-
-        return NousLLM(
-            provider=provider,
-            api_key=api_key,
-            base_url=base_url,
-            model=model,
-            reasoning_effort=reasoning_effort,
-            extra_body=extra_body,
-            default_headers=default_headers,
-            cache_affinity=cache_affinity,
-            timeout=timeout,
-        )
-
-    elif provider_lower == "xai-oauth":
-        # SuperGrok subscription lane: api.x.ai spoken plainly, but the
-        # credential is a device-code OAuth grant with proactive/reactive
-        # refresh over a shared on-disk store, and xAI's 403 shapes need their
-        # own classification — neither fits the OpenAI SDK client, hence its
-        # own provider.
-        from hindsight_api.engine.providers.xai_oauth_llm import XaiOAuthLLM
-
-        return XaiOAuthLLM(
-            provider=provider,
-            api_key=api_key,
-            base_url=base_url,
-            model=model,
-            reasoning_effort=reasoning_effort,
-            timeout=timeout,
-        )
-
-    elif provider_lower == "chatgpt":
-        # The public Responses API billed to a ChatGPT plan through OpenAI's
-        # Sign in with ChatGPT flow (credentials from `hindsight-admin chatgpt login`).
-        from hindsight_api.engine.providers.chatgpt_llm import ChatGPTLLM
-
-        return ChatGPTLLM(
-            provider=provider,
-            api_key=api_key,
-            base_url=base_url,
-            model=model,
-            reasoning_effort=reasoning_effort,
-            extra_body=extra_body,
-            timeout=timeout,
-        )
-
-    elif provider_lower == "openai-responses":
-        # OpenAI Responses API (/v1/responses). Unlike chat/completions, it
-        # supports reasoning + function tools together, so reflect's tool loop
-        # can run with a real reasoning_effort. See OpenAIResponsesLLM.
-        return providers.OpenAIResponsesLLM(
-            provider=provider,
-            api_key=api_key,
-            base_url=base_url,
-            model=model,
-            reasoning_effort=reasoning_effort,
-            openai_service_tier=openai_service_tier,
-            extra_body=extra_body,
-            default_headers=default_headers,
-            timeout=timeout,
-        )
-
-    elif provider_lower in (
-        "openai",
-        "groq",
-        "ollama",
-        "ollama-cloud",
-        "lmstudio",
-        "minimax",
-        "deepseek",
-        "volcano",
-        "openrouter",
-        "requesty",
-        "zai",
-        "opencode-go",
-        "atlas",
-        "meta",
-    ):
-        return providers.OpenAICompatibleLLM(
-            provider=provider,
-            api_key=api_key,
-            base_url=base_url,
-            model=model,
-            reasoning_effort=reasoning_effort,
-            groq_service_tier=groq_service_tier,
-            openai_service_tier=openai_service_tier,
-            extra_body=extra_body,
-            default_headers=default_headers,
-            cache_affinity=cache_affinity,
-            ollama_num_ctx=ollama_num_ctx,
-            timeout=timeout,
-        )
-
-    else:
-        raise ValueError(f"Unknown provider: {provider}")
+    assert provider == "openai"
+    return providers.OpenAICompatibleLLM(
+        *args, timeout=timeout,
+        openai_service_tier=openai_service_tier,
+        extra_body=extra_body,
+        default_headers=default_headers,
+        cache_affinity=cache_affinity,
+    )
 
 
 class LLMProvider:
     """
     Unified LLM provider.
 
-    Supports OpenAI, Groq, Ollama (OpenAI-compatible), and Gemini.
+    Dispatches Responses, Chat Completions and Anthropic Messages.
     """
 
     def __init__(
@@ -895,307 +557,44 @@ class LLMProvider:
         base_url: str,
         model: str,
         reasoning_effort: str | None = None,
-        groq_service_tier: str | None = None,
         openai_service_tier: str | None = None,
-        bedrock_service_tier: str | None = None,
-        gemini_safety_settings: list | None = None,
-        prompt_cache_enabled: bool = False,
         extra_body: dict[str, Any] | None = None,
         default_headers: dict[str, str] | None = None,
-        litellmrouter_config: dict[str, Any] | None = None,
-        gemini_service_tier: str | None = None,
-        vertexai_project_id: str | None = None,
-        vertexai_region: str | None = None,
-        vertexai_service_account_key: str | None = None,
         timeout: float | None = None,
         max_retries: int | None = None,
         initial_backoff: float | None = None,
         max_backoff: float | None = None,
-        ollama_num_ctx: int | None = None,
         cache_affinity: str | None = None,
-        structured_output_in_prompt: bool = False,
-        # Appended rather than inserted — see the note on ``create_llm_provider``:
-        # callers that pass these positionally would otherwise have one argument
-        # land in the wrong slot.
-        codex_home: str | None = None,
     ):
-        """
-        Initialize LLM provider.
-
-        Args:
-            provider: Provider name ("openai", "groq", "ollama", "gemini", "anthropic", "lmstudio").
-            api_key: API key.
-            base_url: Base URL for the API.
-            model: Model name.
-            reasoning_effort: Reasoning effort level for supported providers, or None
-                when the operator configured none.
-            groq_service_tier: Groq service tier ("on_demand", "flex", "auto") - from config.
-            openai_service_tier: OpenAI service tier (None or "flex") - from config.
-            bedrock_service_tier: Bedrock service tier (None, "flex", "priority", "reserved") - from config.
-            gemini_service_tier: Gemini service tier (None or "flex") - from config.
-            ollama_num_ctx: Native Ollama context window override. ``None`` lets Ollama
-                use the model/server default.
-            gemini_safety_settings: Safety settings for Gemini/VertexAI providers.
-            extra_body: Extra request-body params merged into the provider's native call
-                (OpenAI-compatible, Fireworks, Anthropic, Gemini/VertexAI, LiteLLM).
-            default_headers: Custom headers passed as ``default_headers`` to provider SDK clients.
-                Used by operators routing through proxies / request-tracing middleware.
-            cache_affinity: Backend prompt-cache pinning mode for the OpenAI-compatible and
-                Fireworks providers ("none", "xai_conv_id", "openai_prompt_cache_key",
-                "auto"). Validated here for every provider so a typo never fails silently;
-                providers on other factory branches ignore it. Used verbatim — callers
-                resolve the per-operation/global fallback.
-            litellmrouter_config: Provider-specific config for ``provider="litellmrouter"``.
-                JSON object passed verbatim to ``litellm.Router(**config)`` — see
-                https://docs.litellm.ai/docs/routing. Ignored unless ``provider == "litellmrouter"``.
-            vertexai_project_id: Vertex AI project ID for ``provider="vertexai"`` (required for
-                that provider).
-            vertexai_region: Vertex AI region for ``provider="vertexai"`` (defaults to
-                ``"us-central1"`` when ``None``).
-            vertexai_service_account_key: Path to a Vertex AI service-account key file for
-                ``provider="vertexai"`` (uses ADC when ``None``).
-            timeout: Per-request LLM timeout in seconds. Resolved by the caller from the
-                per-operation/global config (``retain_llm_timeout`` falling back to
-                ``llm_timeout``, etc.). ``None`` lets each provider apply its own default.
-            max_retries: Default retry-attempt budget for ``call`` / ``call_with_tools``
-                when the per-call argument is omitted. Resolved by the caller from the
-                per-operation/global config (``reflect_llm_max_retries`` falling back to
-                ``llm_max_retries``, etc.). ``None`` keeps each method's own fallback.
-            initial_backoff: Default initial retry backoff (seconds), same resolution as
-                ``max_retries``. ``None`` keeps each method's own fallback.
-            max_backoff: Default maximum retry backoff (seconds), same resolution as
-                ``max_retries``. ``None`` keeps each method's own fallback.
-            structured_output_in_prompt: The structured-output schema in the prompt
-                instead of ``response_format``, for the LiteLLM-backed providers - from
-                config (``HINDSIGHT_API_LLM_STRUCTURED_OUTPUT_IN_PROMPT``).
-            codex_home: Codex credentials directory for ``provider="openai-codex"`` — the
-                directory holding the ``auth.json`` this provider authenticates with. ``None``
-                uses the process-wide ``CODEX_HOME`` (else ``~/.codex``). Set it per member of a
-                multi-LLM chain to run two independently authorized ChatGPT profiles, so that
-                failover away from a rate-limited profile actually reaches a different account.
-
-        This constructor uses every argument as passed and does not read global
-        ``HindsightConfig``: resolving the server-level default for a ``None`` argument is the
-        caller's responsibility (see ``MemoryEngine``'s per-op builds, ``_member_to_llm``, and
-        ``LLMProvider.from_env``). Keeping it config-free makes a provider's effective settings a
-        pure function of its arguments — which is what lets each member of a multi-LLM chain be
-        configured independently.
-        """
-        # A custom provider is a class path, and class names are case-sensitive.
-        self.provider = provider if is_custom_llm_provider(provider) else provider.lower()
+        # Resolve protocol before constructing a client, so an old login
+        # setting fails with migration instructions before trying its credentials.
+        self.provider = validate_llm_provider(provider)
         self.api_key = api_key
         self.base_url = base_url
         self.model = model
         self.reasoning_effort = reasoning_effort
-        # Per-request timeout (seconds). Used verbatim — the caller resolves the
-        # per-operation/global fallback. ``None`` defers to the provider default.
         self.timeout = timeout
-        # Default retry policy for call()/call_with_tools(). The caller resolves the
-        # per-operation/global fallback; ``None`` keeps each method's own fallback so
-        # providers built without a resolved config (from_env, tests) are unchanged.
         self.max_retries = max_retries
         self.initial_backoff = initial_backoff
         self.max_backoff = max_backoff
-        self.litellmrouter_config = litellmrouter_config
-        # Codex credentials directory (openai-codex only). Used verbatim — the caller
-        # resolves the server-level default, like the fields around it.
-        self.codex_home = codex_home
-        # Service tiers from hierarchical config (not env vars)
-        self.groq_service_tier = groq_service_tier
         self.openai_service_tier = openai_service_tier
-        self.bedrock_service_tier = bedrock_service_tier
-        self.gemini_service_tier = gemini_service_tier
-        # Structured-output transport for the LiteLLM-backed providers. Used verbatim —
-        # the caller resolves the server-level default, like the fields above.
-        self.structured_output_in_prompt = structured_output_in_prompt
-        self.ollama_num_ctx = validate_ollama_num_ctx(ollama_num_ctx)
-        # Gemini safety settings (instance default; can be overridden per-request via context var)
-        self.gemini_safety_settings = gemini_safety_settings
-        # Gemini prompt caching: when True, retain extraction (and any future
-        # caller that opts in) will reuse a CachedContent prefix to cut
-        # input-token cost. Off by default so the change is observable behind
-        # a flip rather than a silent behaviour change on upgrade.
-        self.prompt_cache_enabled = prompt_cache_enabled
-        # Extra body params for OpenAI-compatible providers (e.g. chat_template_kwargs)
         self.extra_body = extra_body
-        # Default headers passed to provider SDK clients (e.g. proxy auth, request tracing).
-        # Used verbatim — callers resolve the global fallback (see _member_to_llm /
-        # the per-op builds in MemoryEngine, and LLMProvider.from_env).
         self.default_headers = default_headers
-        # Backend prompt-cache pinning mode. Validated here rather than only at the
-        # provider so a typo fails for every provider, not just the ones that act on
-        # it — the setting has no visible effect in the response, so a silent
-        # fallback to "none" would be indistinguishable from it working.
         self.cache_affinity = parse_cache_affinity(cache_affinity).value
-
-        # Validate provider
-        valid_providers = [
-            "openai",
-            "openai-responses",
-            "groq",
-            "ollama",
-            "ollama-cloud",
-            "gemini",
-            "anthropic",
-            "lmstudio",
-            "llamacpp",
-            "vertexai",
-            "openai-codex",
-            "chatgpt",
-            "claude-code",
-            "cursor",
-            "antigravity",
-            "github-copilot",
-            "mock",
-            "none",
-            "minimax",
-            "deepseek",
-            "volcano",
-            "openrouter",
-            "requesty",
-            "zai",
-            "opencode-go",
-            "atlas",
-            "fireworks",
-            "nous",
-            "xai-oauth",
-            "meta",
-        ]
-        if self.provider not in valid_providers and not is_custom_llm_provider(self.provider):
-            raise ValueError(
-                f"Invalid LLM provider: {self.provider}. Must be one of: {', '.join(valid_providers)}, "
-                "or package.module:ClassName for a custom provider."
-            )
-
-        # Set default base URLs
+        self._provider_impl = create_llm_provider(
+            provider=self.provider,
+            api_key=self.api_key,
+            base_url=self.base_url,
+            model=self.model,
+            reasoning_effort=self.reasoning_effort,
+            openai_service_tier=self.openai_service_tier,
+            extra_body=self.extra_body,
+            default_headers=self.default_headers,
+            timeout=self.timeout,
+            cache_affinity=self.cache_affinity,
+        )
         if not self.base_url:
-            if self.provider == "groq":
-                self.base_url = "https://api.groq.com/openai/v1"
-            elif self.provider == "ollama":
-                self.base_url = "http://localhost:11434/v1"
-            elif self.provider == "ollama-cloud":
-                self.base_url = "https://ollama.com/v1"
-            elif self.provider == "lmstudio":
-                self.base_url = "http://localhost:1234/v1"
-            elif self.provider == "minimax":
-                self.base_url = "https://api.minimax.io/v1"
-            elif self.provider == "deepseek":
-                self.base_url = "https://api.deepseek.com"
-            elif self.provider == "openrouter":
-                self.base_url = "https://openrouter.ai/api/v1"
-            elif self.provider == "requesty":
-                self.base_url = "https://router.requesty.ai/v1"
-            elif self.provider == "zai":
-                self.base_url = "https://api.z.ai/api/coding/paas/v4"
-            elif self.provider == "opencode-go":
-                self.base_url = "https://opencode.ai/zen/go/v1"
-            elif self.provider == "atlas":
-                self.base_url = "https://api.atlascloud.ai/v1"
-            elif self.provider == "meta":
-                self.base_url = "https://api.meta.ai/v1"
-            elif self.provider == "nous":
-                self.base_url = "https://inference-api.nousresearch.com/v1"
-
-        # Prepare Vertex AI config (if applicable). Values are used as passed; the
-        # caller resolves the global-config fallback (MemoryEngine builds /
-        # _member_to_llm / from_env). The region keeps a constant default here.
-        vertexai_credentials = None
-
-        if self.provider == "vertexai":
-            if not vertexai_project_id:
-                raise ValueError(
-                    "HINDSIGHT_API_LLM_VERTEXAI_PROJECT_ID is required for Vertex AI provider. "
-                    "Set it to your GCP project ID."
-                )
-
-            vertexai_region = vertexai_region or "us-central1"
-            service_account_key = vertexai_service_account_key
-
-            # Load explicit service account credentials if provided
-            if service_account_key:
-                if not VERTEXAI_AVAILABLE:
-                    raise ValueError(
-                        "Vertex AI service account auth requires 'google-auth' package. "
-                        "Install with: pip install google-auth"
-                    )
-                from google.oauth2 import service_account
-
-                vertexai_credentials = service_account.Credentials.from_service_account_file(
-                    service_account_key,
-                    scopes=["https://www.googleapis.com/auth/cloud-platform"],
-                )
-                logger.info(f"Vertex AI: Using service account key: {service_account_key}")
-
-            # Strip google/ prefix from model name — native SDK uses bare names
-            if self.model.startswith("google/"):
-                self.model = self.model[len("google/") :]
-
-            logger.info(
-                f"Vertex AI: project={vertexai_project_id}, region={vertexai_region}, "
-                f"model={self.model}, auth={'service_account' if service_account_key else 'ADC'}"
-            )
-
-        # Normalize the Gemini service tier (pure: maps/validates the passed value,
-        # no global config read). Non-Gemini providers never carry a tier. The
-        # server-level default is resolved by the caller, like the other fields.
-        if self.provider == "gemini":
-            from ..config import parse_gemini_service_tier
-
-            self.gemini_service_tier = parse_gemini_service_tier(self.gemini_service_tier)
-        else:
-            self.gemini_service_tier = None
-
-        # gemini_safety_settings / prompt_cache_enabled / litellmrouter_config are
-        # used as passed — the caller resolves the global-config fallback. Providers
-        # that don't support prompt caching ignore the flag.
-        router_config: dict[str, Any] | None = self.litellmrouter_config
-
-        # Create provider implementation using factory
-        try:
-            self._provider_impl = create_llm_provider(
-                provider=self.provider,
-                api_key=self.api_key,
-                base_url=self.base_url,
-                model=self.model,
-                reasoning_effort=self.reasoning_effort,
-                groq_service_tier=self.groq_service_tier,
-                openai_service_tier=self.openai_service_tier,
-                bedrock_service_tier=self.bedrock_service_tier,
-                gemini_service_tier=self.gemini_service_tier,
-                codex_home=self.codex_home,
-                extra_body=self.extra_body,
-                default_headers=self.default_headers,
-                vertexai_project_id=vertexai_project_id,
-                vertexai_region=vertexai_region,
-                vertexai_credentials=vertexai_credentials,
-                gemini_safety_settings=self.gemini_safety_settings,
-                prompt_cache_enabled=self.prompt_cache_enabled,
-                litellmrouter_config=router_config,
-                ollama_num_ctx=self.ollama_num_ctx,
-                timeout=self.timeout,
-                cache_affinity=self.cache_affinity,
-                structured_output_in_prompt=self.structured_output_in_prompt,
-            )
-        except ProviderUnavailableError as e:
-            from .providers.none_llm import UnavailableLLM
-
-            # A missing or revoked sign-in must not stop the server: build a member
-            # that fails every call instead, so a failover chain moves on to its next
-            # member and recall keeps working (#6095). Bad configuration still raises.
-            logger.warning(
-                "LLM %s/%s is unavailable and will fail every call until it is fixed and the server restarted: %s",
-                self.provider,
-                self.model,
-                e,
-            )
-            self._provider_impl = UnavailableLLM(
-                e,
-                provider=self.provider,
-                api_key=self.api_key,
-                base_url=self.base_url,
-                model=self.model,
-                reasoning_effort=self.reasoning_effort,
-            )
+            self.base_url = self._provider_impl.base_url
 
         # Backward compatibility: Keep mock provider properties
         self._mock_calls: list[dict] = []
@@ -1218,23 +617,6 @@ class LLMProvider:
             return self._provider_impl._client
         return None
 
-    @property
-    def _gemini_client(self) -> Any:
-        """
-        Get the Gemini client for Gemini/VertexAI providers.
-
-        This property provides backward compatibility for code that directly accesses
-        the _gemini_client attribute.
-
-        Returns:
-            genai.Client instance for Gemini/VertexAI providers, or None for other providers.
-        """
-        from .providers.gemini_llm import GeminiLLM
-
-        if isinstance(self._provider_impl, GeminiLLM):
-            return self._provider_impl._client
-        return None
-
     async def verify_connection(self) -> None:
         """
         Verify that the LLM provider is configured correctly by making a simple test call.
@@ -1245,7 +627,7 @@ class LLMProvider:
         await self._provider_impl.verify_connection()
 
     async def supports_batch_api(self) -> bool:
-        """Whether the underlying provider supports the OpenAI/Groq Batch API."""
+        """Whether the underlying provider supports the native OpenAI Batch API."""
         return await self._provider_impl.supports_batch_api()
 
     def supports_vision(self) -> bool | None:
@@ -1425,7 +807,7 @@ class LLMProvider:
         # HINDSIGHT_API_LLM_STRICT_SCHEMA flag when the caller expressed no
         # preference. Providers with a json_schema response_format (OpenAI-compatible,
         # LiteLLM) then grammar-enforce structured output instead of the fragile
-        # soft json_object path; Gemini already enforces its native response_schema,
+        # soft json_object path; strict schema uses the protocol's native schema,
         # and providers without a strict mode simply ignore the flag.
         from ..config import get_config
 
@@ -1856,46 +1238,6 @@ class LLMProvider:
             if isinstance(self._provider_impl, MockLLM):
                 self._provider_impl.clear_mock_calls()
 
-    def _load_codex_auth(self) -> tuple[str, str]:
-        """
-        Load OAuth credentials from the Codex ``auth.json``.
-
-        Honors this provider's ``codex_home``, then ``CODEX_HOME`` (falling back
-        to ``~/.codex``).
-
-        Returns:
-            Tuple of (access_token, account_id).
-
-        Raises:
-            FileNotFoundError: If auth file doesn't exist.
-            ValueError: If auth file is invalid.
-        """
-        from .providers.codex_auth import default_codex_auth_file
-
-        auth_file = default_codex_auth_file(self.codex_home)
-
-        if not auth_file.exists():
-            raise FileNotFoundError(
-                f"Codex auth file not found: {auth_file}\nRun 'codex auth login' to authenticate with ChatGPT Plus/Pro."
-            )
-
-        with open(auth_file) as f:
-            data = json.load(f)
-
-        # Validate auth structure
-        auth_mode = data.get("auth_mode")
-        if auth_mode != "chatgpt":
-            raise ValueError(f"Expected auth_mode='chatgpt', got: {auth_mode}")
-
-        tokens = data.get("tokens", {})
-        access_token = tokens.get("access_token")
-        account_id = tokens.get("account_id")
-
-        if not access_token:
-            raise ValueError("No access_token found in Codex auth file. Run 'codex auth login' again.")
-
-        return access_token, account_id
-
     def with_config(
         self,
         config: Any,
@@ -1908,7 +1250,7 @@ class LLMProvider:
         """
         Return a configured wrapper for a specific bank operation.
 
-        The wrapper applies per-bank overrides (e.g. Gemini safety settings)
+        The wrapper applies per-operation reasoning overrides and trace context
         to every ``call()`` / ``call_with_tools()`` invocation without
         changing the underlying provider or its long-lived client connection.
 
@@ -1928,7 +1270,6 @@ class LLMProvider:
         trace_ctx = operation_trace_context(bank_id, operation, metadata)
         return ConfiguredLLMProvider(
             self,
-            config.llm_gemini_safety_settings,
             trace_ctx,
             reasoning_effort=reasoning_effort,
         )
@@ -1951,15 +1292,12 @@ class LLMProvider:
         """
         from ..config import ENV_LLM_API_KEY, _get_raw_config
 
-        # The raw dataclass, not get_config(): gemini_safety_settings is bank-configurable,
-        # and the static proxy refuses those. This is the process-wide default provider, so
-        # the global value is the correct one to read here.
         config = _get_raw_config()
 
-        provider = config.llm_provider
+        provider = validate_llm_provider(config.llm_provider)
         api_key = config.llm_api_key or ""
 
-        if not api_key and not requires_api_key(provider):
+        if not api_key and not requires_api_key(provider, config.llm_base_url):
             pass  # Provider handles its own auth
         elif not api_key:
             raise ValueError(f"{ENV_LLM_API_KEY} environment variable is required for provider '{provider}'")
@@ -1973,20 +1311,8 @@ class LLMProvider:
             extra_body=config.llm_extra_body,
             default_headers=config.llm_default_headers,
             cache_affinity=config.llm_cache_affinity,
-            groq_service_tier=config.llm_groq_service_tier,
             openai_service_tier=config.llm_openai_service_tier,
-            bedrock_service_tier=config.llm_bedrock_service_tier,
-            gemini_service_tier=config.llm_gemini_service_tier,
-            gemini_safety_settings=config.llm_gemini_safety_settings,
-            prompt_cache_enabled=config.llm_prompt_cache_enabled,
-            ollama_num_ctx=config.llm_ollama_num_ctx,
-            litellmrouter_config=config.llm_litellmrouter_config,
-            codex_home=config.llm_codex_home,
-            vertexai_project_id=config.llm_vertexai_project_id,
-            vertexai_region=config.llm_vertexai_region,
-            vertexai_service_account_key=config.llm_vertexai_service_account_key,
             timeout=config.llm_timeout,
-            structured_output_in_prompt=config.llm_structured_output_in_prompt,
         )
 
 
@@ -1994,11 +1320,8 @@ class ConfiguredLLMProvider:
     """
     Thin wrapper around LLMProvider that applies bank-specific config to every call.
 
-    Obtained via ``LLMProvider.with_config(resolved_config)``.  The wrapper
-    sets any provider-specific overrides (currently Gemini safety settings)
-    immediately before each call using a ContextVar token, then resets it
-    afterwards — so nesting is safe and the configuration cannot leak across
-    operations.
+    Obtained via LLMProvider.with_config(resolved_config). The wrapper binds operation
+    trace and reasoning context for each call and resets it afterwards.
 
     All attribute access falls through to the underlying provider so callers
     that read ``llm.provider``, ``llm.model``, etc. continue to work without
@@ -2008,13 +1331,11 @@ class ConfiguredLLMProvider:
     def __init__(
         self,
         provider: "AnyLLMProvider",
-        gemini_safety_settings: list | None,
         trace_ctx: Any | None = None,
         reasoning_effort: str | None = None,
     ) -> None:
         # Use object.__setattr__ to avoid triggering __getattr__
         object.__setattr__(self, "_provider", provider)
-        object.__setattr__(self, "_gemini_safety_settings", gemini_safety_settings)
         object.__setattr__(self, "_trace_ctx", trace_ctx)
         object.__setattr__(self, "_reasoning_effort", reasoning_effort)
 
@@ -2027,9 +1348,7 @@ class ConfiguredLLMProvider:
 
     async def call(self, messages: list[dict[str, Any]], **kwargs: Any) -> LLMCallResult:
         from .llm_interface import reset_reasoning_effort_override, set_reasoning_effort_override
-        from .providers.gemini_llm import _safety_settings_ctx
 
-        token = _safety_settings_ctx.set(object.__getattribute__(self, "_gemini_safety_settings"))
         trace_token = self._bind_trace_context()
         effort = object.__getattribute__(self, "_reasoning_effort")
         effort_token = set_reasoning_effort_override(effort) if effort is not None else None
@@ -2038,7 +1357,6 @@ class ConfiguredLLMProvider:
         finally:
             if effort_token is not None:
                 reset_reasoning_effort_override(effort_token)
-            _safety_settings_ctx.reset(token)
             self._reset_trace_context(trace_token)
 
     async def call_with_tools(
@@ -2048,9 +1366,7 @@ class ConfiguredLLMProvider:
         **kwargs: Any,
     ) -> "LLMToolCallResult":
         from .llm_interface import reset_reasoning_effort_override, set_reasoning_effort_override
-        from .providers.gemini_llm import _safety_settings_ctx
 
-        token = _safety_settings_ctx.set(object.__getattribute__(self, "_gemini_safety_settings"))
         trace_token = self._bind_trace_context()
         effort = object.__getattribute__(self, "_reasoning_effort")
         effort_token = set_reasoning_effort_override(effort) if effort is not None else None
@@ -2061,7 +1377,6 @@ class ConfiguredLLMProvider:
         finally:
             if effort_token is not None:
                 reset_reasoning_effort_override(effort_token)
-            _safety_settings_ctx.reset(token)
             self._reset_trace_context(trace_token)
 
     def route_for(self, metadata: dict[str, Any] | None) -> "ConfiguredLLMProvider":
@@ -2082,7 +1397,6 @@ class ConfiguredLLMProvider:
             return self
         return ConfiguredLLMProvider(
             member,
-            object.__getattribute__(self, "_gemini_safety_settings"),
             object.__getattribute__(self, "_trace_ctx"),
             reasoning_effort=object.__getattribute__(self, "_reasoning_effort"),
         )

@@ -418,8 +418,7 @@ def test_every_remote_provider_batches_through_the_shared_fan_out() -> None:
         # SplitEmbeddings is a router: each side it delegates to is checked here on its own.
         if node.name in ("Embeddings", "SplitEmbeddings"):
             continue
-        # A provider that subclasses another provider (CodexOAuthEmbeddings only refreshes
-        # an OAuth token and delegates) inherits the batching from its base.
+        # A provider that subclasses another provider inherits the batching from its base.
         if any(isinstance(base, ast.Name) and base.id != "Embeddings" for base in node.bases):
             continue
         calls = {

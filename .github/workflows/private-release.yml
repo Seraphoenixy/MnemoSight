@@ -32,19 +32,11 @@ jobs:
         with:
           node-version: "22"
           cache: npm
-      - name: Build and pack the client
-        run: |
-          npm ci
-          npm run build -w @mnemosight/client
-          npm pack -w @mnemosight/client --pack-destination dist/packages
-      - name: Build Coding Agents and Magpie, and pack Coding Agents
+      - name: Install Coding Agents dependencies
         working-directory: hindsight-integrations/coding-agents
-        run: |
-          npm ci
-          npm run prepublishOnly
-          npm pack --pack-destination ../../dist/packages
-      - name: Pack Magpie
-        run: npm pack ./hindsight-integrations/magpie --pack-destination dist/packages
+        run: npm ci
+      - name: Build combined Coding Agents and Magpie package
+        run: python scripts/release/build.py --skip-sdk --skip-ui --outdir dist/packages
       - uses: actions/upload-artifact@v6
         with:
           name: release-python-npm-packages

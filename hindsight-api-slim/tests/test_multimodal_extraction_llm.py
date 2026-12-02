@@ -109,9 +109,6 @@ async def _extract(text: str, loader, context: str):
             api_key=config.vlm_api_key or "",
             base_url=config.vlm_base_url or "",
             model=config.vlm_model,
-            vertexai_project_id=config.llm_vertexai_project_id,
-            vertexai_region=config.llm_vertexai_region,
-            vertexai_service_account_key=config.llm_vertexai_service_account_key,
         )
     facts, _, _ = await extract_facts_from_text(
         text=text,

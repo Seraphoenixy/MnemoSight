@@ -10,6 +10,7 @@ import {
   Folder,
   FolderOpen,
   Download,
+  RefreshCw,
   Search,
   X,
 } from "lucide-react";
@@ -365,6 +366,7 @@ export function ObservationTreeView() {
   const [selected, setSelected] = useState(INDEX);
   const [query, setQuery] = useState("");
   const [openMemory, setOpenMemory] = useState<string | null>(null);
+  const [reloads, setReloads] = useState(0);
   const [mode, setMode] = useState<"files" | "constellation">("files");
   const [raw, setRaw] = useState(false);
 
@@ -372,7 +374,7 @@ export function ObservationTreeView() {
   // topics. Strict modes, like the entities page: a tag should not pull in untagged memories.
   const [scopeTags, setScopeTags] = useState<string[]>([]);
   const [scopeMatch, setScopeMatch] = useState<"any" | "all">("any");
-  const scopeKey = `${bankId ?? ""}:${JSON.stringify(scopeTags)}:${scopeMatch}`;
+  const scopeKey = `${bankId ?? ""}:${JSON.stringify(scopeTags)}:${scopeMatch}:${reloads}`;
   const tree = treeState.key === scopeKey ? treeState.tree : null;
   const error = treeState.key === scopeKey ? treeState.error : null;
 
@@ -386,25 +388,25 @@ export function ObservationTreeView() {
 
   useEffect(() => {
     if (!bankId) return;
-    let stale = false;
+    const controller = new AbortController();
     client
-      .getObservationTree(bankId, {
-        tags: scopeTags,
-        tags_match: scopeMatch === "all" ? "all_strict" : "any_strict",
+      .getObservationTree(
+        bankId,
+        { tags: scopeTags, tags_match: scopeMatch === "all" ? "all_strict" : "any_strict" },
+        controller.signal
+      )
+      .then((tree) => {
+        if (!controller.signal.aborted) setTreeState({ key: scopeKey, tree, error: null });
       })
-      .then((t) => !stale && setTreeState({ key: scopeKey, tree: t, error: null }))
-      .catch(
-        (e) =>
-          !stale &&
+      .catch((error) => {
+        if (!controller.signal.aborted)
           setTreeState({
             key: scopeKey,
             tree: null,
-            error: e instanceof Error ? e.message : String(e),
-          })
-      );
-    return () => {
-      stale = true;
-    };
+            error: error instanceof Error ? error.message : String(error),
+          });
+      });
+    return () => controller.abort();
   }, [bankId, scopeTags, scopeMatch, scopeKey]);
 
   const { files, byPath, folders } = useMemo(() => {
@@ -506,6 +508,14 @@ export function ObservationTreeView() {
           { id: "constellation", label: t("constellationMode") },
         ]}
       />
+      <button
+        onClick={() => setReloads((n) => n + 1)}
+        title={t("refresh")}
+        aria-label={t("refresh")}
+        className="shrink-0 inline-flex items-center rounded-md border border-border bg-background p-1.5 text-muted-foreground hover:text-foreground"
+      >
+        <RefreshCw className="w-3.5 h-3.5" />
+      </button>
       <button
         onClick={exportZip}
         className="shrink-0 inline-flex items-center gap-1.5 rounded-md border border-border bg-background px-2.5 py-1 text-xs text-muted-foreground hover:text-foreground"

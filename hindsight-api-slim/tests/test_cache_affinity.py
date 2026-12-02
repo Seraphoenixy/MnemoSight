@@ -32,7 +32,6 @@ from hindsight_api.engine.cache_affinity import (
 )
 from hindsight_api.engine.llm_trace import LLMTraceContext, reset_trace_context, set_trace_context
 from hindsight_api.engine.llm_wrapper import LLMProvider, create_llm_provider
-from hindsight_api.engine.providers.nous_auth import NousAuthManager
 from hindsight_api.engine.providers.openai_compatible_headers import OPENAI_COMPATIBLE_USER_AGENT
 from hindsight_api.engine.providers.openai_compatible_llm import OpenAICompatibleLLM
 
@@ -48,33 +47,6 @@ def _llm(cache_affinity: str | None = None, **kwargs) -> OpenAICompatibleLLM:
     kwargs.setdefault("api_key", "test-key")
     kwargs.setdefault("model", "gpt-4o-mini")
     return OpenAICompatibleLLM(cache_affinity=cache_affinity, **kwargs)
-
-
-class _FakeNousAuth:
-    """Minimal `NousAuthManager` stand-in: a fresh token, refresh never needed.
-
-    Mirrors the fake in `test_nous_provider.py` but trimmed to what construction
-    and a no-401 `call()` touch — `access_token`, `base_url`, `_token_is_stale()`.
-    """
-
-    def __init__(self, token: str = "tok-1", base_url: str = "https://inference-api.nousresearch.com/v1"):
-        self.access_token = token
-        self.base_url = base_url
-
-    def _token_is_stale(self) -> bool:
-        return False
-
-
-def _nous_llm(cache_affinity: str | None = None, **kwargs):
-    """Construct a NousLLM through the real `create_llm_provider` factory — the
-    exact path that silently dropped `cache_affinity`/`default_headers` — with
-    Nous's ~/.hermes/auth.json read stubbed out so the test needs no real login."""
-    kwargs.setdefault("base_url", "https://inference-api.nousresearch.com/v1")
-    kwargs.setdefault("api_key", "ignored")
-    kwargs.setdefault("model", "deepseek/deepseek-v4-flash")
-    kwargs.setdefault("reasoning_effort", "low")
-    with patch.object(NousAuthManager, "from_file", return_value=_FakeNousAuth()):
-        return create_llm_provider(provider="nous", cache_affinity=cache_affinity, **kwargs)
 
 
 def _chat_response(content: str = "hello"):
@@ -156,15 +128,13 @@ async def test_openai_prompt_cache_key_coexists_with_extra_body():
     extra_body must both survive — the affinity hint merges, never replaces."""
     llm = _llm(
         "openai_prompt_cache_key",
-        provider="minimax",
-        base_url="https://api.minimax.io/v1",
-        model="MiniMax-M3",
+        base_url="https://gateway.example/v1",
+        model="gpt-4o-mini",
         extra_body={"top_p": 0.9},
     )
     create = await _call(llm, AsyncMock(return_value=_chat_response()))
     kwargs = create.call_args.kwargs
     assert _HEX32.match(kwargs[OPENAI_PROMPT_CACHE_KEY_PARAM])
-    assert kwargs["extra_body"]["thinking"] == {"type": "disabled"}  # minimax default
     assert kwargs["extra_body"]["top_p"] == 0.9  # operator config
 
 
@@ -200,8 +170,6 @@ def test_invalid_mode_raises():
         ("openai", "", CacheAffinityMode.OPENAI_PROMPT_CACHE_KEY),
         ("openai", "https://api.openai.com/v1", CacheAffinityMode.OPENAI_PROMPT_CACHE_KEY),
         ("openai", "https://my-res.openai.azure.com/openai/deployments/x", CacheAffinityMode.NONE),
-        ("fireworks", "https://api.fireworks.ai/inference/v1", CacheAffinityMode.NONE),
-        ("fireworks", "", CacheAffinityMode.NONE),
         ("openai", "https://llm.internal.example/v1", CacheAffinityMode.NONE),
     ],
 )
@@ -296,49 +264,6 @@ def test_configured_user_agent_wins_case_insensitively():
     assert OPENAI_COMPATIBLE_USER_AGENT not in llm._client.default_headers.values()
 
 
-def test_default_headers_reach_the_fireworks_client():
-    """Fireworks subclasses OpenAICompatibleLLM and had the same gap."""
-    llm = create_llm_provider(
-        provider="fireworks",
-        api_key="test-key",
-        base_url="https://api.fireworks.ai/inference/v1",
-        model="accounts/fireworks/models/llama-v3p1-8b-instruct",
-        reasoning_effort="low",
-        default_headers={"x-test": "2"},
-    )
-    assert llm._client.default_headers["x-test"] == "2"
-
-
-def test_fireworks_branch_forwards_cache_affinity():
-    llm = create_llm_provider(
-        provider="fireworks",
-        api_key="test-key",
-        base_url="https://api.fireworks.ai/inference/v1",
-        model="accounts/fireworks/models/llama-v3p1-8b-instruct",
-        reasoning_effort="low",
-        cache_affinity="xai_conv_id",
-    )
-    assert llm._cache_affinity is CacheAffinityMode.XAI_CONV_ID
-
-
-def test_default_headers_reach_the_nous_client():
-    """NousLLM subclasses OpenAICompatibleLLM and had the same gap: the `nous`
-    factory branch forwarded neither `default_headers` nor `cache_affinity`,
-    even though `NousLLM.__init__` already passes both through **kwargs."""
-    llm = _nous_llm(default_headers={"x-test": "3"})
-    assert llm._client.default_headers["x-test"] == "3"
-
-
-async def test_nous_branch_forwards_cache_affinity():
-    """AC7-style factory-branch check, taken all the way to the wire (AC1 style)
-    rather than stopping at `_cache_affinity`, since the missing kwarg here is a
-    silent no-op — the same failure shape AC10's end-to-end test exists for."""
-    llm = _nous_llm(cache_affinity="xai_conv_id")
-    create = await _call(llm, AsyncMock(return_value=_chat_response()))
-    header = create.call_args.kwargs["extra_headers"][XAI_CONV_ID_HEADER]
-    assert _HEX32.match(header)
-
-
 # ── AC8: config plumbing (env round-trip) ─────────────────────────────────────
 
 
@@ -399,11 +324,9 @@ def test_llm_provider_from_env_defaults_to_auto(clean_llm_env):
     [
         ("openai", "https://my-proxy.internal/v1"),
         ("openai", "http://localhost:8000/v1"),
-        ("ollama", "http://localhost:11434/v1"),
-        ("groq", "https://api.groq.com/openai/v1"),
-        ("deepseek", "https://api.deepseek.com"),
-        ("openrouter", "https://openrouter.ai/api/v1"),
-        ("lmstudio", "http://localhost:1234/v1"),
+        ("openai", "https://api.deepseek.com"),
+        ("openai", "https://openrouter.ai/api/v1"),
+        ("openai", "http://localhost:1234/v1"),
         ("", "https://vllm.internal/v1"),
     ],
 )
@@ -546,9 +469,7 @@ async def test_end_to_end_reflect_lane_sends_the_affinity_header(clean_llm_env):
     create = AsyncMock(return_value=_chat_response())
     reflect_llm._provider_impl._client.chat.completions.create = create
 
-    configured = reflect_llm.with_config(
-        SimpleNamespace(llm_gemini_safety_settings=None), bank_id="bank-e2e", operation="reflect"
-    )
+    configured = reflect_llm.with_config(SimpleNamespace(), bank_id="bank-e2e", operation="reflect")
     with patch("hindsight_api.engine.providers.openai_compatible_llm.get_metrics_collector"):
         await configured.call(messages=[{"role": "user", "content": "ping"}], max_retries=0)
 

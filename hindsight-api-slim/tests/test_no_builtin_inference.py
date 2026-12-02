@@ -30,7 +30,7 @@ def test_defaults_match_upstream_local_experience():
     assert DEFAULT_EMBEDDINGS_LOCAL_MODEL == "qwen3-0.6b"
     assert DEFAULT_RERANKER_PROVIDER == "rrf"
     assert DEFAULT_RERANKER_LOCAL_MODEL == "hindsight-ai/hs-rerank-1"
-    assert PROVIDER_DEFAULT_MODELS["llamacpp"] == "gemma-4-e2b-it"
+    assert PROVIDER_DEFAULT_MODELS["openai"] == "gpt-5-nano"
 
 
 def test_openai_embeddings_allows_local_base_url_without_api_key(monkeypatch):
@@ -121,6 +121,13 @@ def test_removed_reranker_providers_rejected(monkeypatch, provider):
         clear_config_cache()
 
 
-def test_llamacpp_llm_provider_creates_managed_provider():
-    llm = LLMProvider(provider="llamacpp", api_key="", base_url="", model="gemma-4-e2b-it")
+def test_managed_llamacpp_uses_openai_chat_protocol():
+    llm = LLMProvider(
+        provider="openai",
+        api_key="",
+        base_url="llamacpp://managed",
+        model="gemma-4-e2b-it",
+    )
     assert isinstance(llm._provider_impl, LlamaCppLLM)
+    assert llm._provider_impl.provider == "openai"
+    assert llm._provider_impl.managed is True

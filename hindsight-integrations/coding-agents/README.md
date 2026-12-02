@@ -18,7 +18,7 @@ agent's own settings that names an old tool needs the new name.
 
 <!-- figure: coding-agents -->
 
-[View Changelog →](https://hindsight.vectorize.io/changelog/integrations/coding-agents)
+[View Changelog →](https://hindsight.ai/oss/changelog/integrations/coding-agents)
 
 ## Does it work?
 
@@ -100,7 +100,7 @@ flag does not change it.
 
 Same command, only the harness name changes. Run after installing the package globally.
 
-#### <img src="https://hindsight.vectorize.io/img/harness/claude-code.png" alt="" width="20" height="20" /> Claude Code
+#### <img src="https://hindsight.ai/oss/img/harness/claude-code.png" alt="" width="20" height="20" /> Claude Code
 
 ```bash
 npx @vectorize-io/hindsight-coding-agents install claude-code
@@ -108,7 +108,7 @@ npx @vectorize-io/hindsight-coding-agents install claude-code
 
 3 hooks in `~/.claude/settings.json`, MCP via `claude mcp add` (user scope), and the companion skill.
 
-#### <img src="https://hindsight.vectorize.io/img/harness/codex.svg" alt="" width="20" height="20" /> Codex CLI
+#### <img src="https://hindsight.ai/oss/img/harness/codex.svg" alt="" width="20" height="20" /> Codex CLI
 
 ```bash
 npx @vectorize-io/hindsight-coding-agents install codex
@@ -116,7 +116,7 @@ npx @vectorize-io/hindsight-coding-agents install codex
 
 3 hooks in `~/.codex/hooks.json` plus `[mcp_servers]` in `config.toml` (needs `codex_hooks = true`).
 
-#### <img src="https://hindsight.vectorize.io/img/harness/dcode.svg" alt="" width="20" height="20" /> DeepAgents Dcode
+#### <img src="https://hindsight.ai/oss/img/harness/dcode.svg" alt="" width="20" height="20" /> DeepAgents Dcode
 
 ```bash
 npx @vectorize-io/hindsight-coding-agents install dcode
@@ -137,7 +137,7 @@ capture an initiative or ingest a document. For the same reason Dcode gets no on
 survey: the survey runs only under the current agent's own CLI, and only Claude Code, Codex,
 Antigravity and opencode v1 have a headless, read-only recipe for it.
 
-#### <img src="https://hindsight.vectorize.io/img/harness/opencode.png" alt="" width="20" height="20" /> opencode
+#### <img src="https://hindsight.ai/oss/img/harness/opencode.png" alt="" width="20" height="20" /> opencode
 
 ```bash
 npx @vectorize-io/hindsight-coding-agents install opencode
@@ -145,7 +145,7 @@ npx @vectorize-io/hindsight-coding-agents install opencode
 
 A plugin entry in `~/.config/opencode/opencode.json` — native tools, no MCP needed.
 
-#### <img src="https://hindsight.vectorize.io/img/harness/opencode.png" alt="" width="20" height="20" /> opencode 2
+#### <img src="https://hindsight.ai/oss/img/harness/opencode.png" alt="" width="20" height="20" /> opencode 2
 
 ```bash
 npx @vectorize-io/hindsight-coding-agents install opencode2
@@ -165,7 +165,7 @@ The companion skill is identical too, but it is registered in memory through v2'
 than copied into a skills directory — opencode2 has none of its own, and the two it reads belong to
 other agents.
 
-#### <img src="https://hindsight.vectorize.io/img/harness/kilo.svg" alt="" width="20" height="20" /> Kilo CLI
+#### <img src="https://hindsight.ai/oss/img/harness/kilo.svg" alt="" width="20" height="20" /> Kilo CLI
 
 ```bash
 npx @vectorize-io/hindsight-coding-agents install kilo
@@ -173,7 +173,7 @@ npx @vectorize-io/hindsight-coding-agents install kilo
 
 A plugin entry in `~/.config/kilo/kilo.json[c]`.
 
-#### <img src="https://hindsight.vectorize.io/img/harness/cursor-cli.svg" alt="" width="20" height="20" /> Cursor CLI
+#### <img src="https://hindsight.ai/oss/img/harness/cursor-cli.svg" alt="" width="20" height="20" /> Cursor CLI
 
 ```bash
 npx @vectorize-io/hindsight-coding-agents install cursor-cli
@@ -181,7 +181,7 @@ npx @vectorize-io/hindsight-coding-agents install cursor-cli
 
 Hooks in `~/.cursor/hooks.json`, `~/.cursor/mcp.json`, and the companion skill.
 
-#### <img src="https://hindsight.vectorize.io/img/harness/copilot-cli.svg" alt="" width="20" height="20" /> GitHub Copilot CLI
+#### <img src="https://hindsight.ai/oss/img/harness/copilot-cli.svg" alt="" width="20" height="20" /> GitHub Copilot CLI
 
 ```bash
 npx @vectorize-io/hindsight-coding-agents install copilot-cli
@@ -189,7 +189,7 @@ npx @vectorize-io/hindsight-coding-agents install copilot-cli
 
 `~/.copilot/hooks/`, `mcp-config.json`, and the companion skill.
 
-#### <img src="https://hindsight.vectorize.io/img/harness/grok-build.svg" alt="" width="20" height="20" /> Grok Build
+#### <img src="https://hindsight.ai/oss/img/harness/grok-build.svg" alt="" width="20" height="20" /> Grok Build
 
 ```bash
 npx @vectorize-io/hindsight-coding-agents install grok-build
@@ -201,7 +201,7 @@ Grok, so a machine wired for both hosts records each Grok session once. Grok pas
 the model only from tool hooks, so the session and prompt context arrive with the result of the
 agent's first tool call after each prompt (a `PostToolUse` hook).
 
-#### <img src="https://hindsight.vectorize.io/img/harness/qwen-code.svg" alt="" width="20" height="20" /> Qwen Code
+#### <img src="https://hindsight.ai/oss/img/harness/qwen-code.svg" alt="" width="20" height="20" /> Qwen Code
 
 ```bash
 npx @vectorize-io/hindsight-coding-agents install qwen-code
@@ -215,7 +215,7 @@ Native hooks in `~/.qwen/settings.json`, plus MCP and the companion skill.
 > continuations, so interactive sessions recall once per prompt while headless (`qwen -p`),
 > `serve`, SDK and ACP sessions seed and retain but do not recall.
 
-#### <img src="https://hindsight.vectorize.io/img/harness/kimi-code.svg" alt="" width="20" height="20" /> Kimi Code
+#### <img src="https://hindsight.ai/oss/img/harness/kimi-code.svg" alt="" width="20" height="20" /> Kimi Code
 
 ```bash
 npx @vectorize-io/hindsight-coding-agents install kimi-code
@@ -228,7 +228,7 @@ Native hooks in `~/.kimi-code/config.toml`, plus MCP in `~/.kimi-code/mcp.json` 
 > recalled memory arrives on the first prompt instead, as a `<hook_result>` block. Sessions are
 > retained from every agent's `wire.jsonl` under the session directory, subagents included.
 
-#### <img src="https://hindsight.vectorize.io/img/harness/factory-droid.svg" alt="" width="20" height="20" /> Factory Droid
+#### <img src="https://hindsight.ai/oss/img/harness/factory-droid.svg" alt="" width="20" height="20" /> Factory Droid
 
 ```bash
 npx @vectorize-io/hindsight-coding-agents install factory-droid
@@ -243,7 +243,7 @@ user-managed MCP server already named `hindsight`. Droid's hook protocol matches
 injection use the same protocol; write-back also handles Droid's cancellation notification because
 Droid does not emit `Stop` after a cancelled turn.
 
-#### <img src="https://hindsight.vectorize.io/img/harness/zcode.svg" alt="" width="20" height="20" /> ZCode
+#### <img src="https://hindsight.ai/oss/img/harness/zcode.svg" alt="" width="20" height="20" /> ZCode
 
 ```bash
 npx @vectorize-io/hindsight-coding-agents install zcode
@@ -267,7 +267,7 @@ refuses to touch an MCP server named `hindsight` that it did not write.
 > appending each new turn to the same session document. `--import-conversations` is therefore not
 > available for ZCode: there is no past history on disk to backfill from.
 
-#### <img src="https://hindsight.vectorize.io/img/harness/traecode.png" alt="" width="20" height="20" /> TraeCode
+#### <img src="https://hindsight.ai/oss/img/harness/traecode.png" alt="" width="20" height="20" /> TraeCode
 
 ```bash
 npx @vectorize-io/hindsight-coding-agents install traecode
@@ -317,7 +317,7 @@ once there.
 > `last_assistant_message`. `--import-conversations` is therefore not available for TraeCode:
 > there is no past history on disk to backfill from.
 
-#### <img src="https://hindsight.vectorize.io/img/harness/antigravity-cli.png" alt="" width="20" height="20" /> Antigravity CLI
+#### <img src="https://hindsight.ai/oss/img/harness/antigravity-cli.png" alt="" width="20" height="20" /> Antigravity CLI
 
 ```bash
 npx @vectorize-io/hindsight-coding-agents install agy
@@ -325,7 +325,7 @@ npx @vectorize-io/hindsight-coding-agents install agy
 
 Lifecycle hooks, MCP, and the `Hindsight · <bank>` status line.
 
-#### <img src="https://hindsight.vectorize.io/img/harness/devin-cli.svg" alt="" width="20" height="20" /> Devin CLI
+#### <img src="https://hindsight.ai/oss/img/harness/devin-cli.svg" alt="" width="20" height="20" /> Devin CLI
 
 ```bash
 npx @vectorize-io/hindsight-coding-agents install devin-cli
@@ -333,7 +333,7 @@ npx @vectorize-io/hindsight-coding-agents install devin-cli
 
 Hooks in `~/.config/devin/config.json` plus MCP. Needs Node 22.5+ — see below.
 
-#### <img src="https://hindsight.vectorize.io/img/harness/cline-cli.svg" alt="" width="20" height="20" /> Cline CLI
+#### <img src="https://hindsight.ai/oss/img/harness/cline-cli.svg" alt="" width="20" height="20" /> Cline CLI
 
 ```bash
 npx @vectorize-io/hindsight-coding-agents install cline-cli
@@ -341,7 +341,7 @@ npx @vectorize-io/hindsight-coding-agents install cline-cli
 
 A native plugin via `cline plugin install`, plus MCP and the companion skill.
 
-#### <img src="https://hindsight.vectorize.io/img/harness/pi.svg" alt="" width="20" height="20" /> pi
+#### <img src="https://hindsight.ai/oss/img/harness/pi.svg" alt="" width="20" height="20" /> pi
 
 ```bash
 npx @vectorize-io/hindsight-coding-agents install pi
@@ -357,7 +357,7 @@ whichever host it did not name would load the other's bundle and report itself a
 taking that harness's config section and stamping every document it retains with it. So the package
 carries no `pi` key at all, and each host is pointed at its own bundle by the install command above.
 
-#### <img src="https://hindsight.vectorize.io/img/harness/prime-agent.svg" alt="" width="20" height="20" /> Prime Agent
+#### <img src="https://hindsight.ai/oss/img/harness/prime-agent.svg" alt="" width="20" height="20" /> Prime Agent
 
 ```bash
 npx @vectorize-io/hindsight-coding-agents install prime-agent
@@ -371,7 +371,7 @@ each host loads its own entry from its own settings file, and like every other p
 when you open Prime Agent. Separate entries are what keeps each side attributable — its own
 `harnesses.<name>` config section, and its own agent stamped on every document it retains.
 
-#### <img src="https://hindsight.vectorize.io/img/harness/dsh.svg" alt="" width="20" height="20" /> DeepSeek Harness
+#### <img src="https://hindsight.ai/oss/img/harness/dsh.svg" alt="" width="20" height="20" /> DeepSeek Harness
 
 ```bash
 npx @vectorize-io/hindsight-coding-agents install dsh
@@ -380,8 +380,10 @@ npx @vectorize-io/hindsight-coding-agents install dsh
 A Cordis plugin row in `$DSH_HOME/cordis.patch.yml` (`~/.dsh` by default), which every dsh profile
 composes — native tools, no MCP needed. Two dsh-specific notes: one dsh process serves **several
 repositories** (its Web UI opens each session in whatever directory you pick), so the bank is
-resolved per session workspace rather than once per process; and dsh has no plugin-facing notice
-channel, so the seed line goes to the plugin log rather than the UI. A **forked** session saves only
+resolved per session workspace rather than once per process, and a session (not a subagent) sees
+the `hindsight_*` tools only when its own workspace has memory on (dsh 0.2.2; the 0.2.3 alphas list
+them in every session, where a call outside an opted-in workspace answers that memory is off); and
+dsh has no plugin-facing notice channel, so the seed line goes to the plugin log rather than the UI. A **forked** session saves only
 the turns it adds after the fork — the part it inherited is already in the parent's conversation.
 Everything model-facing —
 recalled memory, the pages preamble, the `hindsight_*` tools — is unaffected. If you prefer the
@@ -390,10 +392,11 @@ too: the package ships the profile patch layer, so nothing else needs editing. E
 companion skill — a plugin wired by the host's own plugin manager installs it itself on the first
 session, since that route never runs our installer.
 
-Management is available through the [Magpie plugin](../magpie/README.md). DSH only
-provides memory hooks and tools: it adds no sidebar page, management commands or UI startup.
+Management is available through the bundled Magpie plugin (`magpie/` in release
+artifacts and `../magpie/` in the source checkout). DSH only provides memory
+hooks and tools: it adds no sidebar page, management commands or UI startup.
 
-#### <img src="https://hindsight.vectorize.io/img/harness/workbuddy.png" alt="" width="20" height="20" /> WorkBuddy
+#### <img src="https://hindsight.ai/oss/img/harness/workbuddy.png" alt="" width="20" height="20" /> WorkBuddy
 
 ```bash
 npx @vectorize-io/hindsight-coding-agents install workbuddy
@@ -405,7 +408,7 @@ companion skill in `~/.workbuddy/skills`. WorkBuddy (Tencent's AI workbench) is 
 transcript schema (`type:"message"` records carrying top-level `role`/`content`), which the
 package's own reader normalizes.
 
-#### <img src="https://hindsight.vectorize.io/img/harness/codebuddy.png" alt="" width="20" height="20" /> CodeBuddy
+#### <img src="https://hindsight.ai/oss/img/harness/codebuddy.png" alt="" width="20" height="20" /> CodeBuddy
 
 ```bash
 npx @vectorize-io/hindsight-coding-agents install codebuddy
@@ -666,7 +669,7 @@ hook by Codex...), so one shared config serves several agents side by side:
 
 ```jsonc
 {
-  "apiUrl": "https://api.hindsight.vectorize.io",
+  "apiUrl": "https://api.hindsight.ai",
   "harnesses": {
     "opencode": { "injectTimeoutMs": 2000 },
     "claude-code": { "disabled": true }, // e.g. memory off for Claude only
@@ -701,7 +704,7 @@ Ingestion time and recency alone do not establish occurrence, deployment or supe
 
 The following settings are listed in the order they are resolved by the host.
 
-- **`apiUrl`** — default `https://api.hindsight.vectorize.io`: Hindsight API base URL (set to
+- **`apiUrl`** — default `https://api.hindsight.ai`: Hindsight API base URL (set to
   `http://localhost:8888` for a local server)
 
 - **`apiToken`** — bearer token, required for Hindsight Cloud: with the Cloud URL and no token,
@@ -1434,7 +1437,7 @@ Every document this integration writes carries provenance tags — `source:chat`
 what filters recall and draws each document's agent logo, and they stay on the facts.
 
 They are not, however, a good boundary for
-[observations](https://hindsight.vectorize.io/developer/observations). Consolidation's own
+[observations](https://hindsight.ai/oss/developer/observations). Consolidation's own
 default (`combined`) builds one observation set per distinct tag set, so the same repository
 worked on by two agents would grow two parallel sets of beliefs — one per harness — that never
 merge, each blind to the other, at double the consolidation cost. Which agent happened to be typing
@@ -1515,7 +1518,8 @@ the live session write-back — no export step.
 Local Hindsight for trying it out:
 
 ```bash
-docker run -d -p 8888:8888 -p 9999:9999 -e HINDSIGHT_API_LLM_PROVIDER=gemini \
+docker run -d -p 8888:8888 -p 9999:9999 -e HINDSIGHT_API_LLM_PROVIDER=openai \
+  -e HINDSIGHT_API_LLM_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai \
   -e HINDSIGHT_API_LLM_API_KEY=$GEMINI_API_KEY -e HINDSIGHT_API_LLM_MODEL=gemini-2.5-flash \
   ghcr.io/vectorize-io/hindsight:latest
 ```
@@ -1638,7 +1642,7 @@ and `apiToken` from the config (in daemon mode, `http://127.0.0.1:<apiPort>`), a
 from the session banner. A bank id like `coding-agent::my-repo` goes into the path as is.
 
 ```bash
-API=https://api.hindsight.vectorize.io; BANK='coding-agent::my-repo'
+API=https://api.hindsight.ai; BANK='coding-agent::my-repo'
 AUTH="Authorization: Bearer <apiToken>"   # drop the -H "$AUTH" for a server without auth
 curl -s -H "$AUTH" "$API/v1/default/banks/$BANK/stats"       # memory, document and pending counts
 curl -s -H "$AUTH" "$API/v1/default/banks/$BANK/documents"   # what was retained (gitlog, survey, sessions)

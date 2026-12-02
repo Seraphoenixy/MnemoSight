@@ -37,30 +37,13 @@ yourself after a release that adds a new hook, or to wire another agent.
 
 ## Local daemon settings (daemon mode)
 
-Daemon settings keep the names the old per-agent Claude Code plugin used, so an existing
-environment carries over unchanged:
+- `serverMode` — env: `HINDSIGHT_SERVER_MODE`; default: `self-hosted`; meaning: `cloud`,
+  `self-hosted`, or `daemon`
+- `apiPort` — env: `HINDSIGHT_API_PORT`; default: `8888`; meaning: local API port in daemon mode
+- `daemonAutoStart` — env: `HINDSIGHT_DAEMON_AUTO_START`; default: `true`; meaning: start the API at
+  session start; `false` only uses an existing server
 
-- `serverMode` — env: `HINDSIGHT_SERVER_MODE`; default: `daemon`; meaning: `cloud` | `self-hosted` |
-  `daemon`
-- `apiPort` — env: `HINDSIGHT_API_PORT`; default: `9077`; meaning: port the local daemon listens on
-- `daemonIdleTimeout` — env: `HINDSIGHT_DAEMON_IDLE_TIMEOUT`; default: —; meaning: deprecated,
-  ignored: the daemon no longer exits on its own
-- `daemonProfile` — env: `HINDSIGHT_DAEMON_PROFILE`; default: `coding-agent`; meaning: which local
-  database it uses
-- `daemonAutoStart` — env: `HINDSIGHT_DAEMON_AUTO_START`; default: `true`; meaning: start the daemon
-  on session start; `false` only uses an already-running server
-- `embedVersion` — env: `HINDSIGHT_EMBED_VERSION`; default: `latest`; meaning: which
-  `hindsight-embed` release to run
-- `embedPackagePath` — env: `HINDSIGHT_EMBED_PACKAGE_PATH`; default: —; meaning: run a local
-  checkout instead (development)
-
-Auto-start only ever reuses a profile that already exists; a host opening a session never creates
-one. Configure the profile once — the management panel's Local settings page, or
-`hindsight-embed profile create` — and every later session starts the same daemon. Set
-`daemonAutoStart: false` to leave the daemon's lifecycle entirely to that explicit surface.
-
-Any `HINDSIGHT_API_*` variable you export is forwarded to the daemon, so server-side settings need
-no equivalent here.
+Any `HINDSIGHT_API_*` variables exported to the plugin are forwarded to the daemon.
 
 ## Configuration
 
@@ -173,7 +156,7 @@ hook by Codex...), so one shared config serves several agents side by side:
 
 ```jsonc
 {
-  "apiUrl": "https://api.hindsight.vectorize.io",
+  "apiUrl": "https://api.hindsight.ai",
   "harnesses": {
     "opencode": { "injectTimeoutMs": 2000 },
     "claude-code": { "disabled": true }, // e.g. memory off for Claude only
@@ -208,7 +191,7 @@ Ingestion time and recency alone do not establish occurrence, deployment or supe
 
 The following settings are listed in the order they are resolved by the host.
 
-- **`apiUrl`** — default `https://api.hindsight.vectorize.io`: Hindsight API base URL (set to
+- **`apiUrl`** — default `https://api.hindsight.ai`: Hindsight API base URL (set to
   `http://localhost:8888` for a local server)
 
 - **`apiToken`** — bearer token, required for Hindsight Cloud: with the Cloud URL and no token,
@@ -942,7 +925,7 @@ Every document this integration writes carries provenance tags — `source:chat`
 what filters recall and draws each document's agent logo, and they stay on the facts.
 
 They are not, however, a good boundary for
-[observations](https://hindsight.vectorize.io/developer/observations). Consolidation's own
+[observations](https://hindsight.ai/oss/developer/observations). Consolidation's own
 default (`combined`) builds one observation set per distinct tag set, so the same repository
 worked on by two agents would grow two parallel sets of beliefs — one per harness — that never
 merge, each blind to the other, at double the consolidation cost. Which agent happened to be typing
@@ -1098,7 +1081,7 @@ and `apiToken` from the config (in daemon mode, `http://127.0.0.1:<apiPort>`), a
 from the session banner. A bank id like `coding-agent::my-repo` goes into the path as is.
 
 ```bash
-API=https://api.hindsight.vectorize.io; BANK='coding-agent::my-repo'
+API=https://api.hindsight.ai; BANK='coding-agent::my-repo'
 AUTH="Authorization: Bearer <apiToken>"   # drop the -H "$AUTH" for a server without auth
 curl -s -H "$AUTH" "$API/v1/default/banks/$BANK/stats"       # memory, document and pending counts
 curl -s -H "$AUTH" "$API/v1/default/banks/$BANK/documents"   # what was retained (gitlog, survey, sessions)

@@ -9,7 +9,6 @@ natively (`local`, `zeroentropy`) must be unaffected, and unset prefixes must le
 every provider's payload byte-identical.
 """
 
-import json
 import os
 from types import SimpleNamespace
 
@@ -140,30 +139,6 @@ def test_every_text_in_provider_receives_the_prefixes(provider, extra_env, expec
     embeddings = embeddings_module.create_embeddings_from_env()
 
     assert isinstance(embeddings, getattr(embeddings_module, expected_class))
-    assert embeddings.query_prefix == "query: "
-    assert embeddings.passage_prefix == "passage: "
-
-
-def test_openai_codex_provider_receives_configured_prefixes(tmp_path, monkeypatch):
-    """The Codex OAuth path wraps the same endpoint, so it must forward the prefixes too."""
-    from hindsight_api.engine.embeddings import CodexOAuthEmbeddings, create_embeddings_from_env
-
-    codex_dir = tmp_path / ".codex"
-    codex_dir.mkdir()
-    (codex_dir / "auth.json").write_text(
-        json.dumps({"auth_mode": "chatgpt", "tokens": {"access_token": "codex-token", "account_id": "acct"}})
-    )
-    monkeypatch.setenv("HOME", str(tmp_path))
-    # Codex auth resolves CODEX_HOME first, so pin resolution to the patched HOME.
-    monkeypatch.delenv("CODEX_HOME", raising=False)
-
-    os.environ["HINDSIGHT_API_LLM_PROVIDER"] = "mock"
-    os.environ["HINDSIGHT_API_EMBEDDINGS_PROVIDER"] = "openai-codex"
-    os.environ["HINDSIGHT_API_EMBEDDINGS_QUERY_PREFIX"] = "query: "
-    os.environ["HINDSIGHT_API_EMBEDDINGS_PASSAGE_PREFIX"] = "passage: "
-
-    embeddings = create_embeddings_from_env()
-    assert isinstance(embeddings, CodexOAuthEmbeddings)
     assert embeddings.query_prefix == "query: "
     assert embeddings.passage_prefix == "passage: "
 

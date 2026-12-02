@@ -102,16 +102,15 @@ An answer can carry:
 
 | Field | Effect |
 | --- | --- |
-| `llm` | Send the call to this LLM instead of the server's: provider, model, base URL, key and the other per-LLM settings (`LLMMemberConfig`, the shape of a multi-LLM chain member). Fields left unset inherit the server's global LLM defaults, except its credentials (default headers, Vertex service account, Codex home, LiteLLM router config); timeouts and retries inherit the operation's. |
+| `llm` | Send the call to this LLM instead of the server's: protocol, model, base URL, key and the other per-LLM settings (`LLMMemberConfig`, the shape of a multi-LLM chain member). Fields left unset inherit the server's global LLM defaults, except its credentials (default headers); timeouts and retries inherit the operation's. |
 | `api_key` | The key for the LLM the call goes to (the server's, or `llm`'s — it fills an `llm` that has no key of its own). |
 | `headers` | Extra request headers, e.g. a gateway's customer id. |
 
 Things to know:
 
 - **The choice is server-side.** Nothing comes from the API caller. If your extension builds an answer from something a caller can write (bank config, metadata), validate it — otherwise that is where an endpoint or a key would come from user input.
-- **Credentials without `llm` cost no new client.** The key and headers go on a per-call copy of the existing SDK client that shares its connection pool. Supported on OpenAI-compatible endpoints (`openai`, `groq`, `deepseek`, `openrouter`, `fireworks`, `lmstudio`, any gateway set as `base_url`, ...), `anthropic` and `litellm` routed to a keyed backend (OpenAI, Anthropic, Azure, Gemini AI Studio, OpenRouter, a LiteLLM proxy, ...). A call to any other provider (`gemini`, `vertexai`, `ollama`, `bedrock`, `litellmrouter`, the OAuth/CLI providers) that the answer gives a key or headers to is **refused**, never sent on the configured credentials. To change the key of one of those, answer with a whole `llm` instead. A key is also refused when the server's default headers carry a credential (`Authorization`, `x-api-key`, `x-portkey-api-key`, ...) the answer does not override, since the SDK would send that one instead.
+- **Credentials without `llm` cost no new client.** The key and headers go on a per-call copy of the existing SDK client that shares its connection pool. This works for `openai` Chat Completions, `openai-responses`, and `anthropic`. Any API-compatible gateway selected through `base_url` remains part of its protocol. A key is refused when the server's default headers carry a credential (`Authorization`, `x-api-key`, ...) that the answer does not override, since the SDK would send that one instead.
 - **Asked once per LLM in a chain.** With a multi-LLM chain or a provider per operation, each LLM is asked separately; check `target.provider` before handing out a key meant for one of them.
-- **Reflect prompt caching is off** while the extension is installed: Gemini's step-by-step reflect cache is created on the server's LLM, outside the calls the extension decides.
 - **An `llm` answer is built once and reused**, up to 64 distinct LLMs per process (least recently used are dropped). An extension that answers with one LLM per user on a large user base should use a gateway and `api_key` instead.
 - **No batch retain.** `HINDSIGHT_API_RETAIN_BATCH_ENABLED=true` with this extension fails at startup: batch jobs are submitted on the server's LLM.
 - **LLM calls only.** Embeddings and reranking keep their own configuration.
@@ -138,50 +137,10 @@ Things to know:
 - **Lifecycle:** `on_startup()` runs when the memory engine initializes, before any model call; `on_shutdown()` when it closes, after the workers have stopped, so a buffer can be written out completely.
 - **It sees the same calls `llm_requests` tracing sees**, whether or not that table is written, and in the API and the worker alike. Load it in both.
 - **`input` and `output` are the call's content** (prompts and memories included). Treat what you store accordingly.
-- **Operation runs (optional):** override `record_operation(run)` to also receive an `OperationRun` when each retain, recall, reflect, consolidation or mental-model refresh ends, wherever it started (HTTP, MCP or a queued task). It carries the run's wall time, its success or error, the model calls it made (count, summed time and tokens), its calls into the memories store (count and summed time, measured at the store's interface), the engine's timed phases, and for a queued task its id and when it was queued. Every `ModelCall` made inside a run carries the run's id as `operation_id`, so the two join. A run opened inside another (a mental-model refresh's reflect pass) is its own run with `parent_id` set, and keeps only its own figures. Same rule as `record()`: buffer and return.
+- **Operation runs (optional):** override `record_operation(run)` to also receive an `OperationRun` when each retain, recall, reflect, consolidation or mental-model refresh ends, wherever it started (HTTP, MCP or a queued task). It carries the run's wall time, its success or error, the model calls it made (count, summed time and tokens), its calls into the memories store (count and summed time, measured at the store's interface), the engine's timed phases, and for a queued task its id and when it was queued. Every `ModelCall` made inside a run carries the run's id as `operation_id`, so the two join. A call made by a queued task also carries that task's background operation id as `metadata["operation_id"]`, the id the operations API and the request history use. A run opened inside another (a mental-model refresh's reflect pass) is its own run with `parent_id` set, and keeps only its own figures. Same rule as `record()`: buffer and return.
 - **`current_operation_id()`** (`hindsight_api.operation_runs`) returns the run in progress, for a memories store that wants to tag its own requests with it.
 
 ---
-
-### Custom LLM provider
-
-Your own class as the LLM, for a backend no built-in provider speaks (or speaks almost right). Name it by import path wherever a provider goes:
-
-```bash
-HINDSIGHT_API_LLM_PROVIDER=mypackage.llm:MyLLM          # every operation
-HINDSIGHT_API_RETAIN_LLM_PROVIDER=mypackage.llm:MyLLM   # or just one
-```
-
-Any value with a `:` is read as `package.module:ClassName`; it works in the global and per-operation settings, in a failover chain, and as the provider an `LLMRequestExtension` picks (which is how to choose one per bank). The class must subclass `LLMInterface` (`hindsight_api.engine.llm_interface`) and is constructed with keyword arguments: `provider`, `api_key`, `base_url`, `model`, `reasoning_effort` and `timeout` (stored by `LLMInterface.__init__`), plus `extra_body` and `default_headers`. A path that does not import, or a class that is not an `LLMInterface`, stops the server at startup.
-
-Implement:
-
-- **`call(...) -> LLMCallResult`**: one completion. With a `response_format` (a Pydantic model), return the parsed model as `content`, unless `skip_validation` is set. Tool calls also go through `call`, as a response schema, so there is nothing else to implement for reflect.
-- **`verify_connection()`**: the startup check. Raise to refuse to start.
-- **`cleanup()`**: close your clients.
-- **Batch (optional)**: return `True` from `supports_batch_api()` and implement `submit_batch(requests: list[BatchRequest]) -> BatchSubmission`, `get_batch_status(batch_id) -> BatchStatus` and `retrieve_batch_results(batch_id) -> list[BatchResult]` (models in `hindsight_api.engine.response_models`). Each `BatchRequest.body` is an OpenAI chat-completions body. With `HINDSIGHT_API_RETAIN_BATCH_ENABLED=true`, retain then goes through your batch API.
-
-To change one detail of a built-in provider, subclass it instead, and pass the parent the provider name of the wire dialect it speaks (the configured `provider` is your class path, which the built-in classes do not accept):
-
-```python
-from typing import Any
-
-from hindsight_api.engine.providers.openai_compatible_llm import OpenAICompatibleLLM
-
-
-class MyBatchHost(OpenAICompatibleLLM):
-    def __init__(self, **kwargs: Any) -> None:
-        kwargs["provider"] = "openai"
-        super().__init__(**kwargs)
-```
-
-An OpenAI-compatible batch host that needs a `name` on batch creation and rejects `response_format` is such a subclass, overriding `verify_connection` and `submit_batch`.
-
-No API key is required for a custom provider; check for one in `verify_connection` if yours needs it. `tests/test_custom_llm_provider.py` in the repository holds a complete, tested example (`EchoProvider`). Install the package the same way as any extension (see [Deploying Custom Extensions](#deploying-custom-extensions)).
-
-:::caution
-`LLMInterface` is an internal interface made public. It may change between minor versions; pin your Hindsight version and check the changelog when upgrading.
-:::
 
 ---
 
@@ -478,15 +437,20 @@ call this hook.
 
 Two optional hooks let a validator see what is about to be written and drop it
 or change its tags. Each returns one `MemoryReview(keep=True, tags=None)` per
-item, in order, or `None` to keep everything as is. `tags`, when set, replaces
-the item's tags. Text can't be changed.
+item, in order, or `None` to keep everything as is. `tags=None` leaves the
+item's tags as they are; a list replaces them, and `tags=[]` stores the item
+with no tags at all — note an untagged memory matches the non-strict tag filters
+(`any`, `all`), so clearing can widen who sees it. Text can't be changed.
 
 - `filter_retain_facts(ctx: RetainFactsContext)` runs after a retain extracts
   its memories and before they are embedded and stored. `ctx.facts` holds each
   memory's `text`, `fact_type`, `tags` and `entities`, and `ctx.document_id`
   names the document. A large document is extracted in batches, so one retain
   can call the hook several times. When a document is retained again, the
-  memories of its unchanged chunks are kept without passing through the hook.
+  memories of its unchanged chunks are kept without passing through the hook,
+  and they keep the tags the hook gave them. If the retain changes the
+  document's tags, those memories lose only the tags the document dropped and
+  gain the ones it added; a tags update on the document works the same way.
   The extraction dry run calls no validator hook, so its preview still lists
   the memories this hook would drop.
 - `filter_consolidation_actions(ctx: ConsolidationActionsContext)` runs after a

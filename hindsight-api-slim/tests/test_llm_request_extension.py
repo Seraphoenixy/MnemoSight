@@ -60,21 +60,36 @@ def install():
     install_llm_request_extension(None)
 
 
+def _chat_stream(content: str = "ok", *, model: str = "m") -> bytes:
+    """A minimal OpenAI-compatible SSE chat-completion response."""
+    chunks = [
+        {
+            "id": "x",
+            "object": "chat.completion.chunk",
+            "created": 0,
+            "model": model,
+            "choices": [{"index": 0, "delta": {"role": "assistant", "content": content}, "finish_reason": None}],
+        },
+        {
+            "id": "x",
+            "object": "chat.completion.chunk",
+            "created": 0,
+            "model": model,
+            "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}],
+            "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
+        },
+    ]
+    lines = [f"data: {json.dumps(chunk)}\n\n" for chunk in chunks]
+    return ("".join(lines) + "data: [DONE]\n\n").encode()
+
+
 def _openai_provider(seen: list[httpx.Request], content: str = "ok") -> LLMProvider:
     def handler(request: httpx.Request) -> httpx.Response:
         seen.append(request)
         return httpx.Response(
             200,
-            json={
-                "id": "x",
-                "object": "chat.completion",
-                "created": 0,
-                "model": "m",
-                "choices": [
-                    {"index": 0, "message": {"role": "assistant", "content": content}, "finish_reason": "stop"}
-                ],
-                "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
-            },
+            content=_chat_stream(content),
+            headers={"content-type": "text/event-stream"},
         )
 
     llm = LLMProvider(provider="openai", api_key="server-key", base_url="http://gateway.test/v1", model="m")
@@ -115,7 +130,7 @@ def _anthropic_provider(seen: list[httpx.Request], content: str = "ok") -> LLMPr
 
 def _bank_config() -> object:
     class _Config:
-        llm_gemini_safety_settings = None
+        pass
 
     return _Config()
 
@@ -197,17 +212,6 @@ async def test_override_does_not_leak_into_the_next_call(install):
 _DONE_REPLY = '{"call": {"name": "done", "arguments": {}}}'
 
 
-def _chat_completion(model: str, content: str = "ok") -> dict:
-    return {
-        "id": "x",
-        "object": "chat.completion",
-        "created": 0,
-        "model": model,
-        "choices": [{"index": 0, "message": {"role": "assistant", "content": content}, "finish_reason": "stop"}],
-        "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
-    }
-
-
 async def test_answer_can_send_the_call_to_another_llm(install):
     """Provider, endpoint, model and key all come from the answer; the server's LLM
     receives nothing."""
@@ -216,8 +220,12 @@ async def test_answer_can_send_the_call_to_another_llm(install):
 
     async def handler(request: web.Request) -> web.StreamResponse:
         received.append(request)
-        bodies.append(await request.json())
-        return web.json_response(_chat_completion("bank-model"))
+        body = await request.json()
+        bodies.append(body)
+        return web.Response(
+            body=_chat_stream(model="bank-model"),
+            content_type="text/event-stream",
+        )
 
     server_seen: list[httpx.Request] = []
     async with stub_server(handler) as base_url:
@@ -240,8 +248,12 @@ async def test_tool_calls_go_to_the_chosen_llm_too(install):
     received: list[str] = []
 
     async def handler(request: web.Request) -> web.StreamResponse:
-        received.append((await request.json())["model"])
-        return web.json_response(_chat_completion("bank-model", _DONE_REPLY))
+        body = await request.json()
+        received.append(body["model"])
+        return web.Response(
+            body=_chat_stream(_DONE_REPLY, model="bank-model"),
+            content_type="text/event-stream",
+        )
 
     server_seen: list[httpx.Request] = []
     async with stub_server(handler) as base_url:
@@ -315,7 +327,10 @@ async def test_a_chosen_llm_without_a_key_takes_the_answers_key(install):
 
     async def handler(request: web.Request) -> web.StreamResponse:
         received.append(request.headers["Authorization"])
-        return web.json_response(_chat_completion("bank-model"))
+        return web.Response(
+            body=_chat_stream(model="bank-model"),
+            content_type="text/event-stream",
+        )
 
     async with stub_server(handler) as base_url:
         member = LLMMemberConfig(provider="openai", api_key=None, model="bank-model", base_url=f"{base_url}/v1")
@@ -341,8 +356,6 @@ async def test_a_chosen_llm_inherits_none_of_the_servers_credentials(install, mo
     server_config = dataclasses.replace(
         config_module._get_raw_config(),
         llm_default_headers={"x-portkey-api-key": "server-gateway-key"},
-        llm_vertexai_service_account_key="/server/sa.json",
-        llm_codex_home="/server/codex",
     )
     monkeypatch.setattr(config_module, "_get_raw_config", lambda: server_config)
     from hindsight_api.engine import memory_engine
@@ -355,10 +368,9 @@ async def test_a_chosen_llm_inherits_none_of_the_servers_credentials(install, mo
     bound = await bind_llm_request(LLMProvider(provider="mock", api_key="", base_url="", model="m"))
     bound.reset()
 
-    assert bound.llm is not None and not bound.llm.default_headers and not bound.llm.codex_home
+    assert bound.llm is not None and not bound.llm.default_headers
     (config,) = built_from
-    assert config.llm_vertexai_service_account_key is None
-    assert config.llm_litellmrouter_config is None
+    assert config.llm_default_headers is None
 
 
 async def test_prompt_cache_goes_to_the_chosen_llm(install):
@@ -366,8 +378,12 @@ async def test_prompt_cache_goes_to_the_chosen_llm(install):
     received: list[str] = []
 
     async def handler(request: web.Request) -> web.StreamResponse:
-        received.append((await request.json())["model"])
-        return web.json_response(_chat_completion("bank-model"))
+        body = await request.json()
+        received.append(body["model"])
+        return web.Response(
+            body=_chat_stream(model="bank-model"),
+            content_type="text/event-stream",
+        )
 
     server_seen: list[httpx.Request] = []
     async with stub_server(handler) as base_url:
@@ -482,21 +498,12 @@ async def test_a_credential_header_the_answer_overrides_is_fine(install):
 # the client the override is applied to.
 _OVERRIDE_ANSWERED_BY = {
     "AnthropicLLM": "AnthropicLLM",
-    "AntigravityLLM": "LLMInterface",
-    "ChatGPTLLM": "LLMInterface",
-    "CodexLLM": "LLMInterface",
-    "CursorLLM": "LLMInterface",
-    "FireworksLLM": "OpenAICompatibleLLM",
-    "GeminiLLM": "LLMInterface",
-    "GitHubCopilotLLM": "LLMInterface",
     "LlamaCppLLM": "OpenAICompatibleLLM",
     "MockLLM": "LLMInterface",
     "NoneLLM": "LLMInterface",
-    "NousLLM": "NousLLM",
     "OpenAICompatibleLLM": "OpenAICompatibleLLM",
     "OpenAIResponsesLLM": "LLMInterface",
     "UnavailableLLM": "LLMInterface",
-    "XaiOAuthLLM": "LLMInterface",
 }
 
 
@@ -534,13 +541,11 @@ def test_providers_that_take_credentials_send_through_the_overridden_client():
         name: re.findall(
             r"self\._client\.([\w.]+)\(", (Path(providers.__path__[0]) / f"{name}.py").read_text(encoding="utf-8")
         )
-        for name in ("openai_compatible_llm", "anthropic_llm", "fireworks_llm", "nous_llm")
+        for name in ("openai_compatible_llm", "anthropic_llm")
     }
     assert {name: sorted(set(calls)) for name, calls in direct.items()} == {
         "openai_compatible_llm": ["batches.create", "batches.retrieve", "close", "files.content", "files.create"],
         "anthropic_llm": ["close", "messages.batches.create", "messages.batches.results", "messages.batches.retrieve"],
-        "fireworks_llm": [],
-        "nous_llm": [],
     }
 
 

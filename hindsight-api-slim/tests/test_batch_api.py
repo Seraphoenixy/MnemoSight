@@ -810,7 +810,7 @@ async def test_batch_api_raises_for_unsupported_provider(mock_llm_config, test_c
     contract.
     """
     mock_llm_config._provider_impl.supports_batch_api = AsyncMock(return_value=False)
-    mock_llm_config.provider = "groq"
+    mock_llm_config.provider = "anthropic"
 
     with pytest.raises(RuntimeError, match="does not.*support the batch API"):
         await extract_facts_from_contents_batch_api(

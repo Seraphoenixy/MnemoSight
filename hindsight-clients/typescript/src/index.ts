@@ -1062,8 +1062,6 @@ export class HindsightClient {
       reflectKbSearchMediaTypes?: ("document" | "image" | "audio" | "video" | "text")[];
       /** Filter the knowledge-bank search by the reflect's tags, as its memories are. */
       reflectKbSearchApplyTags?: boolean;
-      /** Gemini/VertexAI safety overrides. */
-      llmGeminiSafetySettings?: { category: string; threshold: string }[];
       /** Memory-defense (prompt-injection / secret redaction) settings. */
       memoryDefense?: Record<string, unknown>;
       /** Write an audit log entry for each operation on this bank. */
@@ -1185,8 +1183,6 @@ export class HindsightClient {
       updates.reflect_kb_search_media_types = options.reflectKbSearchMediaTypes;
     if (options.reflectKbSearchApplyTags !== undefined)
       updates.reflect_kb_search_apply_tags = options.reflectKbSearchApplyTags;
-    if (options.llmGeminiSafetySettings !== undefined)
-      updates.llm_gemini_safety_settings = options.llmGeminiSafetySettings;
     if (options.memoryDefense !== undefined) updates.memory_defense = options.memoryDefense;
     if (options.auditLogEnabled !== undefined) updates.audit_log_enabled = options.auditLogEnabled;
 

@@ -38,7 +38,6 @@ is useful for reproducing a bug before you report it.
    It:
    - installs the required toolchains if missing (uv/Python, Node/npm),
    - creates `.env` from `.env.example` (remember to add your LLM API key),
-   - configures git hooks,
    - installs all Python and Node workspace dependencies,
    - validates configured managed-model cache settings when local providers are selected,
    - builds the TypeScript SDK.
@@ -92,22 +91,10 @@ uv run pytest tests/
 
 We use [Ruff](https://docs.astral.sh/ruff/) for Python linting and formatting, and ESLint/Prettier for TypeScript.
 
-#### Setting up git hooks (recommended)
-
-Set up git hooks to automatically lint and format code before each commit:
-
-```bash
-./scripts/setup-hooks.sh
-```
-
-This configures git to use the hooks in `.githooks/`, which run all scripts in `scripts/hooks/` on commit. The lint hook runs in parallel:
-- **Python**: `ruff check --fix`, `ruff format`, `ty check`
-- **TypeScript**: `eslint --fix`, `prettier`
-
 #### Manual linting and formatting
 
 ```bash
-# Run all lints (same as pre-commit)
+# Run all lints
 ./scripts/hooks/lint.sh
 
 # Or run individually for Python:
@@ -116,6 +103,23 @@ uv run ruff check --fix .   # Lint and auto-fix
 uv run ruff format .        # Format code
 uv run ty check hindsight_api  # Type check
 ```
+
+#### Build distribution artifacts
+
+Build the combined coding-agent/Magpie client package, API-embedded control-plane
+UI, and Python source distribution into the root `dist/` directory:
+
+```bash
+npm run build
+```
+
+`dist/` contains two release artifacts. The combined
+`mnemosight-coding-agents-<version>.tgz` includes the MCP server, hook runtime,
+Agent Plugin manifests, plugin hooks and companion skills, with the Magpie
+plugin under `package/magpie/`. The `mnemosight_api-<version>.tar.gz` Python
+source distribution embeds the UI assets at `hindsight_api/ui/`. The TypeScript
+SDK is an internal build prerequisite and the UI has no standalone distribution
+artifact.
 
 #### Style guidelines
 

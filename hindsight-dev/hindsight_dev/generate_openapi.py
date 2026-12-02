@@ -50,7 +50,7 @@ def generate_openapi_spec(output_path: str = None):
     # Create a temporary memory instance for OpenAPI generation
     _memory = MemoryEngine(
         db_url="mock",
-        memory_llm_provider="ollama",
+        memory_llm_provider="mock",
         memory_llm_api_key="mock",
         memory_llm_model="mock",
     )

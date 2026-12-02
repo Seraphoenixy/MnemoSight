@@ -1,21 +1,11 @@
-"""
-OpenAI-compatible LLM provider supporting OpenAI, Groq, Ollama, LMStudio, MiniMax, DeepSeek,
-and Opencode Go.
+"""OpenAI Chat Completions generation protocol.
 
-This provider handles all OpenAI API-compatible models including:
-- OpenAI: GPT-4, GPT-4o, GPT-5, o1, o3 (reasoning models)
-- Groq: Fast inference with seed control and service tiers
-- Ollama: Local models with native streaming API support
-- LMStudio: Local models with OpenAI-compatible API
-- MiniMax: MiniMax-M3 / MiniMax-M2.7 models with 1M context window
-- DeepSeek: deepseek-v4-flash / deepseek-v4-pro / deepseek-chat / deepseek-reasoner via api.deepseek.com
-- Opencode Go: deepseek-v4-flash via https://opencode.ai/zen/go/v1
+The same implementation serves OpenAI and any compatible endpoint, including
+loopback servers and the managed llama.cpp server.
 
 Features:
 - Reasoning models with extended thinking (o1, o3, GPT-5 families)
 - Strict JSON schema enforcement (OpenAI)
-- Provider-specific parameters (Groq seed, service tier)
-- Native Ollama streaming for better structured output
 - Automatic token limit handling per model family
 """
 
@@ -32,17 +22,13 @@ from types import SimpleNamespace
 from typing import Any, Callable, Literal
 from urllib.parse import parse_qs, urlparse, urlunparse
 
-import aiohttp
-import openai
-from openai import APIConnectionError, APIStatusError, AsyncOpenAI, LengthFinishReasonError
+from openai import APIConnectionError, APIStatusError, AsyncOpenAI, LengthFinishReasonError, Timeout
 
 from hindsight_api.config import get_config
-from hindsight_api.engine.aiohttp_session import LoopLocalSession, UpstreamHTTPError, raise_for_status
 from hindsight_api.engine.bank_attribution import apply_bank_attribution
 from hindsight_api.engine.cache_affinity import (
     CacheAffinityMode,
     apply_cache_affinity,
-    apply_opencode_session,
     parse_cache_affinity,
     resolve_cache_affinity,
 )
@@ -52,11 +38,9 @@ from hindsight_api.engine.llm_interface import (
     ProviderContentPolicyError,
     ProviderRateLimitResetError,
     get_reasoning_effort_override,
-    validate_ollama_num_ctx,
 )
 from hindsight_api.engine.llm_trace import LLMResponseUsage, current_response_usage, stash_response_usage
 from hindsight_api.engine.llm_transport import (
-    build_aiohttp_timeout,
     build_sdk_timeout,
     describe_llm_error,
 )
@@ -64,7 +48,6 @@ from hindsight_api.engine.llm_wrapper import parse_llm_json
 from hindsight_api.engine.providers.llm_debug import dump_request_on_4xx
 from hindsight_api.engine.providers.openai_compatible_headers import (
     with_openai_compatible_user_agent,
-    with_openrouter_attribution,
 )
 from hindsight_api.engine.providers.tools_via_schema import native_call_reply
 from hindsight_api.engine.remote_retry import jittered_backoff
@@ -78,6 +61,7 @@ from hindsight_api.engine.response_models import (
 )
 from hindsight_api.engine.structured_output import provider_json_schema, strict_json_schema
 from hindsight_api.metrics import get_metrics_collector
+from hindsight_api.provider_auth import is_local_openai_endpoint
 from hindsight_api.worker.stage import set_stage
 
 from ..response_models import LLMCallResult
@@ -93,31 +77,18 @@ _SCHEMA_INSTRUCTION = (
 
 logger = logging.getLogger(__name__)
 
-# Seed applied to every Groq request for deterministic behavior
-DEFAULT_LLM_SEED = 4242
 JSON_MODE_USER_HINT = "Return valid json only."
 DEFAULT_VERIFICATION_MAX_COMPLETION_TOKENS = 512
 OPENAI_BATCH_ENDPOINT: Literal["/v1/chat/completions"] = "/v1/chat/completions"
 
 
-# Local providers whose OpenAI-compatible surface always lives under a `/v1`
-# path (LM Studio: http://localhost:1234/v1, Ollama: http://localhost:11434/v1).
-# For these we know the exact endpoint shape, so a bare host base URL can be
-# normalized safely. Cloud/proxy endpoints are left untouched — their path is
-# provider-specific and must be supplied verbatim.
-_V1_PATH_LOCAL_PROVIDERS = frozenset({"lmstudio", "ollama"})
-
-
 def _ensure_v1_base_url(base_url: str) -> str:
     """Append the OpenAI-compatible ``/v1`` prefix to a bare local base URL.
 
-    LM Studio's server UI advertises its address as ``http://localhost:1234``,
-    so users commonly set ``HINDSIGHT_API_LLM_BASE_URL`` to that bare host. The
-    OpenAI SDK then POSTs to ``<host>/chat/completions`` and LM Studio rejects it
-    with ``Unexpected endpoint or method`` — its OpenAI-compatible routes live
-    under ``/v1``. Only a base URL with no meaningful path (bare host or a lone
-    trailing slash) is rewritten; anything with an explicit path (e.g. a reverse
-    proxy mount or an already-correct ``/v1``) is returned unchanged. See #2922.
+    Local OpenAI-compatible servers often advertise a bare host while exposing
+    their routes under ``/v1``. Only a base URL with no meaningful path is
+    rewritten; anything with an explicit path (a reverse-proxy mount or an
+    already-correct ``/v1``) is returned unchanged.
     """
     parsed = urlparse(base_url)
     if parsed.path.strip("/"):
@@ -165,8 +136,8 @@ def _outer_json_span(content: str) -> str | None:
 def _strip_code_fences(content: str) -> str:
     """Strip markdown code fences from LLM response if present.
 
-    Many LLM providers (MiniMax, some Ollama models, Claude via proxies)
-    wrap JSON responses in ```json ... ``` fences even when json_object
+    Many OpenAI-compatible servers wrap JSON responses in ```json ... ```
+    fences even when json_object
     response format is requested. Fences are detected by line (a closing
     ``` must sit alone on its line) so triple-backticks *inside* JSON string
     values do not truncate the payload. When the stripped candidate is not
@@ -313,8 +284,7 @@ def _summarize_provider_error_payload(error: Any, max_len: int = 400) -> str:
 # loud failure into a short answer reported as a complete one. A missing or
 # unrecognised reason is not evidence of completion.
 #
-# This is deliberately stricter than litellm_llm.py:367, which repairs whatever it
-# has left once the retry budget is spent. An explicit "length" raises before either
+# This is deliberately strict. An explicit "length" raises before either
 # path reaches repair, so the gate's only remaining effect is to withhold repair from
 # a provider that omits or renames finish_reason — and those are exactly the proxies
 # and gateways this provider fronts. Losing the repair there is the cheaper mistake:
@@ -448,11 +418,6 @@ def record_retried_attempt(
     )
 
 
-def _is_openrouter(provider: str, base_url: str | None) -> bool:
-    """True for the openrouter provider and for openai pointed at an OpenRouter base URL."""
-    return provider == "openrouter" or urlparse(base_url or "").hostname == "openrouter.ai"
-
-
 def _content_or_error(
     response: Any, *, provider: str, model: str, scope: str, response_format: Any = None
 ) -> tuple[str, Any]:
@@ -479,13 +444,9 @@ def _content_or_error(
     # which re-sends the same request against the same limit (#3811).
     #
     # Raised for every scope, not just the ones that recover from it. That matches the
-    # sibling OpenAI-shaped providers (litellm_llm, openai_responses_llm), and it means
-    # a truncated free-form answer — reflect synthesis, a mental-model page — now fails
-    # the call instead of being returned as if complete. Note this is the opposite of
-    # what gemini_llm does for the same signal (it logs a warning and returns the cut
-    # text, see #3365): there the truncation is common because reasoning tokens eat the
-    # visible budget, so failing every such call would be worse than surfacing it. The
-    # two can diverge only until one of them is shown wrong by a real workload.
+    # OpenAI Responses path, and it means a truncated free-form answer — reflect
+    # synthesis, a mental-model page — fails the call instead of being returned as
+    # if complete.
     if finish_reason == "length":
         raise OutputTooLongError(
             f"LLM output exceeded token limits ({provider}/{model}, scope={scope}). "
@@ -903,19 +864,7 @@ def _raise_provider_quota_defer(
 
 
 class OpenAICompatibleLLM(LLMInterface):
-    """
-    LLM provider for OpenAI-compatible APIs.
-
-    Supports:
-    - OpenAI: Standard models (GPT-4, GPT-4o) and reasoning models (o1, o3, GPT-5)
-    - Groq: Fast inference with seed control and service tiers
-    - Ollama: Local models with native streaming API for better structured output
-    - LMStudio: Local models with OpenAI-compatible API
-    - MiniMax: MiniMax-M3 / MiniMax-M2.7 models via OpenAI-compatible API (https://api.minimax.io/v1)
-    - DeepSeek: deepseek-v4-flash / deepseek-v4-pro / deepseek-chat / deepseek-reasoner via https://api.deepseek.com
-    - opencode-go: deepseek-v4-flash via https://opencode.ai/zen/go/v1
-    - Meta: Muse Spark models via Meta Model API (https://api.meta.ai/v1)
-    """
+    """OpenAI Chat Completions generation protocol."""
 
     def __init__(
         self,
@@ -925,124 +874,51 @@ class OpenAICompatibleLLM(LLMInterface):
         model: str,
         reasoning_effort: str | None = None,
         timeout: float | None = None,
-        groq_service_tier: str | None = None,
         extra_body: dict[str, Any] | None = None,
         *,
         default_headers: dict[str, str] | None = None,
         cache_affinity: str | None = None,
-        ollama_num_ctx: int | None = None,
         **kwargs: Any,
     ):
         """
         Initialize OpenAI-compatible LLM provider.
 
         Args:
-            provider: Provider name ("openai", "groq", "ollama", "lmstudio", "opencode-go", etc.).
-            api_key: API key (optional for ollama/lmstudio).
-            base_url: Base URL for the API (uses defaults for groq/ollama/lmstudio if empty).
+            provider: The ``openai`` Chat Completions protocol.
+            api_key: API key (optional for a loopback Chat Completions endpoint).
+            base_url: Base URL for the API.
             model: Model name.
             reasoning_effort: Reasoning effort level for supported models
                 ("none", "low", "medium", "high").
             timeout: Request timeout in seconds (uses env var or 120s default).
-            groq_service_tier: Groq service tier ("on_demand", "flex", "auto").
             extra_body: Extra body params merged into every API call.
             default_headers: Custom headers passed to the AsyncOpenAI client (proxies,
                 request-tracing middleware). None sends no extra headers.
             cache_affinity: Backend prompt-cache pinning mode — "none" (default),
                 "xai_conv_id", "openai_prompt_cache_key", or "auto" (resolved once here
                 from the provider + base-URL host). See ``engine/cache_affinity.py``.
-            ollama_num_ctx: Native Ollama context window override. None lets Ollama use
-                the model/server default.
-            **kwargs: Additional provider-specific parameters.
+                **kwargs: Additional provider-specific parameters.
         """
         super().__init__(provider, api_key, base_url, model, reasoning_effort, **kwargs)
 
-        # Validate provider
-        valid_providers = [
-            "openai",
-            "groq",
-            "ollama",
-            "ollama-cloud",
-            "lmstudio",
-            "llamacpp",
-            "minimax",
-            "deepseek",
-            "volcano",
-            "openrouter",
-            "requesty",
-            "zai",
-            "opencode-go",
-            "atlas",
-            "fireworks",
-            "meta",
-        ]
-        if self.provider not in valid_providers:
-            raise ValueError(f"OpenAICompatibleLLM only supports: {', '.join(valid_providers)}. Got: {self.provider}")
-
-        # Set default base URLs
-        if not self.base_url:
-            if self.provider == "groq":
-                self.base_url = "https://api.groq.com/openai/v1"
-            elif self.provider == "ollama":
-                self.base_url = "http://localhost:11434/v1"
-            elif self.provider == "ollama-cloud":
-                self.base_url = "https://ollama.com/v1"
-            elif self.provider == "lmstudio":
-                self.base_url = "http://localhost:1234/v1"
-            elif self.provider == "minimax":
-                self.base_url = "https://api.minimax.io/v1"
-            elif self.provider == "deepseek":
-                self.base_url = "https://api.deepseek.com"
-            elif self.provider == "openrouter":
-                self.base_url = "https://openrouter.ai/api/v1"
-            elif self.provider == "requesty":
-                self.base_url = "https://router.requesty.ai/v1"
-            elif self.provider == "zai":
-                self.base_url = "https://api.z.ai/api/coding/paas/v4"
-            elif self.provider == "opencode-go":
-                self.base_url = "https://opencode.ai/zen/go/v1"
-            elif self.provider == "atlas":
-                self.base_url = "https://api.atlascloud.ai/v1"
-            elif self.provider == "meta":
-                self.base_url = "https://api.meta.ai/v1"
-            elif self.provider == "fireworks":
-                # OpenAI-compatible inference host (online path). The batch API
-                # lives on a separate control-plane host — see FireworksLLM.
-                self.base_url = "https://api.fireworks.ai/inference/v1"
+        if self.provider != "openai":
+            raise ValueError(f"Unsupported Chat Completions provider: {self.provider!r}")
 
         # Normalize bare local base URLs (e.g. a user pasting the address shown
         # in the LM Studio UI) so the OpenAI SDK targets the `/v1` routes. See #2922.
-        if self.provider in _V1_PATH_LOCAL_PROVIDERS and self.base_url:
+        if self.provider == "openai" and is_local_openai_endpoint(self.base_url):
             self.base_url = _ensure_v1_base_url(self.base_url)
 
-        # For ollama/lmstudio, use dummy key if not provided
-        if self.provider in ("ollama", "lmstudio") and not self.api_key:
+        # A loopback Chat Completions server can run without authentication.
+        if not self.api_key and is_local_openai_endpoint(self.base_url):
             self.api_key = "local"
 
         # Validate API key for cloud providers
-        if (
-            self.provider
-            in (
-                "openai",
-                "groq",
-                "minimax",
-                "deepseek",
-                "openrouter",
-                "requesty",
-                "zai",
-                "opencode-go",
-                "atlas",
-                "meta",
-                "ollama-cloud",
-            )
-            and not self.api_key
-        ):
+        if self.provider == "openai" and not self.api_key:
             raise ValueError(f"API key is required for {self.provider}")
 
-        # Service tier configuration (from config, not env vars)
-        self.groq_service_tier = groq_service_tier
+        # Service tier configuration (from config, not env vars).
         self.openai_service_tier = kwargs.get("openai_service_tier")
-        self.ollama_num_ctx = validate_ollama_num_ctx(ollama_num_ctx)
         # User-configured extra body params (merged into every API call)
         self._config_extra_body = extra_body or {}
 
@@ -1056,9 +932,6 @@ class OpenAICompatibleLLM(LLMInterface):
         self._cache_affinity: CacheAffinityMode = resolve_cache_affinity(
             parse_cache_affinity(cache_affinity), self.provider, self.base_url
         )
-
-        if self.provider == "openrouter":
-            default_headers = with_openrouter_attribution(default_headers)
 
         # Create OpenAI client — extract query params from base_url (e.g. Azure api-version)
         client_kwargs: dict[str, Any] = {
@@ -1079,25 +952,12 @@ class OpenAICompatibleLLM(LLMInterface):
         if self.timeout:
             # Per-phase, not a bare float: a float sets connect to the full request
             # budget too, so an endpoint that never completes its handshake stalls for
-            # the whole llm_timeout instead of failing in seconds (issue #3881).
-            client_kwargs["timeout"] = build_sdk_timeout(self.timeout, openai.Timeout)
+            # the whole llm_timeout instead of failing in seconds (issue #3881). Built with
+            # openai's own Timeout: openai 3.x runs on httpx2 and rejects an httpx.Timeout
+            # at construction, while 2.x re-exports httpx's, so it fits both (#7065).
+            client_kwargs["timeout"] = build_sdk_timeout(self.timeout, Timeout)
 
         self._client = AsyncOpenAI(**client_kwargs)
-        # Ollama's native /api/chat is not reachable through the SDK, so that path
-        # talks HTTP itself (see _call_ollama_native). Lazily created per loop.
-        #
-        # It honours the configured timeout like every other path does. A literal
-        # 300.0 used to sit there and silently capped ENV_LLM_TIMEOUT: on a CPU
-        # ollama host a single fact-extraction prompt can need longer than 300 s
-        # just to be ingested, and the call was aborted mid-prompt with a bare
-        # "Ollama connection error" that no configuration could fix.
-        #
-        # NOTE the other direction too: `self.timeout` is always set (see above —
-        # ENV_LLM_TIMEOUT or DEFAULT_LLM_TIMEOUT, currently 120 s), so for a
-        # deployment that never set ENV_LLM_TIMEOUT this LOWERS the native timeout
-        # from the old 300 s literal to 120 s. That is the point — one knob,
-        # honoured everywhere — and such a deployment must raise ENV_LLM_TIMEOUT.
-        self._ollama_http = LoopLocalSession(timeout=build_aiohttp_timeout(self.timeout))
         logger.info(
             f"OpenAI-compatible client initialized: provider={self.provider}, model={self.model}, "
             f"base_url={self.base_url or 'default'}, "
@@ -1182,11 +1042,6 @@ class OpenAICompatibleLLM(LLMInterface):
         name, temperature suppression.
         """
         model_lower = self.model.lower()
-        if "deepseek" in model_lower:
-            # This heuristic controls request shape, not whether a proxy really
-            # disables thinking. For example, Trae CN advertises V4-Flash as a
-            # reasoning-only route even when the caller requests effort="none".
-            return any(x in model_lower for x in ["v4-pro", "reasoner", "r1", "thinking"])
         return any(x in model_lower for x in ["gpt-5", "gpt-6", "o1", "o3"])
 
     def _get_max_reasoning_tokens(self) -> int | None:
@@ -1204,7 +1059,7 @@ class OpenAICompatibleLLM(LLMInterface):
     def _max_tokens_param_name(self) -> str:
         """Return the correct parameter name for limiting response tokens.
 
-        Native OpenAI, Azure OpenAI, Groq, and llamacpp accept 'max_completion_tokens'.
+        Native OpenAI, Azure OpenAI, and managed llama.cpp accept 'max_completion_tokens'.
         Mistral and other OpenAI-compatible endpoints that haven't adopted the newer
         parameter name require 'max_tokens', so when the openai provider is configured
         with a non-Azure custom base_url we fall back to the widely-supported
@@ -1218,8 +1073,8 @@ class OpenAICompatibleLLM(LLMInterface):
         # Azure OpenAI + GPT-5 is the canonical example: issue #978.
         if self._supports_reasoning_model():
             return "max_completion_tokens"
-        # Native OpenAI (no custom base URL), Groq, and llamacpp use max_completion_tokens
-        if self.provider in ("groq", "llamacpp"):
+        # Native OpenAI (no custom base URL) and managed llama.cpp use max_completion_tokens.
+        if getattr(self, "managed", False):
             return "max_completion_tokens"
         if self.provider == "openai" and not self.base_url:
             return "max_completion_tokens"
@@ -1227,17 +1082,11 @@ class OpenAICompatibleLLM(LLMInterface):
         # can keep provider=openai + an Azure base_url (the documented setup).
         if self.provider == "openai" and self.base_url and ".openai.azure.com" in self.base_url:
             return "max_completion_tokens"
-        # openai with custom base_url, ollama, lmstudio, minimax, volcano —
-        # use the widely-supported max_tokens
+        # Other OpenAI-compatible servers use the widely supported max_tokens.
         return "max_tokens"
 
     def _apply_provider_extra_body_defaults(self, extra_body: dict[str, Any]) -> None:
         """Apply provider-specific extra_body defaults while preserving user overrides."""
-        if self.provider == "minimax":
-            # M3.1 always thinks: ``thinking.type="disabled"`` is an HTTP 400 there (#5718).
-            thinking = "adaptive" if "m3.1" in self.model.lower() else "disabled"
-            extra_body.setdefault("thinking", {"type": thinking})
-
     @staticmethod
     def _chunk_has_progress(chunk: Any) -> bool:
         """Return True when a stream chunk carries meaningful model progress (not an empty keep-alive)."""
@@ -1394,30 +1243,6 @@ class OpenAICompatibleLLM(LLMInterface):
             OutputTooLongError: If output exceeds token limits.
             Exception: Re-raises API errors after retries exhausted.
         """
-        # Ollama's native /api/chat is the only endpoint that can carry a context
-        # window: the OpenAI-compatible handler decodes a fixed field set (model,
-        # messages, max_tokens, temperature, seed, top_p, ...) and silently drops
-        # everything else, so num_ctx has no representation on /v1/chat/completions
-        # and nesting it under an "options" object there is a no-op
-        # (ollama/ollama#6544). Structured output goes native for schema
-        # enforcement; a configured num_ctx sends the free-form calls -- including
-        # verify_connection()'s startup probe -- there too. Ollama keys a loaded
-        # model instance by context size, so a request at the server default
-        # reloads the model and re-tunes it for every other consumer of a shared
-        # host (issue #3599).
-        if self.provider == "ollama" and (response_format is not None or self.ollama_num_ctx is not None):
-            return await self._call_ollama_native(
-                messages=messages,
-                response_format=response_format,
-                max_completion_tokens=max_completion_tokens,
-                temperature=temperature,
-                max_retries=max_retries,
-                initial_backoff=initial_backoff,
-                max_backoff=max_backoff,
-                skip_validation=skip_validation,
-                scope=scope,
-                attempt_context=attempt_context,
-            )
 
         start_time = time.perf_counter()
 
@@ -1440,9 +1265,6 @@ class OpenAICompatibleLLM(LLMInterface):
                 max_completion_tokens = 16000
             call_params[self._max_tokens_param_name()] = max_completion_tokens
         if temperature is not None and not is_reasoning_model:
-            # MiniMax requires temperature in (0.0, 1.0] — clamp accordingly
-            if self.provider == "minimax":
-                temperature = max(0.01, min(temperature, 1.0))
             call_params["temperature"] = temperature
 
         # Set reasoning_effort when configured, or for models recognised as reasoning models
@@ -1453,19 +1275,9 @@ class OpenAICompatibleLLM(LLMInterface):
         # Provider-specific parameters
         extra_body: dict[str, Any] = {**self._config_extra_body}
         self._apply_provider_extra_body_defaults(extra_body)
-        # OpenAI takes service_tier as a native top-level param; other servers on this
-        # class (lmstudio, ollama, ...) don't know it, and Groq sends its own tier via
-        # extra_body below. This path used to drop the tier entirely (#5439).
+        # OpenAI takes service_tier as a native top-level parameter.
         if self.provider == "openai" and self.openai_service_tier:
             call_params["service_tier"] = self.openai_service_tier
-        if self.provider == "groq":
-            call_params["seed"] = DEFAULT_LLM_SEED
-            # Add service_tier if configured
-            if self.groq_service_tier:
-                extra_body["service_tier"] = self.groq_service_tier
-            # Add reasoning parameters for reasoning models
-            if is_reasoning_model:
-                extra_body["include_reasoning"] = False
         if extra_body:
             call_params["extra_body"] = extra_body
 
@@ -1495,7 +1307,9 @@ class OpenAICompatibleLLM(LLMInterface):
                 # told about (event dates on 0 of 390 facts, 252 of 402 with the text).
                 enforce = schema is not None and self._supports_json_mode(scope) and self._enforces_schema()
                 if schema is not None:
-                    schema_msg = f"\n\n{_SCHEMA_INSTRUCTION}\n{json.dumps(schema, indent=2, ensure_ascii=False)}"
+                    schema_msg = (
+                        f"\n\n{_SCHEMA_INSTRUCTION}\n{json.dumps(schema, separators=(',', ':'), ensure_ascii=False)}"
+                    )
 
                     if call_params["messages"] and call_params["messages"][0].get("role") == "system":
                         first_msg = call_params["messages"][0]
@@ -1514,15 +1328,6 @@ class OpenAICompatibleLLM(LLMInterface):
                     call_params["messages"] = _ensure_json_word_in_user_message(call_params["messages"])
                     call_params["response_format"] = {"type": "json_object"}
 
-        # OpenRouter load-balances one model across upstreams, and an upstream that
-        # does not support response_format may answer with empty content and
-        # finish_reason=stop instead of an error (#3494). require_parameters limits
-        # routing to upstreams that honour every parameter sent. Operator-set
-        # provider routing keys win; the provider dict is copied, not mutated.
-        if "response_format" in call_params and _is_openrouter(self.provider, self.base_url):
-            body = call_params.setdefault("extra_body", {})
-            body["provider"] = {"require_parameters": True, **body.get("provider", {})}
-
         apply_bank_attribution(call_params)
         # Cache pinning, alongside the other identity injection above and, like
         # call_params itself, built ONCE before the retry loop so every attempt
@@ -1532,7 +1337,6 @@ class OpenAICompatibleLLM(LLMInterface):
         # deterministic (the schema text is fixed per response_format), so the id
         # stays stable across the calls of one run.
         apply_cache_affinity(call_params, self._cache_affinity)
-        apply_opencode_session(call_params, base_url=self.base_url)
 
         last_exception = None
 
@@ -1598,8 +1402,7 @@ class OpenAICompatibleLLM(LLMInterface):
                                 await asyncio.sleep(backoff)
                                 last_exception = json_err
                                 continue
-                            # Retry budget spent. Repair structurally as a
-                            # last resort, the way litellm_llm.py has since
+                            # Retry budget spent. Repair structurally as a last resort
                             # #2547/#2544, but only for a generation that
                             # reported reaching its own end. Without that,
                             # a provider that omits finish_reason would have a
@@ -1750,62 +1553,65 @@ class OpenAICompatibleLLM(LLMInterface):
                     e, provider=self.provider, model=self.model, scope=scope, max_backoff=max_backoff
                 )
 
-                # Handle tool_use_failed error - model outputted in tool call format
+                # Groq rejects a reply that makes a native tool call when the request
+                # declared no tools: 400 "Tool choice is none, but model called a tool",
+                # code tool_use_failed, the call in failed_generation. gpt-oss does this
+                # on schema tool turns, which describe functions in the prompt but send
+                # no tools (#6832). Retrying resends the same request and mostly fails
+                # the same way, so read the call from the error, as native_call_reply
+                # reads one from a reply that arrived (#6520).
+                # The openai SDK unwraps the top-level "error" key into e.body; the old
+                # check read e.body["error"] and so never fired. It also built an
+                # {"actions": [...]} shape no tool turn's schema has since asked for.
                 if e.status_code == 400 and response_format is not None:
                     try:
-                        error_body = e.body if hasattr(e, "body") else {}
-                        if isinstance(error_body, dict):
-                            error_info: dict[str, Any] = error_body.get("error") or {}
-                            if error_info.get("code") == "tool_use_failed":
-                                failed_gen = error_info.get("failed_generation", "")
-                                if failed_gen:
-                                    # Parse tool call format and convert to expected format
-                                    tool_call = json.loads(failed_gen)
-                                    tool_name = tool_call.get("name", "")
-                                    tool_args = tool_call.get("arguments", {})
-                                    converted = {"actions": [{"tool": tool_name, **tool_args}]}
-                                    if skip_validation:
-                                        result = converted
-                                    else:
-                                        result = response_format.model_validate(converted)
+                        body: Any = e.body if isinstance(e.body, dict) else {}
+                        failed_gen = body.get("failed_generation") if body.get("code") == "tool_use_failed" else None
+                        native = (
+                            native_call_reply(response_format, [{"function": json.loads(failed_gen)}])
+                            if failed_gen
+                            else None
+                        )
+                        if native is not None:
+                            result = json.loads(native)
 
-                                    # Record metrics
-                                    duration = time.perf_counter() - start_time
-                                    metrics = get_metrics_collector()
-                                    metrics.record_llm_call(
-                                        provider=self.provider,
-                                        model=self.model,
-                                        scope=scope,
-                                        duration=duration,
-                                        input_tokens=0,
-                                        output_tokens=0,
-                                        success=True,
-                                    )
-                                    # A recovered call is a successful one: the wrapper
-                                    # will not trace it, so record the span here (#5381).
-                                    try:
-                                        from hindsight_api.tracing import _serialize_for_span, get_span_recorder
+                            # Record metrics
+                            duration = time.perf_counter() - start_time
+                            metrics = get_metrics_collector()
+                            metrics.record_llm_call(
+                                provider=self.provider,
+                                model=self.model,
+                                scope=scope,
+                                duration=duration,
+                                input_tokens=0,
+                                output_tokens=0,
+                                success=True,
+                            )
+                            # A recovered call is a successful one: the wrapper
+                            # will not trace it, so record the span here (#5381).
+                            try:
+                                from hindsight_api.tracing import _serialize_for_span, get_span_recorder
 
-                                        get_span_recorder().record_llm_call(
-                                            provider=self.provider,
-                                            model=self.model,
-                                            scope=scope,
-                                            messages=messages,
-                                            response_content=_serialize_for_span(result),
-                                            input_tokens=0,
-                                            output_tokens=0,
-                                            duration=duration,
-                                            finish_reason=None,
-                                            error=None,
-                                        )
-                                    except Exception:
-                                        logger.debug("Span recording failed", exc_info=True)
-                                    return LLMCallResult(
-                                        content=result,
-                                        usage=TokenUsage(input_tokens=0, output_tokens=0, total_tokens=0),
-                                    )
-                    except (json.JSONDecodeError, KeyError, TypeError):
-                        pass  # Failed to parse tool_use_failed, continue with normal retry
+                                get_span_recorder().record_llm_call(
+                                    provider=self.provider,
+                                    model=self.model,
+                                    scope=scope,
+                                    messages=messages,
+                                    response_content=_serialize_for_span(result),
+                                    input_tokens=0,
+                                    output_tokens=0,
+                                    duration=duration,
+                                    finish_reason=None,
+                                    error=None,
+                                )
+                            except Exception:
+                                logger.debug("Span recording failed", exc_info=True)
+                            return LLMCallResult(
+                                content=result,
+                                usage=TokenUsage(input_tokens=0, output_tokens=0, total_tokens=0),
+                            )
+                    except (json.JSONDecodeError, AttributeError, TypeError):
+                        pass  # An unreadable failed_generation: retry as for any other 400
 
                 last_exception = e
                 if attempt < max_retries:
@@ -1851,311 +1657,12 @@ class OpenAICompatibleLLM(LLMInterface):
             raise last_exception
         raise RuntimeError("LLM call failed after all retries with no exception captured")
 
-    async def _call_ollama_native(
-        self,
-        messages: list[dict[str, str]],
-        response_format: Any | None,
-        max_completion_tokens: int | None,
-        temperature: float | None,
-        max_retries: int,
-        initial_backoff: float,
-        max_backoff: float,
-        skip_validation: bool,
-        scope: str = "memory",
-        attempt_context: Callable[[], AbstractAsyncContextManager[None]] | None = None,
-    ) -> Any:
-        """
-        Call Ollama using its native API.
-
-        Ollama's native API supports passing a full JSON schema in the 'format' parameter,
-        which provides better structured output control than the OpenAI-compatible API.
-        ``response_format=None`` runs the same request without a schema and returns the
-        message text, so free-form calls can reach the one endpoint that honours
-        ``options.num_ctx``.
-        """
-        start_time = time.perf_counter()
-
-        # Get the JSON schema from the Pydantic model
-        schema = provider_json_schema(response_format) if hasattr(response_format, "model_json_schema") else None
-
-        # Build the base URL for Ollama's native API
-        # Default OpenAI-compatible URL is http://localhost:11434/v1
-        # Native API is at http://localhost:11434/api/chat
-        base_url = self.base_url or "http://localhost:11434/v1"
-        if base_url.endswith("/v1"):
-            native_url = base_url[:-3] + "/api/chat"
-        else:
-            native_url = base_url.rstrip("/") + "/api/chat"
-
-        # Build request payload
-        payload: dict[str, Any] = {
-            "model": self.model,
-            "messages": messages,
-            "stream": False,
-            # Disable thinking by default (qwen3.5, etc.). Override via
-            # extra_body, e.g. {"think": "low"} for gpt-oss models (see #3246).
-            "think": False,
-        }
-
-        # Add schema as format parameter for structured output
-        if schema:
-            payload["format"] = schema
-
-        # Add optional parameters with optimized defaults for Ollama
-        options: dict[str, Any] = {
-            "num_batch": 512,  # Optimal batch size for prompt processing
-        }
-        if self.ollama_num_ctx is not None:
-            options["num_ctx"] = self.ollama_num_ctx
-        if max_completion_tokens:
-            options["num_predict"] = max_completion_tokens
-        if temperature is not None:
-            options["temperature"] = temperature
-
-        # Merge configured extra_body into the native payload. Ollama's native
-        # /api/chat body has two tiers, unlike the OpenAI-compatible endpoint
-        # where the SDK flattens everything to top-level: native top-level
-        # fields (think, keep_alive, ...) pass through directly, while an
-        # "options" sub-dict merges into Ollama's generation options
-        # (seed, top_p, num_ctx, ...). User values win over the defaults above.
-        extra_body = dict(self._config_extra_body)
-        options.update(extra_body.pop("options", {}))
-        payload.update(extra_body)
-        payload["options"] = options
-
-        last_exception = None
-
-        # Pass API key as Bearer token for cloud Ollama endpoints
-        headers: dict[str, str] = {}
-        if self.api_key and self.api_key != "local":
-            headers["Authorization"] = f"Bearer {self.api_key}"
-
-        session = self._ollama_http.get()
-        for attempt in range(max_retries + 1):
-            attempt_started = time.perf_counter()
-            try:
-                async with attempt_context() if attempt_context is not None else nullcontext():
-                    set_stage(f"llm.ollama_native.{scope}.attempt={attempt + 1}/{max_retries + 1}")
-                    # Wall-clock cap: sock_read resets on every byte, like the SDK path (#4763).
-                    async with asyncio.timeout(self.timeout):
-                        async with session.post(native_url, json=payload, headers=headers) as response:
-                            await raise_for_status(response)
-                            body_text = await response.text()
-
-                result = json.loads(body_text)
-                # Stash usage before the guards below, which can raise on a
-                # capped response. Ollama charges for those tokens and the
-                # capped calls are the expensive ones, so raising first would
-                # drop exactly the calls worth accounting for.
-                stash_response_usage(
-                    LLMResponseUsage(
-                        input_tokens=result.get("prompt_eval_count", 0) or 0,
-                        output_tokens=result.get("eval_count", 0) or 0,
-                    )
-                )
-                content = result.get("message", {}).get("content", "")
-                if not content:
-                    content = native_call_reply(response_format, result.get("message", {}).get("tool_calls")) or ""
-
-                # Same case as the OpenAI-compatible path, different key: Ollama
-                # reports a token cap as done_reason "length". Raised ahead of the
-                # free-form/structured split, and ahead of reading the content, for
-                # the two reasons _content_or_error gives:
-                #
-                #   - a cap that lands on a closing brace still parses and still
-                #     validates, so the structured path would return a short answer
-                #     as a complete one;
-                #   - a cap reached before the first visible token leaves content
-                #     empty, and the free-form branch below reads that as a
-                #     *retryable* ProviderResponseError, which re-sends the same
-                #     request against the same limit (#3811).
-                #
-                # Free-form calls raise too, matching the sibling path since #3827:
-                # a truncated reflect synthesis or mental-model page fails rather
-                # than being returned as if it were complete.
-                if result.get("done_reason") == "length":
-                    raise OutputTooLongError(
-                        f"LLM output exceeded token limits (ollama/{self.model}, scope={scope}). "
-                        "Input may need to be split into smaller chunks."
-                    )
-
-                if response_format is None:
-                    # Free-form output: no schema, nothing to parse. Reasoning
-                    # models still wrap their chain-of-thought in <think> tags
-                    # in the message body, so strip them exactly like the
-                    # OpenAI-compatible path does.
-                    text = _strip_reasoning_tags(content)
-                    if not text:
-                        raise ProviderResponseError(
-                            f"Provider returned empty message content (ollama/{self.model}, "
-                            f"scope={scope}, done_reason={result.get('done_reason')})",
-                            retryable=True,
-                        )
-                else:
-                    # Strip markdown code fences if present (safety net —
-                    # Ollama with schema enforcement usually returns bare JSON,
-                    # but some models may still wrap in fences)
-                    clean_content = _strip_code_fences(content)
-                    try:
-                        json_data = json.loads(clean_content)
-                    except json.JSONDecodeError:
-                        # Fallback to raw content
-                        try:
-                            json_data = json.loads(content)
-                        except json.JSONDecodeError as json_err:
-                            content_preview = content[:500] if content else "<empty>"
-                            if content and len(content) > 700:
-                                content_preview = f"{content[:500]}...TRUNCATED...{content[-200:]}"
-                            logger.warning(
-                                f"Ollama JSON parse error (attempt {attempt + 1}/{max_retries + 1}): {json_err}\n"
-                                f"  Model: ollama/{self.model}\n"
-                                f"  Content length: {len(content) if content else 0} chars\n"
-                                f"  Content preview: {content_preview!r}"
-                            )
-                            if attempt < max_retries:
-                                backoff = min(initial_backoff * (2**attempt), max_backoff)
-                                await asyncio.sleep(backoff)
-                                last_exception = json_err
-                                continue
-                            # Same last-resort repair as the
-                            # OpenAI-compatible path above, gated the same
-                            # way: only a generation that reported reaching
-                            # its own end gets structurally repaired.
-                            if result.get("done_reason") not in COMPLETED_FINISH_REASONS:
-                                logger.error(
-                                    f"Ollama JSON parse error after {attempt + 1} attempts and no "
-                                    f"completion signal (done_reason={result.get('done_reason')!r}); "
-                                    "not repairing, the body may be truncated"
-                                )
-                                raise
-                            try:
-                                json_data = parse_llm_json(content)
-                            except json.JSONDecodeError:
-                                logger.error(f"Ollama JSON parse error after {attempt + 1} attempts, giving up")
-                                raise
-
-                # Extract token usage from Ollama response
-                duration = time.perf_counter() - start_time
-                input_tokens = result.get("prompt_eval_count", 0) or 0
-                output_tokens = result.get("eval_count", 0) or 0
-                total_tokens = input_tokens + output_tokens
-
-                # Record LLM metrics
-                metrics = get_metrics_collector()
-                metrics.record_llm_call(
-                    provider=self.provider,
-                    model=self.model,
-                    scope=scope,
-                    duration=duration,
-                    input_tokens=input_tokens,
-                    output_tokens=output_tokens,
-                    success=True,
-                )
-
-                # Return text as-is, or validate against the Pydantic model
-                if response_format is None:
-                    validated_result = text
-                elif skip_validation:
-                    validated_result = json_data
-                else:
-                    validated_result = response_format.model_validate(json_data)
-
-                # Record trace span. The native path carries every Ollama
-                # structured call and, once num_ctx is set, the free-form ones
-                # too, so without this those calls are missing from traces.
-                from hindsight_api.tracing import _serialize_for_span, get_span_recorder
-
-                get_span_recorder().record_llm_call(
-                    provider=self.provider,
-                    model=self.model,
-                    scope=scope,
-                    messages=payload["messages"],
-                    response_content=_serialize_for_span(validated_result),
-                    input_tokens=input_tokens,
-                    output_tokens=output_tokens,
-                    duration=duration,
-                    finish_reason=result.get("done_reason"),
-                    error=None,
-                )
-
-                token_usage = TokenUsage(
-                    input_tokens=input_tokens,
-                    output_tokens=output_tokens,
-                    total_tokens=total_tokens,
-                )
-                return LLMCallResult(content=validated_result, usage=token_usage)
-
-            except ProviderResponseError as e:
-                last_exception = e
-                if e.retryable and attempt < max_retries:
-                    record_retried_attempt(
-                        provider=self.provider,
-                        model=self.model,
-                        scope=scope,
-                        messages=messages,
-                        error=e,
-                        started=attempt_started,
-                    )
-                    logger.warning(f"Ollama response error (attempt {attempt + 1}/{max_retries + 1}): {e}")
-                    backoff = min(initial_backoff * (2**attempt), max_backoff)
-                    await asyncio.sleep(backoff)
-                    continue
-                logger.error(f"Ollama response error after {attempt + 1} attempts: {e}")
-                raise
-
-            except UpstreamHTTPError as e:
-                last_exception = e
-                if attempt < max_retries:
-                    logger.warning(f"Ollama HTTP error (attempt {attempt + 1}/{max_retries + 1}): {e.status_code}")
-                    backoff = min(initial_backoff * (2**attempt), max_backoff)
-                    await asyncio.sleep(backoff)
-                    continue
-                else:
-                    logger.error(f"Ollama HTTP error after {max_retries + 1} attempts: {e}")
-                    raise
-
-            # Connection failures and per-phase timeouts (aiohttp raises the latter as
-            # asyncio.TimeoutError subclasses, not as ClientError).
-            except (aiohttp.ClientError, asyncio.TimeoutError) as e:
-                last_exception = e
-                if attempt < max_retries:
-                    logger.warning(f"Ollama connection error (attempt {attempt + 1}/{max_retries + 1}): {e}")
-                    record_retried_attempt(
-                        provider=self.provider,
-                        model=self.model,
-                        scope=scope,
-                        messages=messages,
-                        error=e,
-                        started=attempt_started,
-                    )
-                    backoff = min(initial_backoff * (2**attempt), max_backoff)
-                    await asyncio.sleep(backoff)
-                    continue
-                else:
-                    logger.error(f"Ollama connection error after {max_retries + 1} attempts: {e}")
-                    raise
-
-            except OutputTooLongError:
-                # Expected and handled upstream by splitting the input, so it
-                # does not belong in the unexpected-error log below.
-                raise
-
-            except Exception as e:
-                logger.error(f"Unexpected error during Ollama call: {type(e).__name__}: {e}")
-                raise
-
-        if last_exception:
-            raise last_exception
-        raise RuntimeError("Ollama call failed after all retries")
-
     def _supports_strict_schema(self) -> bool:
         """Whether the backend accepts a strict ``json_schema`` response_format.
 
-        DeepSeek answers it with HTTP 400 "This response_format type is unavailable now"
-        and takes only ``json_object``. Every reflect turn asks for a strict schema, so
-        sending it there failed every turn.
+        A compatible backend may implement only the soft structured-output path.
         """
-        return self.provider != "deepseek"
+        return True
 
     def _enforces_schema(self) -> bool:
         """Whether the soft path asks the backend to enforce the schema rather than json_object."""
@@ -2172,33 +1679,28 @@ class OpenAICompatibleLLM(LLMInterface):
             return config.retain_llm_openai_compatible_json_mode
         if config.llm_openai_compatible_json_mode is not None:
             return config.llm_openai_compatible_json_mode
-        if self.provider == "llamacpp":
+        if getattr(self, "managed", False):
             return not config.llamacpp_no_grammar
-        # These don't honour json_object reliably. z.ai is worse than unreliable:
-        # in json_object mode it deletes the literal token "json" from the
-        # generated text, so `fleet --json` is stored as `fleet --` and
-        # `latest.json` as `latest.` — still valid JSON, silently corrupted (#5175).
-        return self.provider not in ("lmstudio", "ollama", "volcano", "zai")
+        return True
 
     def supports_vision(self) -> bool | None:
         """Known only for OpenAI itself; unknown for every other backend here.
 
-        This class serves a dozen providers, most of which are gateways or
-        proxies whose model catalogue mixes vision-capable and text-only models
-        (groq, openrouter, ollama, lmstudio, ...). Claiming support on their
-        behalf would silently drop images for the text-only half, so they return
-        ``None`` and an operator running a vision model opts in explicitly with
-        ``HINDSIGHT_API_LLM_VISION=true``.
+        A custom ``openai`` endpoint may be a gateway whose model catalogue mixes
+        vision-capable and text-only models. An operator running a vision model
+        opts in explicitly with ``HINDSIGHT_API_LLM_VISION=true``.
         """
         return True if self.provider == "openai" else None
 
     async def supports_batch_api(self) -> bool:
         """Check if this provider supports batch API operations."""
-        # Only OpenAI and Groq support batch API
-        return self.provider in ("openai", "groq")
+        # Only the native OpenAI endpoint is known to support this batch API.
+        return self.provider == "openai" and (
+            not self.base_url or urlparse(self.base_url).hostname == "api.openai.com"
+        )
 
     async def submit_batch(self, requests: list[BatchRequest]) -> BatchSubmission:
-        """Upload the requests as a JSONL file and create an OpenAI/Groq batch over it."""
+        """Upload the requests as a JSONL file and create an OpenAI batch over it."""
         if not await self.supports_batch_api():
             raise NotImplementedError(f"Batch API not supported for provider: {self.provider}")
 
@@ -2226,7 +1728,7 @@ class OpenAICompatibleLLM(LLMInterface):
         return BatchSubmission(batch_id=batch_response.id, status=batch_response.status)
 
     async def get_batch_status(self, batch_id: str) -> BatchStatus:
-        """Get the status of an OpenAI/Groq batch."""
+        """Get the status of an OpenAI batch."""
         if not await self.supports_batch_api():
             raise NotImplementedError(f"Batch API not supported for provider: {self.provider}")
 
@@ -2244,7 +1746,7 @@ class OpenAICompatibleLLM(LLMInterface):
         )
 
     async def retrieve_batch_results(self, batch_id: str) -> list[BatchResult]:
-        """Download a completed OpenAI/Groq batch's output file."""
+        """Download a completed OpenAI batch's output file."""
         if not await self.supports_batch_api():
             raise NotImplementedError(f"Batch API not supported for provider: {self.provider}")
 
@@ -2273,12 +1775,9 @@ class OpenAICompatibleLLM(LLMInterface):
         """Clean up resources (close OpenAI client connections)."""
         if hasattr(self, "_client") and self._client:
             await self._client.close()
-        if hasattr(self, "_ollama_http"):
-            await self._ollama_http.close()
 
     def supports_request_overrides(self) -> bool:
-        # Ollama's structured/num_ctx calls take a native HTTP path outside the SDK client.
-        return self.provider != "ollama"
+        return True
 
     def _request_client(self) -> Any:
         """The SDK client for one call, with the credentials an LLM request extension chose."""

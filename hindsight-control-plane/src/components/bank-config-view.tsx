@@ -132,15 +132,6 @@ type KnowledgeEdits = {
 const KB_MEDIA_TYPES = ["document", "image", "audio", "video", "text"] as const;
 const KB_SEARCH_FIELDS = ["reflect_kb_search_media_types", "reflect_kb_search_apply_tags"] as const;
 
-type GeminiSafetySetting = {
-  category: string;
-  threshold: string;
-};
-
-type GeminiEdits = {
-  llm_gemini_safety_settings: GeminiSafetySetting[] | null;
-};
-
 type AuditEdits = {
   // null = no bank override, inherit the server default. Distinct from an
   // explicit false, which overrides a server default of true.
@@ -177,7 +168,6 @@ type BankConfig = Record<string, unknown> &
       StrategiesEdits &
       MCPEdits &
       KnowledgeEdits &
-      GeminiEdits &
       AuditEdits &
       DocStorageEdits &
       MentalModelsEdits & {
@@ -205,42 +195,6 @@ function effectivePageTrigger(configured: PageTrigger | null | undefined): Trigg
     merged.refresh_after_consolidation = false;
   return triggerFormFromTrigger(merged);
 }
-
-// ─── Gemini safety settings catalogue ────────────────────────────────────────
-
-const GEMINI_HARM_CATEGORY_VALUES = [
-  "HARM_CATEGORY_HARASSMENT",
-  "HARM_CATEGORY_HATE_SPEECH",
-  "HARM_CATEGORY_SEXUALLY_EXPLICIT",
-  "HARM_CATEGORY_DANGEROUS_CONTENT",
-] as const;
-
-function getGeminiHarmCategories(t: (key: string) => string): { value: string; label: string }[] {
-  return [
-    { value: "HARM_CATEGORY_HARASSMENT", label: t("geminiCategoryHarassment") },
-    { value: "HARM_CATEGORY_HATE_SPEECH", label: t("geminiCategoryHateSpeech") },
-    { value: "HARM_CATEGORY_SEXUALLY_EXPLICIT", label: t("geminiCategorySexuallyExplicit") },
-    { value: "HARM_CATEGORY_DANGEROUS_CONTENT", label: t("geminiCategoryDangerousContent") },
-  ];
-}
-
-function getGeminiThresholds(t: (key: string) => string): { value: string; label: string }[] {
-  return [
-    { value: "HARM_BLOCK_THRESHOLD_UNSPECIFIED", label: t("geminiThresholdUnspecified") },
-    { value: "OFF", label: t("geminiThresholdOff") },
-    { value: "BLOCK_NONE", label: t("geminiThresholdBlockNone") },
-    { value: "BLOCK_LOW_AND_ABOVE", label: t("geminiThresholdBlockLowAndAbove") },
-    { value: "BLOCK_MEDIUM_AND_ABOVE", label: t("geminiThresholdBlockMediumAndAbove") },
-    { value: "BLOCK_ONLY_HIGH", label: t("geminiThresholdBlockOnlyHigh") },
-  ];
-}
-
-const DEFAULT_GEMINI_SAFETY_SETTINGS: GeminiSafetySetting[] = GEMINI_HARM_CATEGORY_VALUES.map(
-  (value) => ({
-    category: value,
-    threshold: "BLOCK_NONE",
-  })
-);
 
 // ─── MCP tool catalogue ───────────────────────────────────────────────────────
 
@@ -424,12 +378,6 @@ function knowledgeSlice(config: BankConfig, overrides: BankConfig): KnowledgeEdi
   };
 }
 
-function geminiSlice(config: BankConfig): GeminiEdits {
-  return {
-    llm_gemini_safety_settings: config.llm_gemini_safety_settings ?? null,
-  };
-}
-
 // Reads the bank's OVERRIDES, not the resolved config: the resolved value can
 // not distinguish "inherited true" from "explicitly set to true", and the UI
 // needs that distinction to offer "Server Default".
@@ -483,7 +431,6 @@ function ReflectOptionsSummary({ options }: { options: ReflectOptionsEdits }) {
     </div>
   );
 }
-
 function reflectOptionsSlice(overrides: BankConfig): ReflectOptionsEdits {
   const opts = overrides.reflect_default_options ?? {};
   return {
@@ -535,7 +482,6 @@ export function BankConfigView() {
   const [reflectOptionsError, setReflectOptionsError] = useState<string | null>(null);
   const [mcpEdits, setMcpEdits] = useState<MCPEdits>(mcpSlice({}, {}));
   const [knowledgeEdits, setKnowledgeEdits] = useState<KnowledgeEdits>(knowledgeSlice({}, {}));
-  const [geminiEdits, setGeminiEdits] = useState<GeminiEdits>(geminiSlice({}));
   const [auditEdits, setAuditEdits] = useState<AuditEdits>(auditSlice({}));
   const [docStorageEdits, setDocStorageEdits] = useState<DocStorageEdits>(docStorageSlice({}));
   const [recallEdits, setRecallEdits] = useState<RecallEdits>(recallSlice({}));
@@ -557,7 +503,6 @@ export function BankConfigView() {
   const [reflectSaving, setReflectSaving] = useState(false);
   const [mcpSaving, setMcpSaving] = useState(false);
   const [knowledgeSaving, setKnowledgeSaving] = useState(false);
-  const [geminiSaving, setGeminiSaving] = useState(false);
   const [securityPrivacySaving, setSecurityPrivacySaving] = useState(false);
   const [recallSaving, setRecallSaving] = useState(false);
   const [mentalModelsSaving, setMentalModelsSaving] = useState(false);
@@ -566,7 +511,6 @@ export function BankConfigView() {
   const [reflectError, setReflectError] = useState<string | null>(null);
   const [mcpError, setMcpError] = useState<string | null>(null);
   const [knowledgeError, setKnowledgeError] = useState<string | null>(null);
-  const [geminiError, setGeminiError] = useState<string | null>(null);
   const [securityPrivacyError, setSecurityPrivacyError] = useState<string | null>(null);
   const [recallError, setRecallError] = useState<string | null>(null);
   const [mentalModelsError, setMentalModelsError] = useState<string | null>(null);
@@ -596,10 +540,6 @@ export function BankConfigView() {
     () =>
       JSON.stringify(knowledgeEdits) !== JSON.stringify(knowledgeSlice(baseConfig, baseOverrides)),
     [knowledgeEdits, baseConfig, baseOverrides]
-  );
-  const geminiDirty = useMemo(
-    () => JSON.stringify(geminiEdits) !== JSON.stringify(geminiSlice(baseConfig)),
-    [geminiEdits, baseConfig]
   );
   const auditDirty = useMemo(
     () => JSON.stringify(auditEdits) !== JSON.stringify(auditSlice(baseOverrides)),
@@ -642,7 +582,6 @@ export function BankConfigView() {
       setReflectOptionsForm(reflectOptionsSlice(cfg));
       setMcpEdits(mcpSlice(cfg, overrides));
       setKnowledgeEdits(knowledgeSlice(cfg, overrides));
-      setGeminiEdits(geminiSlice(cfg));
       setAuditEdits(auditSlice(overrides));
       setDocStorageEdits(docStorageSlice(overrides));
       setRecallEdits(recallSlice(overrides));
@@ -792,20 +731,6 @@ export function BankConfigView() {
       setKnowledgeError((err instanceof Error && err.message) || t("knowledgeFailedToSave"));
     } finally {
       setKnowledgeSaving(false);
-    }
-  };
-
-  const saveGemini = async () => {
-    if (!bankId) return;
-    setGeminiSaving(true);
-    setGeminiError(null);
-    try {
-      await client.updateBankConfig(bankId, geminiEdits);
-      setBaseConfig((prev) => ({ ...prev, ...geminiEdits }));
-    } catch (err) {
-      setGeminiError((err instanceof Error && err.message) || t("geminiFailedToSave"));
-    } finally {
-      setGeminiSaving(false);
     }
   };
 
@@ -1587,60 +1512,6 @@ export function BankConfigView() {
           ))}
         </ConfigSection>
 
-        {/* Models Section */}
-        <ConfigSection
-          title={t("modelsTitle")}
-          description={t("modelsDescription")}
-          error={geminiError}
-          dirty={geminiDirty}
-          saving={geminiSaving}
-          onSave={saveGemini}
-        >
-          {/* Gemini subsection */}
-          <div className="px-6 py-4 space-y-4">
-            <p className="text-sm font-semibold">{t("geminiSubsectionTitle")}</p>
-            <div className="pl-4 border-l-2 border-border/40 space-y-4">
-              <FieldRow
-                label={t("safetySettingsLabel")}
-                description={
-                  <>
-                    {t("safetySettingsDescriptionPart1")}{" "}
-                    <a
-                      href="https://ai.google.dev/gemini-api/docs/safety-settings"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="underline hover:text-foreground transition-colors"
-                    >
-                      {t("safetySettingsLearnMore")}
-                    </a>
-                  </>
-                }
-              >
-                <div className="flex items-center gap-2 justify-end">
-                  <Switch
-                    checked={geminiEdits.llm_gemini_safety_settings !== null}
-                    onCheckedChange={(enabled) =>
-                      setGeminiEdits({
-                        llm_gemini_safety_settings: enabled
-                          ? [...DEFAULT_GEMINI_SAFETY_SETTINGS]
-                          : null,
-                      })
-                    }
-                  />
-                  <Label className="text-xs text-muted-foreground">
-                    {geminiEdits.llm_gemini_safety_settings !== null ? t("custom") : t("default")}
-                  </Label>
-                </div>
-              </FieldRow>
-              {geminiEdits.llm_gemini_safety_settings !== null && (
-                <GeminiSafetyEditor
-                  value={geminiEdits.llm_gemini_safety_settings}
-                  onChange={(settings) => setGeminiEdits({ llm_gemini_safety_settings: settings })}
-                />
-              )}
-            </div>
-          </div>
-        </ConfigSection>
       </div>
     </>
   );
@@ -2582,8 +2453,6 @@ function TraitRow({
   );
 }
 
-// ─── GeminiSafetyEditor ───────────────────────────────────────────────────────
-
 // ─── ScopesEditor ─────────────────────────────────────────────────────────────
 
 /** A strategy's rules: which observation scopes it applies to.
@@ -3266,67 +3135,6 @@ function ConsolidationSettingsForm({
           ? t("consolidationStrategySourceFactsPerObservationDescription")
           : t("sourceFactsMaxTokensPerObservationDescription")
       )}
-    </div>
-  );
-}
-
-function GeminiSafetyEditor({
-  value,
-  onChange,
-}: {
-  value: GeminiSafetySetting[];
-  onChange: (settings: GeminiSafetySetting[]) => void;
-}) {
-  const t = useTranslations("bankConfig");
-  const harmCategories = getGeminiHarmCategories(t);
-  const thresholds = getGeminiThresholds(t);
-  const getThreshold = (category: string): string => {
-    return value.find((s) => s.category === category)?.threshold ?? "BLOCK_MEDIUM_AND_ABOVE";
-  };
-
-  const setThreshold = (category: string, threshold: string) => {
-    const next = harmCategories.map((c) => ({
-      category: c.value,
-      threshold: c.value === category ? threshold : getThreshold(c.value),
-    }));
-    onChange(next);
-  };
-
-  return (
-    <div className="px-6 py-4 space-y-3">
-      <p className="text-xs text-muted-foreground">
-        {t("geminiSafetyEditorDescriptionPart1")}{" "}
-        <a
-          href="https://ai.google.dev/gemini-api/docs/safety-settings"
-          target="_blank"
-          rel="noopener noreferrer"
-          className="underline hover:text-foreground transition-colors"
-        >
-          {t("geminiSafetyEditorLearnMore")}
-        </a>
-      </p>
-      <div className="space-y-2">
-        {harmCategories.map((cat) => (
-          <div key={cat.value} className="flex items-center justify-between gap-4">
-            <span className="text-sm">{cat.label}</span>
-            <Select
-              value={getThreshold(cat.value)}
-              onValueChange={(v) => setThreshold(cat.value, v)}
-            >
-              <SelectTrigger className="w-48 h-8 text-xs">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {thresholds.map((th) => (
-                  <SelectItem key={th.value} value={th.value} className="text-xs">
-                    {th.label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-        ))}
-      </div>
     </div>
   );
 }

@@ -19,9 +19,9 @@ from types import SimpleNamespace
 import pytest
 
 from hindsight_api.config import ENV_ENABLE_TEXT_SEARCH, HindsightConfig, _get_raw_config
+from hindsight_api.engine.memories.pg import recall as recall_mod
 from hindsight_api.engine.retain import orchestrator as retain_orchestrator
 from hindsight_api.engine.search import bm25_term_selection as bm25_mod
-from hindsight_api.engine.memories.pg import recall as recall_mod
 
 
 class _FakeDialect:
@@ -68,6 +68,7 @@ def _config() -> SimpleNamespace:
         text_search_extension_pg_search_tokenizer="",
         bm25_max_query_terms=16,
         bm25_selective_terms=True,
+        text_search_extension_native_max_term_doc_freq=1.0,
     )
 
 

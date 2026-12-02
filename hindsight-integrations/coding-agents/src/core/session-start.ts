@@ -30,7 +30,7 @@ import { SURVEY_DOC_IDS, startCodebaseSurvey, type SurveyHarness } from "./surve
 import { applyBankConfig, loadConfig } from "./config";
 import { ensureDaemon } from "./daemon";
 import type { Config } from "./config";
-import { deriveBankIdOrSkip } from "./bank";
+import { bankProjectName, deriveBankIdOrSkip } from "./bank";
 import { brandWord } from "./brand";
 import { diag, readHookEvent } from "./diag";
 import { setLogLevel } from "./log";
@@ -578,6 +578,13 @@ export async function runSessionStartHook(
       apiToken: cfg.apiToken,
       headers: cfg.apiHeaders,
       bank: bankId,
+      // The repository the pages are scoped to, by the rule deepen.ts and the long-lived hosts use:
+      // only a bank that is this repo's own, not one mapPathToBank or a `banks.<id>.bank` rename
+      // points at (#4490). Named from the session root, as the bank id is. This client seeds the
+      // pages whenever deepen does not run (#6932); without a project it wrote the shared-bank
+      // scope sentence, deepen wrote this repo's back, and every flip re-queued a refresh of every
+      // page (#7051).
+      project: resolved.bankId === derived ? bankProjectName(cfg, cwd, sessionRoot) : undefined,
       projectScope: cfg.projectScope,
       maxParallelRetains: cfg.maxParallelRetains,
       observationScopes: cfg.observationScopes,

@@ -1,20 +1,14 @@
-"""Multimodal content parts reach Responses-API providers in Responses shape (#6172).
+"""Multimodal content parts reach the Responses protocol in Responses shape (#6172).
 
 Retain builds chat/completions parts (``text`` / ``image_url`` / ``file``); the
-Responses API (openai-responses, chatgpt, openai-codex) rejects those type names
-with HTTP 400, so each provider must translate them before sending.
+Responses API rejects those type names with HTTP 400, so the provider must
+translate them before sending.
 """
 
-from unittest.mock import AsyncMock, MagicMock, patch
-
-import pytest
-
-from hindsight_api.engine.providers.codex_llm import CodexLLM, _CodexStreamReply
 from hindsight_api.engine.providers.openai_responses_llm import (
     _messages_to_responses_input,
     _to_responses_content,
 )
-from tests.codex_stream_stub import stub_codex_stream
 
 DATA_URI = "data:image/png;base64,iVBORw0KGgo="
 
@@ -54,30 +48,3 @@ def test_messages_to_responses_input_translates_parts() -> None:
         [{"role": "system", "content": "sys"}, {"role": "user", "content": CHAT_PARTS}]
     )
     assert items == [{"role": "system", "content": "sys"}, {"role": "user", "content": RESPONSES_PARTS}]
-
-
-@pytest.mark.asyncio
-async def test_codex_call_sends_responses_parts() -> None:
-    with (
-        patch.object(CodexLLM, "_load_codex_auth", return_value=("token", "account")),
-        patch.object(CodexLLM, "_load_codex_refresh_token", return_value=None),
-    ):
-        llm = CodexLLM(
-            provider="openai-codex",
-            api_key="ignored",
-            base_url="https://chatgpt.com/backend-api",
-            model="gpt-5.6-luna",
-        )
-    response = MagicMock(status_code=200)
-    response.raise_for_status.return_value = None
-
-    with (
-        stub_codex_stream(llm, response) as mock_stream,
-        patch.object(
-            llm, "_parse_sse_stream", new_callable=AsyncMock, return_value=_CodexStreamReply(text="red", usage=None)
-        ),
-    ):
-        await llm.call(messages=[{"role": "user", "content": CHAT_PARTS}], max_retries=0)
-
-    sent = mock_stream.call_args.kwargs["json"]["input"]
-    assert sent == [{"type": "message", "role": "user", "content": RESPONSES_PARTS}]

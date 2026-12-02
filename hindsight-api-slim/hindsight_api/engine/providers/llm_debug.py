@@ -7,9 +7,8 @@ replays of the same inputs return ``200``, so the only reliable way to see what 
 model rejected is to capture the real request at the moment it fails.
 
 This helper is provider-agnostic. Every provider's error handler calls
-``dump_request_on_4xx`` with whatever it assembled — a Pydantic config
-(google-genai ``GenerateContentConfig``), a kwargs dict (OpenAI / Anthropic /
-LiteLLM ``**call_params``), etc. — plus the raised error. The helper self-gates:
+``dump_request_on_4xx`` with whatever it assembled — a Pydantic config or a
+kwargs dict (``**call_params``) — plus the raised error. The helper self-gates:
 it is a no-op unless the ``llm_debug_dump_4xx`` config flag
 (``HINDSIGHT_API_LLM_DEBUG_DUMP_4XX``) is enabled AND the error carries a 4xx
 status, so callers can drop one unconditional call into each ``except`` block.
@@ -56,7 +55,7 @@ def _enabled() -> bool:
 def status_code_of(err: Any) -> int | None:
     """Best-effort HTTP status of a provider error, across SDK error shapes.
 
-    OpenAI/Anthropic expose ``status_code``; google-genai uses ``code``; some wrap the
+    OpenAI and Anthropic expose ``status_code``; some SDKs use ``code`` or wrap the
     status on a ``response``. Returns None when no integer status is discoverable.
     """
     for attr in ("status_code", "code", "http_status"):
@@ -76,7 +75,7 @@ def _serialize_config(request: Any) -> str:
     try:
         if request is None:
             return "null"
-        # Pydantic models (google-genai GenerateContentConfig, SDK params objects).
+        # Pydantic models and other SDK parameter objects.
         dump = getattr(request, "model_dump_json", None)
         if callable(dump):
             return dump(exclude_none=True)

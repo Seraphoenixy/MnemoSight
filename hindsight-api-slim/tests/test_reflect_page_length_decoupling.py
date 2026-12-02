@@ -9,13 +9,11 @@ truncates the visible answer mid-word. These tests pin the decoupled contract:
   overridable via env.
 - The forced synthesis passes the *config* cap (None by default), never the page
   budget.
-- ``GeminiLLM`` logs a warning instead of silently returning MAX_TOKENS-truncated
-  text.
+- The transport cap remains independent from the page-length target.
 """
 
 from hindsight_api.engine.response_models import LLMCallResult
-import logging
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
@@ -125,8 +123,6 @@ async def test_forced_synthesis_uncapped_by_default(monkeypatch):
         assert "approximately 64 tokens" in llm.call.await_args.kwargs["messages"][1]["content"]
     finally:
         clear_config_cache()
-
-
 @pytest.mark.asyncio
 async def test_forced_synthesis_uses_config_cap_when_set(monkeypatch):
     monkeypatch.setenv("HINDSIGHT_API_REFLECT_MAX_COMPLETION_TOKENS", "12345")
@@ -188,33 +184,3 @@ async def test_tool_call_loop_uses_config_cap(monkeypatch):
             assert "done" in {t["function"]["name"] for t in c.kwargs["declared_tools"]}
     finally:
         clear_config_cache()
-
-
-# --------------------------------------------------------------------------- #
-# Gemini surfaces MAX_TOKENS truncation instead of a silent success
-# --------------------------------------------------------------------------- #
-@pytest.mark.asyncio
-async def test_gemini_warns_on_max_tokens_truncation(caplog):
-    pytest.importorskip("google.genai")
-    from hindsight_api.engine.llm_wrapper import LLMConfig
-
-    with patch("google.genai.Client", return_value=MagicMock()):
-        llm = LLMConfig(provider="gemini", api_key="fake-key", base_url="", model="gemini-2.5-flash")
-
-    response = MagicMock()
-    response.text = "A page that was cut off mid-wor"
-    candidate = MagicMock()
-    candidate.finish_reason = "FinishReason.MAX_TOKENS"
-    response.candidates = [candidate]
-    response.usage_metadata = MagicMock(
-        prompt_token_count=10, candidates_token_count=20, cached_content_token_count=0, thoughts_token_count=480
-    )
-    llm._provider_impl._client.aio.models.generate_content = AsyncMock(return_value=response)
-
-    with caplog.at_level(logging.WARNING):
-        out = (
-            await llm._provider_impl.call([{"role": "user", "content": "write a page"}], max_completion_tokens=500)
-        ).content
-
-    assert out == "A page that was cut off mid-wor"
-    assert any("truncated at max_output_tokens" in r.message for r in caplog.records)

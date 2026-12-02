@@ -1,7 +1,6 @@
-"""Regression tests for providers (e.g. OpenRouter) that return null content.
+"""Regression tests for OpenAI-compatible gateways that return null content.
 
-Some OpenRouter free-tier models (e.g. nvidia/nemotron-3-super-120b-a12b:free,
-openai/gpt-oss-120b:free) occasionally respond with
+Some gateway-hosted models occasionally respond with
 ``response.choices[0].message.content == None`` despite a valid finish_reason.
 Without a guard, downstream string operations such as ``_strip_code_fences``
 crash with ``TypeError: 'NoneType' object is not subscriptable``, and every
@@ -24,9 +23,9 @@ class _Response(BaseModel):
 
 def _make_llm() -> OpenAICompatibleLLM:
     return OpenAICompatibleLLM(
-        provider="openrouter",
+        provider="openai",
         api_key="sk-test",
-        base_url="",
+        base_url="https://openrouter.ai/api/v1",
         model="nvidia/nemotron-3-super-120b-a12b:free",
     )
 

@@ -3,9 +3,8 @@
 The SDK/aiohttp timeouts are per phase, and the read timeout restarts on every
 byte, so a server sending keep-alive whitespace before the body resets it
 forever. The call held its worker slot indefinitely with no error, stalling the
-retain queue. Every provider must bound the call by the configured timeout on
-the wall clock. (xai-oauth has its own case in test_xai_oauth_llm.py: it needs
-a token store to reach the request.)
+retain queue. Every generation protocol must bound the call by the configured
+timeout on the wall clock.
 """
 
 import asyncio
@@ -45,10 +44,6 @@ def _openai(url: str) -> LLMInterface:
     )
 
 
-def _ollama(url: str) -> LLMInterface:
-    return OpenAICompatibleLLM(provider="ollama", api_key="local", base_url=f"{url}/v1", model="qwen", timeout=TIMEOUT)
-
-
 def _responses(url: str) -> LLMInterface:
     return OpenAIResponsesLLM(
         provider="openai-responses", api_key="k", base_url=f"{url}/v1", model="gpt-5", timeout=TIMEOUT
@@ -70,7 +65,6 @@ def _structured(llm: LLMInterface) -> Awaitable[object]:
 CASES = {
     "openai-call": (_openai, _call),
     "openai-call-structured": (_openai, _structured),
-    "ollama-native": (_ollama, _structured),
     "openai-responses": (_responses, _call),
     "anthropic-call": (_anthropic, _call),
 }

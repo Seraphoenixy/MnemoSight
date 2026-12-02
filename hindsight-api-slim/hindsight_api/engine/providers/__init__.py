@@ -14,12 +14,6 @@ from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from .anthropic_llm import AnthropicLLM
-    from .antigravity_llm import AntigravityLLM
-    from .codex_llm import CodexLLM
-    from .cursor_llm import CursorLLM
-    from .fireworks_llm import FireworksLLM
-    from .gemini_llm import GeminiLLM
-    from .github_copilot_llm import GitHubCopilotLLM
     from .llamacpp_llm import LlamaCppLLM
     from .mock_llm import MockLLM
     from .none_llm import NoneLLM
@@ -28,12 +22,6 @@ if TYPE_CHECKING:
 
 _MODULES = {
     "AnthropicLLM": "anthropic_llm",
-    "AntigravityLLM": "antigravity_llm",
-    "CodexLLM": "codex_llm",
-    "CursorLLM": "cursor_llm",
-    "FireworksLLM": "fireworks_llm",
-    "GeminiLLM": "gemini_llm",
-    "GitHubCopilotLLM": "github_copilot_llm",
     "LlamaCppLLM": "llamacpp_llm",
     "MockLLM": "mock_llm",
     "NoneLLM": "none_llm",
@@ -43,12 +31,6 @@ _MODULES = {
 
 __all__ = [
     "AnthropicLLM",
-    "AntigravityLLM",
-    "CodexLLM",
-    "CursorLLM",
-    "FireworksLLM",
-    "GeminiLLM",
-    "GitHubCopilotLLM",
     "LlamaCppLLM",
     "MockLLM",
     "NoneLLM",

@@ -66,14 +66,22 @@ async def test_openai_compatible_sends_the_schema_and_returns_the_dict():
 
 @pytest.mark.asyncio
 async def test_llamacpp_hands_the_schema_to_its_openai_compatible_server():
-    provider = LlamaCppLLM(provider="llamacpp", api_key="", base_url="", model="test-model")
-    provider._initialized = True
-    provider._delegate = AsyncMock()
+    provider = LlamaCppLLM(
+        provider="openai",
+        api_key="",
+        base_url="http://127.0.0.1:8080/v1",
+        model="test-model",
+    )
+    create = AsyncMock(return_value=_response(json.dumps(_REPLY)))
+    provider._client.chat.completions.create = create
     fmt = _format()
     await provider.call(
-        messages=[{"role": "user", "content": "go"}], response_format=fmt, strict_schema=True, skip_validation=True
+        messages=[{"role": "user", "content": "go"}],
+        response_format=fmt,
+        strict_schema=True,
+        skip_validation=True,
+        max_retries=0,
     )
-    forwarded = provider._delegate.call.await_args.kwargs
-    assert forwarded["response_format"] is fmt
-    assert forwarded["strict_schema"] is True
-    assert forwarded["skip_validation"] is True
+    forwarded = create.call_args.kwargs
+    assert forwarded["response_format"]["json_schema"]["schema"] == fmt.schema
+    assert forwarded["model"] == "test-model"

@@ -277,10 +277,9 @@ _chosen_llms_lock = threading.Lock()
 def _llm_for(overrides: LLMRequestOverrides, caller: LLMProvider) -> LLMProvider:
     """The LLM for ``overrides.llm``, built like a multi-LLM chain member of ``caller``'s operation.
 
-    Unlike a chain member, it inherits none of the server's credentials: the server's
-    default headers, Vertex service account, Codex home and LiteLLM router config would
-    otherwise bill the server's account, or send its gateway key to the chosen endpoint.
-    A member without a key takes the answer's ``api_key``.
+    Unlike a chain member, it inherits none of the server's credentials. The
+    server's default headers would otherwise send its gateway key to the chosen
+    endpoint. A member without a key takes the answer's ``api_key``.
     """
     from hindsight_api.config import StaticConfigProxy, _get_raw_config
     from hindsight_api.engine.memory_engine import _LLMCallDefaults, _member_to_llm
@@ -313,9 +312,6 @@ def _llm_for(overrides: LLMRequestOverrides, caller: LLMProvider) -> LLMProvider
     no_server_credentials = dataclasses.replace(
         _get_raw_config(),
         llm_default_headers=None,
-        llm_vertexai_service_account_key=None,
-        llm_codex_home=None,
-        llm_litellmrouter_config=None,
     )
     built = _member_to_llm(member, StaticConfigProxy(no_server_credentials), defaults)
     with _chosen_llms_lock:

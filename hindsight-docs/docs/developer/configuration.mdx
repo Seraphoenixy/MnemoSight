@@ -275,6 +275,7 @@ If you need to switch from one extension to another:
 | `HINDSIGHT_API_TEXT_SEARCH_EXTENSION_PG_SEARCH_FUNCTION_SCHEMA` | Schema containing ParadeDB `pg_search` functions (`score`, `boolean`, `match`). Default is `paradedb`; set to `pgsearch` (or another valid identifier) on managed PostgreSQL distributions that install functions under a custom schema. | `paradedb` |
 | `HINDSIGHT_API_BM25_MAX_QUERY_TERMS` | Cap on the number of terms in the native PostgreSQL BM25 `tsquery`. Long queries OR-join every normalized token, and because native ranking has no IDF and re-ranks every match, an uncapped query over common terms can scan and rank a large fraction of the bank and time out. When the query exceeds the cap, the most **selective** terms are kept — those with the lowest tenant-wide document frequency, read for free from `pg_stats` (autovacuum-maintained, no reindex) — so a blunt truncation doesn't discard the high-signal terms. `0` restores the historical uncapped behavior; the cap bounds only the `native` backend (other BM25 backends receive the raw query and rank via their own index-native operators). | `16` |
 | `HINDSIGHT_API_BM25_SELECTIVE_TERMS` | When the cap above trims a query, whether to keep the most **selective** terms (lowest document frequency, from `pg_stats`) rather than the first N. `true` is strictly better for recall at no extra cost when stats exist; set `false` to opt out of the catalog read and cap by position. Ignored when the cap is `0`. | `true` |
+| `HINDSIGHT_API_TEXT_SEARCH_EXTENSION_NATIVE_MAX_TERM_DOC_FREQ` | Drop native BM25 query terms found in more than this share of the searched table's rows (memories, and pages for page search) (tenant-wide document frequency from `pg_stats`, `0.0`–`1.0`), whatever the query length. The cap above only trims queries longer than it, so a short query of common words still matches and ranks a large share of the bank, which can push PostgreSQL to a sequential scan instead of the GIN index. The rarest term is always kept. Try `0.05` on large banks where short recall queries are slow. Needs `HINDSIGHT_API_BM25_SELECTIVE_TERMS=true`. `1.0` keeps every term. | `1.0` |
 | `HINDSIGHT_API_LLM_OUTPUT_LANGUAGE` | When set, forces every LLM-generated artifact (retain facts, consolidation observations, reflect responses) into this language. Free-form (e.g. `Spanish`, `Japanese`). | unset |
 
 Hindsight supports five backends for BM25 keyword retrieval:
@@ -298,28 +299,30 @@ For non-English banks (especially CJK) and the language/extraction-language trad
 
 | Variable | Description | Default |
 |----------|-------------|---------|
-| `HINDSIGHT_API_LLM_PROVIDER` | Provider: `openai`, `openai-responses`, `openai-codex`, `chatgpt`, `claude-code`, `cursor`, `antigravity`, `github-copilot`, `anthropic`, `gemini`, `groq`, `minimax`, `deepseek`, `zai`, `opencode-go`, `meta`, `nous`, `xai-oauth`, `fireworks`, `ollama`, `ollama-cloud`, `lmstudio`, `llamacpp`, `vertexai`, `bedrock`, `litellm`, `litellmrouter`, `volcano`, `openrouter`, `requesty`, `none`, or `package.module:ClassName` for a [custom provider](./extensions.md#custom-llm-provider) | `openai` |
-| `HINDSIGHT_API_LLM_API_KEY` | API key for providers that require one; unused by `github-copilot`. Optional for `anthropic` when [Workload Identity Federation](https://platform.claude.com/docs/en/manage-claude/workload-identity-federation) is configured (see the Anthropic example below) | - |
-| `HINDSIGHT_API_LLM_MODEL` | Model name | `gpt-5-mini` |
+| `HINDSIGHT_API_LLM_PROVIDER` | Generation protocol: `openai` (Chat Completions), `openai-responses`, or `anthropic` (Messages) | `openai` |
+| `HINDSIGHT_API_LLM_API_KEY` | API key for the selected endpoint. Optional for loopback Chat Completions and managed llama.cpp. | - |
+| `HINDSIGHT_API_LLM_MODEL` | Model name | `gpt-5-nano` |
 | `HINDSIGHT_API_LLM_BASE_URL` | Custom LLM endpoint | Provider default |
 | `HINDSIGHT_API_LLM_MAX_CONCURRENT` | Max concurrent LLM requests. When the cap is full, live API requests get the next free slot ahead of background jobs (async retain, consolidation) run by the in-process worker. Waiting requests take turns by tenant, then by bank, and inside a bank the document closest to done goes first, so one large document cannot hold every slot while other banks wait. | `32` |
 | `HINDSIGHT_API_LLM_MAX_RETRIES` | Max retry attempts for LLM API calls | `3` |
 | `HINDSIGHT_API_LLM_INITIAL_BACKOFF` | Initial retry backoff in seconds (exponential backoff) | `1.0` |
 | `HINDSIGHT_API_LLM_MAX_BACKOFF` | Max retry backoff cap in seconds | `60.0` |
 | `HINDSIGHT_API_LLM_TIMEOUT` | LLM request timeout in seconds. Honoured by every provider as a **total** deadline for one request, including the time spent reading a streamed response — a backend that keeps sending bytes is cut off at the deadline rather than read indefinitely. Raise it if your provider is legitimately slow; the per-operation variables below override it. | `120` |
-| `HINDSIGHT_API_LLM_CONNECT_TIMEOUT` | Ceiling on the **connect** phase (TCP + TLS handshake) of an LLM request, in seconds. The read, write and pool phases keep the full `HINDSIGHT_API_LLM_TIMEOUT` budget; capping connect separately means an unreachable or wedged endpoint fails in seconds instead of consuming the whole request timeout. Effective value is the smaller of this and the request timeout. Set to `0` to disable the cap and use one value across all four phases. Applies to every provider whose HTTP client Hindsight constructs (all OpenAI-compatible backends, `openai-responses`, `chatgpt`, `anthropic`, `openai-codex`, `xai-oauth`, `fireworks`, `nous`, `llamacpp`); `litellm`/`litellmrouter` and `gemini`/`vertexai` own their transports and take a single total deadline instead, and `claude-code`/`cursor`/`antigravity`/`github-copilot` drive a CLI rather than a socket. | `10` |
+| `HINDSIGHT_API_LLM_CONNECT_TIMEOUT` | Ceiling on the **connect** phase (TCP + TLS handshake) of an LLM request, in seconds. The read, write and pool phases keep the full `HINDSIGHT_API_LLM_TIMEOUT` budget; capping connect separately means an unreachable or wedged endpoint fails in seconds instead of consuming the whole request timeout. Effective value is the smaller of this and the request timeout. Set to `0` to disable the cap and use one value across all four phases. | 10 |
 | `HINDSIGHT_API_LLM_HTTP_LOG_LEVEL` | Log level for the `httpx` and `httpcore` loggers. Set to `DEBUG` to trace each LLM request through its transport phases (`connect_tcp`, `send_request_headers`, `receive_response_headers`) — the way to tell a request that stalled before it was ever sent from one that was sent and never answered. Verbose; for diagnosis only. | `WARNING` |
-| `HINDSIGHT_API_LLM_REASONING_EFFORT` | Reasoning effort for providers/models that support it (for example `none`, `low`, `medium`, `high`, `xhigh`). Set it and the value is sent as given, whatever your model is called — which is how you control thinking-token volume on a self-hosted reasoning model (vLLM, Ollama, llama.cpp, TGI), where `none` is often the only value that removes the thinking block. Leave it unset and no reasoning parameter is sent at all, so each model runs at its own default effort. Honoured by `openai` and every OpenAI-compatible provider, `openai-responses`, `chatgpt`, `openai-codex`, `xai`, `llamacpp`, and `litellm`/`litellmrouter` (which translate it per target provider). The native `gemini`/`vertexai`, `anthropic`, `claude-code`, `cursor` and `antigravity` providers have no reasoning-effort control and log a warning at startup if you set one — reach those models through `litellm` to apply it. | Unset (model's own default) |
+| `HINDSIGHT_API_LLM_REASONING_EFFORT` | Reasoning effort for providers/models that support it (for example `none`, `low`, `medium`, `high`, `xhigh`). Set it and the value is sent as given, whatever your model is called — which is how you control thinking-token volume on a self-hosted reasoning model (vLLM, Ollama, llama.cpp, TGI), where `none` is often the only value that removes the thinking block. Leave it unset and no reasoning parameter is sent at all, so each model runs at its own default effort. | Unset |
 | `HINDSIGHT_API_LLM_TEMPERATURE` | Global override for the sampling temperature of internal LLM calls. Set a number in `[0.0, 2.0]`, or `none` (also `default`/`off`/empty) to **omit** the temperature parameter entirely — required for models that reject explicit temperatures, e.g. Azure `gpt-5.5`, which only accepts its default value. Per-operation variables below override this. | Per-operation defaults |
 | `HINDSIGHT_API_LLM_TEMPERATURE_VERIFICATION` | Temperature for the startup connection check. Number in `[0.0, 2.0]` or `none` to omit. Overrides `HINDSIGHT_API_LLM_TEMPERATURE`. | `0.0` |
 | `HINDSIGHT_API_LLM_TEMPERATURE_RETAIN` | Temperature for fact extraction during retain. Number in `[0.0, 2.0]` or `none` to omit. Overrides `HINDSIGHT_API_LLM_TEMPERATURE`. | `0.1` |
 | `HINDSIGHT_API_LLM_TEMPERATURE_REFLECT` | Temperature for the reflect "thinking" step. Number in `[0.0, 2.0]` or `none` to omit. Overrides `HINDSIGHT_API_LLM_TEMPERATURE`. | `0.9` |
 | `HINDSIGHT_API_LLM_TEMPERATURE_CONSOLIDATION` | Temperature for consolidation (dedup), and for the mental-model refresh's delta and retraction calls unless `HINDSIGHT_API_LLM_TEMPERATURE_MENTAL_MODEL_REFRESH` is set. Number in `[0.0, 2.0]` or `none` to omit. Overrides `HINDSIGHT_API_LLM_TEMPERATURE`. | `0.0` |
 | `HINDSIGHT_API_LLM_TEMPERATURE_MENTAL_MODEL_REFRESH` | Temperature for the mental-model refresh's structured edit calls (delta and retraction). Number in `[0.0, 2.0]` or `none` to omit. Set it when the refresh runs its own model (`HINDSIGHT_API_MENTAL_MODEL_REFRESH_LLM_*`) whose recommended temperature differs from consolidation's. | Falls back to `HINDSIGHT_API_LLM_TEMPERATURE_CONSOLIDATION` |
-| `HINDSIGHT_API_LLM_VISION` | Whether the configured LLM can read images, overriding what the provider reports about itself. Leave unset and each provider answers for itself: Anthropic and Gemini report yes, OpenAI reports yes, `none` reports no, and every gateway-style backend (LiteLLM, Ollama, LM Studio, OpenRouter, an OpenAI-compatible proxy) reports *unknown*, because its catalogue mixes vision-capable and text-only models. A retain carrying [inline attachments](#inline-attachments-in-retain) is refused with `422` on both "no" and "unknown" — dropping an attachment silently would leave a document that looks retained with the information the caller cared about gone. Set `true` when you are running a vision model behind such a gateway; set `false` to refuse images against an endpoint that rejects them despite its model name. | Provider decides |
+| `HINDSIGHT_API_LLM_VISION` | Whether the configured generation protocol can read images, overriding its reported capability. Anthropic and OpenAI report yes and `none` reports no. A custom Chat Completions or Responses endpoint may front both vision-capable and text-only models, so leave this unset until its capability is known. A retain carrying [inline attachments](#inline-attachments-in-retain) is refused with `422` when capability is no or unknown. Set `true` for a vision model behind such an endpoint, or `false` to refuse images despite the model name. This applies to **every** model; to opt in one model only, use `HINDSIGHT_API_VLM_VISION` or `HINDSIGHT_API_REFLECT_LLM_VISION`. | Provider decides |
+| `HINDSIGHT_API_VLM_VISION` | `HINDSIGHT_API_LLM_VISION` for the vision slot only: whether the model that reads retain attachments can read images. Use it instead of the global flag when only that model is vision-capable — the global flag would also tell reflect its text-only model reads images, and reflect would send it the pictures behind knowledge-bank hits. | `HINDSIGHT_API_LLM_VISION` |
+| `HINDSIGHT_API_REFLECT_LLM_VISION` | `HINDSIGHT_API_LLM_VISION` for the reflect model only: set `true` to show it the pictures behind knowledge-bank hits (see `HINDSIGHT_API_REFLECT_KB_SEARCH_IMAGES`) when it is a vision model behind a gateway, or `false` to keep them from it. | `HINDSIGHT_API_LLM_VISION` |
 | `HINDSIGHT_API_VLM_PROVIDER` | Provider for the **vision slot** — the model used only for retain chunks that carry an [inline attachment](#inline-attachments-in-retain). Every text-only chunk keeps using the retain LLM, so a bank whose documents mostly *are* text does not pay a vision model's price for all of it. Unset, attachments go to the retain LLM. | Retain LLM |
 | `HINDSIGHT_API_VLM_API_KEY` | API key for the vision slot. | Retain LLM's |
-| `HINDSIGHT_API_VLM_MODEL` | Model for the vision slot. This is the model `HINDSIGHT_API_LLM_VISION` and the `422` vision check apply to, since it is the one that will actually be handed the attachment. | Retain LLM's |
+| `HINDSIGHT_API_VLM_MODEL` | Model for the vision slot. This is the model `HINDSIGHT_API_VLM_VISION` (or `HINDSIGHT_API_LLM_VISION`) and the `422` vision check apply to, since it is the one that will actually be handed the attachment. | Retain LLM's |
 | `HINDSIGHT_API_VLM_BASE_URL` | Base URL for the vision slot. Follows `HINDSIGHT_API_VLM_PROVIDER`'s own default when that is set and this is not — it never inherits the retain provider's host, which would send the request to the wrong endpoint with the wrong key. | Provider default |
 | `HINDSIGHT_API_VLM_REASONING_EFFORT` | Reasoning effort for the vision slot. Lets a cheap extraction model run at `xhigh` while the vision model runs at `low`. Like the rows below, it applies only once the vision slot is configured by one of the four settings above. | Retain LLM's |
 | `HINDSIGHT_API_VLM_EXTRA_BODY` | Extra request body (JSON) for the vision slot. | Retain LLM's |
@@ -328,319 +331,26 @@ For non-English banks (especially CJK) and the language/extraction-language trad
 | `HINDSIGHT_API_VLM_MAX_RETRIES` | Max retries for vision slot requests. | Retain LLM's |
 | `HINDSIGHT_API_VLM_INITIAL_BACKOFF` | Initial retry backoff for the vision slot (seconds). | Retain LLM's |
 | `HINDSIGHT_API_VLM_MAX_BACKOFF` | Max retry backoff for the vision slot (seconds). | Retain LLM's |
-| `HINDSIGHT_API_LLM_SEND_BANK_AS_USER` | Tag outbound LLM and embedding calls with `user=<bank_id>` so gateways (OpenRouter usage accounting, LiteLLM, Helicone) can attribute spend per bank. When enabled, the bank id is transmitted to the upstream provider as the end-user identifier. | `false` |
-| `HINDSIGHT_API_LLM_GROQ_SERVICE_TIER` | Groq service tier: `on_demand`, `flex`, `auto` | `auto` |
+| `HINDSIGHT_API_LLM_SEND_BANK_AS_USER` | Tag outbound generation and embedding calls with `user=<bank_id>` so a compatible gateway (for example LiteLLM or Helicone) can attribute spend per bank. When enabled, the bank id is transmitted to the upstream provider as the end-user identifier. | `false` |
 | `HINDSIGHT_API_LLM_OPENAI_SERVICE_TIER` | OpenAI service tier: `flex` for 50% cost savings (OpenAI Flex Processing) | None (default) |
-| `HINDSIGHT_API_LLM_BEDROCK_SERVICE_TIER` | Bedrock service tier: `flex` for 50% cost savings (best-effort inference), `priority` (guaranteed throughput), or `reserved` (provisioned capacity) | Unset (default tier) |
-| `HINDSIGHT_API_LLM_GEMINI_SERVICE_TIER` | Gemini service tier: `flex` for 50% cost savings (best-effort inference) | Unset (default tier) |
-| `HINDSIGHT_API_LLM_EXTRA_BODY` | JSON dict of extra request-body params (e.g. `temperature`, `top_p`, `max_tokens`) merged into every LLM call. Applied across the OpenAI-compatible, Fireworks, Anthropic, Gemini/VertexAI and LiteLLM (incl. Bedrock/Router) providers. Each provider merges them in its own native parameter space, so use that provider's field names (e.g. `max_tokens` for OpenAI/Anthropic vs `max_output_tokens` for Gemini). The native Ollama structured-output path is a special case — see the note below. Also useful for custom model servers (e.g. vLLM `chat_template_kwargs`). On Anthropic, OpenAI Responses and Codex, an object adds to the one Hindsight sends instead of replacing it, so `{"output_config": {"effort": "low"}}` (Claude) or `{"text": {"verbosity": "low"}}` (OpenAI) keeps the response schema Hindsight puts in that same object. | `null` |
-| `HINDSIGHT_API_LLM_DEFAULT_HEADERS` | JSON dict passed as `default_headers` to provider SDK clients. Used by operators routing through proxies / request-tracing middleware (e.g. Cloudflare AI Gateway, Helicone, corporate proxies). Wired into the Anthropic provider, the OpenAI-compatible providers, Fireworks, Nous, the OpenAI Responses API, and the LiteLLM-backed providers (`litellm`, `litellmrouter`, `bedrock`); other providers can opt in. With the `openrouter` provider, Hindsight sends `HTTP-Referer: https://github.com/vectorize-io/hindsight` and `X-OpenRouter-Title: Hindsight` so OpenRouter credits the traffic to Hindsight; setting any of `HTTP-Referer`, `X-Title` or `X-OpenRouter-Title` here replaces both defaults. | `null` |
-| `HINDSIGHT_API_LLM_CACHE_AFFINITY` | Pin a conversation to one backend prompt cache on the OpenAI-compatible providers, Fireworks and Nous. Server-side prompt caches are per backend server, so the same conversation has to reach the same one for a cache hit. `xai_conv_id` sends xAI's documented `x-grok-conv-id` header; `openai_prompt_cache_key` sends OpenAI's `prompt_cache_key` field; `auto` picks one from the configured base URL host (x.ai / grok.com &rarr; `xai_conv_id`; native OpenAI or an openai.com host &rarr; `openai_prompt_cache_key`; anything else, including Azure OpenAI, &rarr; `none`); `none` sends nothing. The id is the operation's trace id, so every LLM call of one retain/reflect/consolidation run shares it. `auto` is an allowlist rather than a best-effort probe, so an unknown OpenAI-compatible backend (vLLM, ollama, groq, openrouter, a custom proxy) receives byte-identical requests to before; set `none` to disable entirely. Anthropic and Gemini/Vertex do their own caching and ignore this. | `auto` |
-| `HINDSIGHT_API_LLM_STRICT_SCHEMA` | Grammar-enforce structured output via `json_schema` `strict: true` instead of the soft "schema-in-prompt + `json_object`" path. Typed Pydantic response models are serialized directly into the OpenAI strict subset: every object rejects additional properties, every declared property is required, and nullable fields remain nullable. Use it with weaker self-hosted models that return prose preambles, markdown ` ```json ` fences, or invalid JSON — which otherwise fail to parse and wedge retain/consolidation. Applies to OpenAI-compatible backends (OpenAI, LM Studio, Ollama, Volcano, llama.cpp, vLLM), Codex, and LiteLLM; Gemini already enforces its native `response_schema` regardless, and providers without a strict mode ignore it. LM Studio, Ollama, and Volcano are the most common cases: their soft path skips even `json_object` mode (they don't honor it reliably), so a small model's raw output goes unconstrained — enabling this flag is the fix for a `JSONDecodeError` during retain on those backends. | `false` |
+| `HINDSIGHT_API_LLM_EXTRA_BODY` | JSON dict of extra request-body params (e.g. `temperature`, `top_p`, `max_tokens`) merged into every generation call. It applies to Chat Completions, Responses and Anthropic Messages using that protocol's field names. It is also useful for custom OpenAI-compatible servers such as vLLM, llama.cpp and Ollama. On Anthropic and OpenAI Responses, an object adds to the one Hindsight sends instead of replacing it, so `{"output_config": {"effort": "low"}}` (Claude) or `{"text": {"verbosity": "low"}}` (OpenAI) keeps the response schema Hindsight puts in that same object. | `null` |
+| `HINDSIGHT_API_LLM_DEFAULT_HEADERS` | JSON dict passed as `default_headers` to the OpenAI and Anthropic SDK clients. Use it for proxies, gateways or request-tracing middleware such as Cloudflare AI Gateway, LiteLLM or Helicone. | `null` |
+| `HINDSIGHT_API_LLM_CACHE_AFFINITY` | Pin a conversation to one backend prompt cache for the Chat Completions protocol. `xai_conv_id` sends xAI's documented `x-grok-conv-id` header, `openai_prompt_cache_key` sends OpenAI's `prompt_cache_key` field, `auto` chooses from the base URL host, and `none` sends nothing. `auto` is an allowlist, so an unknown OpenAI-compatible endpoint receives no cache-affinity field. The id is the operation's trace id, so every LLM call of one retain/reflect/consolidation run shares it. Anthropic caches its own prompt prefix and ignores this. | `auto` |
+| `HINDSIGHT_API_LLM_STRICT_SCHEMA` | Grammar-enforce structured output via `json_schema` `strict: true` instead of the soft "schema-in-prompt + `json_object`" path. Typed Pydantic response models are serialized into the OpenAI strict subset. Use it with weaker self-hosted models that return prose preambles, markdown fences or invalid JSON. This applies to Chat Completions, Responses and Anthropic Messages. Custom OpenAI-compatible servers such as vLLM, llama.cpp and Ollama commonly need it. | `false` |
 | `HINDSIGHT_API_LLM_STRICT_SCHEMA_RETAIN` | Override `HINDSIGHT_API_LLM_STRICT_SCHEMA` for retain (fact extraction) only. Applies to both the streaming and batch extraction paths. | Inherits global |
 | `HINDSIGHT_API_LLM_STRICT_SCHEMA_REFLECT` | Override `HINDSIGHT_API_LLM_STRICT_SCHEMA` for every reflect step: the structured-output extraction, a mental model's delta-refresh operations, and the tool turns (each search turn and the closing answer). The tool turns are held to the schema unless this is set to `false`; the global flag does not reach them. Set it to `false` for a model that runs away under the grammar (writes whitespace or repeats itself until the token limit or a timeout). | Inherits global (tool turns: `true`) |
 | `HINDSIGHT_API_LLM_STRICT_SCHEMA_CONSOLIDATION` | Override `HINDSIGHT_API_LLM_STRICT_SCHEMA` for consolidation only (both the batch consolidation call and observation dedup). | Inherits global |
-| `HINDSIGHT_API_LLM_SUPPORTS_STRING_PATTERN` | Whether the LLM backend accepts JSON Schema `pattern` in structured-output schemas. When `true`, retain constrains `occurred_start` / `occurred_end` to an ISO timestamp, which stops a grammar-constrained model from reasoning inside the timestamp string — a failure that corrupts the date and can burn the entire completion budget on an unterminated response. Left `false` because support is narrow and rejection is a hard 400 at request time: Bedrock validates schemas against an allowlist that excludes this keyword, and OpenAI errors on unsupported keywords under `strict`. Backends that neither enforce nor reject it gain nothing. | `false` |
-| `HINDSIGHT_API_LLM_STRUCTURED_OUTPUT_IN_PROMPT` | Give the LiteLLM-backed providers (`litellm`, `litellmrouter`, `bedrock`) the structured-output schema in the prompt, and parse the reply, instead of sending `response_format`. Set to `true` for backends that reject `response_format` outright. This is region-dependent on Bedrock Claude: `ap-southeast-2` (`au.*` inference profiles) refuses the translated Converse `outputConfig` with `Extra inputs are not permitted`, while the same model in `us-east-1` (`us.*`) accepts it and needs nothing here. Verified against both. Other providers ignore it. | `false` |
-| `HINDSIGHT_API_LLM_LITELLM_PROMPT_CACHE` | Use the provider's prompt cache on the LiteLLM-backed providers (`litellm`, `litellmrouter`, `bedrock`): mark the prompt where the cache should end, and keep one reply shape across a reflect's turns so each turn reads the earlier ones back from the cache. It applies to every LLM call those providers make (retain, consolidation, reflect): each one marks its system prompt, and reflect, the only multi-turn tool conversation, also gets the shared reply shape, which is where the savings come from. It is one switch for every LiteLLM-backed model at once: set `true` for a Claude ARN on reflect and a Nova retain model gets the markers too. The direct `anthropic` provider always caches and ignores this, and `HINDSIGHT_API_LLM_PROMPT_CACHE_ENABLED` (Gemini's explicit cache) does not turn it off. Leave unset and it is on for a model whose name contains `claude`. Set `true` for a Claude model whose name does not say so, such as a Bedrock application inference profile ARN or a proxy alias; set `false` to turn it off. Measured on Bedrock Haiku 4.5: a reflect's input cost dropped about 50%. Turning it on for other models is not recommended: on Bedrock, Nova wrote more to the cache than it read back, Mistral and Llama made extra calls, and Kimi rejects the cache marker. | Model name decides |
-| `HINDSIGHT_API_LLM_OPENAI_COMPATIBLE_JSON_MODE` | Whether the OpenAI-compatible backend honours `response_format={"type": "json_object"}` on the soft (non-strict) structured-output path. Leave unset and the provider decides: LM Studio, Ollama, Volcano and z.ai get the schema in the prompt only, llama.cpp follows `HINDSIGHT_API_LLAMACPP_NO_GRAMMAR`, and every other provider also sends `json_object`. z.ai is skipped because its `json_object` mode deletes the literal token `json` from the generated text, so `latest.json` comes back as `latest.` — valid JSON, silently corrupted. Set `false` for `provider=openai` pointed at a local server that can't constrain output: some such servers rewrite the prompt instead, and a thinking model can loop on the rewrite until the LLM timeout. This doesn't make a model write JSON. It only drops the request the server mishandles, so the model still has to follow the schema in the prompt. Set `true` to force `json_object` on a backend that would otherwise skip it. | Provider decides |
+| `HINDSIGHT_API_LLM_SUPPORTS_STRING_PATTERN` | Whether the LLM backend accepts JSON Schema `pattern` in structured-output schemas. When `true`, retain constrains `occurred_start` / `occurred_end` to an ISO timestamp, which stops a grammar-constrained model from reasoning inside the timestamp string — a failure that corrupts the date and can burn the entire completion budget on an unterminated response. Left `false` because support is narrow and rejection is a hard 400 at request time, and OpenAI errors on unsupported keywords under `strict`. Backends that neither enforce nor reject it gain nothing. | `false` |
+| `HINDSIGHT_API_LLM_OPENAI_COMPATIBLE_JSON_MODE` | Whether a custom Chat Completions endpoint honours `response_format={"type": "json_object"}` on the soft structured-output path. Leave unset and Hindsight sends `json_object` except for managed llama.cpp, which follows `HINDSIGHT_API_LLAMACPP_NO_GRAMMAR`. Set `false` when the endpoint mishandles `json_object` and rewrites the prompt or loops, which leaves the schema in the prompt only. Set `true` to force it. | Provider decides |
 | `HINDSIGHT_API_LLM_OPENAI_COMPATIBLE_ENFORCE_SCHEMA` | When the OpenAI-compatible soft path sends a response format, send the response schema itself (`{"type": "json_schema", "strict": false}`) instead of `json_object`, which only promises some JSON object. The schema stays in the prompt too, so the model also writes the optional fields a grammar does not force. For backends that grammar-constrain any schema, such as vLLM and llama.cpp. Set `true` for Gemma 4 on vLLM: under `json_object` it answered retain with schema keys echoed back or an empty facts list, and on long nested replies (mental model refresh, consolidation) closed the list early and repeated keys until the token cap. This is not `HINDSIGHT_API_LLM_STRICT_SCHEMA`, which sends a rewritten schema with every field required. | `false` |
 | `HINDSIGHT_API_RETAIN_LLM_OPENAI_COMPATIBLE_JSON_MODE` | `HINDSIGHT_API_LLM_OPENAI_COMPATIBLE_JSON_MODE` for retain's fact extraction only; unset, retain follows the global value. `false` also turns off schema enforcement for retain, leaving the schema in the prompt. Set `false` for Gemma 4 on vLLM: retain is the one answer that may legally be empty, and under any decoding constraint (`json_object` or the enforced schema) Gemma answered content full of facts with `{"facts": []}`, while unconstrained it did not. The cause is vLLM's `--structured-outputs-config.disable_any_whitespace`, which blocks the newline Gemma writes after the list opens; allowing whitespace instead brings back replies that loop on whitespace. | Global value |
-| `HINDSIGHT_API_LLM_CODEX_HOME` | Credentials directory for the `openai-codex` provider — the directory holding the `auth.json` it authenticates with. Overrides the process-wide `CODEX_HOME` for Hindsight's own LLM calls. Its reason to exist is that `CODEX_HOME` is process-wide: set this (and the per-member `HINDSIGHT_API_LLM_<n>_CODEX_HOME`) to run two independently authorized ChatGPT profiles in one process, so a [multi-LLM chain](#multi-llm-strategies-failover--round-robin) of two Codex members can fail over between accounts. | Unset (`CODEX_HOME`, else `~/.codex`) |
-| `HINDSIGHT_API_LLM_CHATGPT_HOME` | Credentials directory for the `chatgpt` provider: holds `credentials.json` (written by `hindsight-admin chatgpt login`, or `login --from-file` on a headless server) and this host's `host_id`. Server-level only. See [ChatGPT Setup](./models#chatgpt-setup-sign-in-with-chatgpt). | `~/.hindsight/chatgpt` |
-| `HINDSIGHT_API_LLM_OLLAMA_NUM_CTX` | Optional native Ollama `num_ctx` override. Leave unset to use the model/server default; set a positive integer only when you need a larger context window. Setting it also routes free-form calls (including the startup connection probe) through the native `/api/chat` API, since the OpenAI-compatible endpoint cannot express a context size — see the note below. | Unset |
-| `HINDSIGHT_API_LLM_GEMINI_SAFETY_SETTINGS` | JSON-encoded list of `{category, threshold}` dicts for Gemini/VertexAI content safety filtering | `null` |
-| `HINDSIGHT_API_LLM_PROMPT_CACHE_ENABLED` | Reuse the fixed system prefix via the provider's explicit prompt cache, billed at the cached-input rate (Gemini/Vertex `CachedContent`). The cached prefix is shared across all banks and soft-fails to an uncached call. Set to `false` to disable. See [Models](./models#provider-capabilities). | `true` |
-| `HINDSIGHT_API_LLM_DEBUG_DUMP_4XX` | Diagnostic: when enabled, on any LLM `4xx` the provider logs `[LLM_4XX_DUMP]` with the request as actually assembled — the serialized request config (response schema + generation params, message bodies stripped) and length-capped per-message previews — so an otherwise-unreproducible rejected request can be inspected. Wired into all remote providers (Gemini/Vertex, OpenAI-compatible incl. Fireworks/Nous, Anthropic, LiteLLM incl. Router, Codex). Off by default; leave off in normal operation. | `false` |
+| `HINDSIGHT_API_LLM_DEBUG_DUMP_4XX` | Diagnostic: when enabled, on any generation `4xx` the active protocol logs `[LLM_4XX_DUMP]` with the request as assembled. The serialized request config has message bodies stripped and capped per-message previews, so an otherwise-unreproducible rejected request can be inspected. Off by default. | `false` |
 
-When `HINDSIGHT_API_LLM_PROVIDER=ollama`, Hindsight no longer sends the previous native API default `num_ctx=16384` unless you set it explicitly. To keep the old request behavior, set `HINDSIGHT_API_LLM_OLLAMA_NUM_CTX=16384`; otherwise Ollama uses the model Modelfile or server default.
-
-**When Hindsight uses Ollama's native API.** Structured-output calls always use the native `/api/chat` API, for schema enforcement. Free-form calls join them as soon as `HINDSIGHT_API_LLM_OLLAMA_NUM_CTX` is set, because Ollama's OpenAI-compatible handler parses a fixed set of fields and drops the rest — there is no way to express `num_ctx` on `/v1/chat/completions`, nested under `options` or otherwise. That matters on a shared Ollama host: Ollama keys a loaded model instance by context size, so a call at the server default reloads the model and re-tunes it for every other consumer.
-
-**`HINDSIGHT_API_LLM_EXTRA_BODY` on the native Ollama path.** The native request body has *two tiers* — this differs from the OpenAI-compatible endpoint, where the SDK flattens everything to top-level. On the native path `extra_body` is split accordingly:
-
-- **Top-level native fields** (`think`, `keep_alive`, ...) pass through directly. For example, gpt-oss models require a thinking level for structured extraction, so set `HINDSIGHT_API_LLM_EXTRA_BODY='{"think": "low"}'` (thinking is disabled by default).
-- **Generation parameters** (`seed`, `top_p`, `top_k`, `num_ctx`, `temperature`, ...) live under Ollama's `options` object, so nest them: `HINDSIGHT_API_LLM_EXTRA_BODY='{"options": {"seed": 42, "top_p": 0.9}}'`. On the OpenAI-compatible endpoints these same params are top-level instead.
-
-**Provider Examples**
-
-```bash
-# Groq (recommended for fast inference)
-export HINDSIGHT_API_LLM_PROVIDER=groq
-export HINDSIGHT_API_LLM_API_KEY=gsk_xxxxxxxxxxxx
-export HINDSIGHT_API_LLM_MODEL=openai/gpt-oss-20b
-# For free tier users: override to on_demand if you get service_tier errors
-# export HINDSIGHT_API_LLM_GROQ_SERVICE_TIER=on_demand
-
-# OpenAI
-export HINDSIGHT_API_LLM_PROVIDER=openai
-export HINDSIGHT_API_LLM_API_KEY=sk-xxxxxxxxxxxx
-export HINDSIGHT_API_LLM_MODEL=gpt-4o
-# Optional: Use Flex Processing for 50% cost savings (with variable latency)
-# export HINDSIGHT_API_LLM_OPENAI_SERVICE_TIER=flex
-
-# OpenAI Responses API (/v1/responses)
-export HINDSIGHT_API_LLM_PROVIDER=openai-responses
-export HINDSIGHT_API_LLM_API_KEY=sk-xxxxxxxxxxxx
-export HINDSIGHT_API_LLM_MODEL=gpt-5.6
-# Uses the OpenAI Responses API instead of chat/completions.
-# export HINDSIGHT_API_LLM_REASONING_EFFORT=high
-
-# Gemini
-export HINDSIGHT_API_LLM_PROVIDER=gemini
-export HINDSIGHT_API_LLM_API_KEY=xxxxxxxxxxxx
-export HINDSIGHT_API_LLM_MODEL=gemini-2.0-flash
-# Optional: Use Gemini Flex for 50% cost savings (best-effort inference)
-# export HINDSIGHT_API_LLM_GEMINI_SERVICE_TIER=flex
-
-# Anthropic
-export HINDSIGHT_API_LLM_PROVIDER=anthropic
-export HINDSIGHT_API_LLM_API_KEY=sk-ant-xxxxxxxxxxxx
-export HINDSIGHT_API_LLM_MODEL=claude-sonnet-4-20250514
-# Or, with no static key: Workload Identity Federation. Leave HINDSIGHT_API_LLM_API_KEY
-# unset and the Anthropic SDK trades the platform identity token for short-lived
-# access tokens, refreshing them on its own.
-# export ANTHROPIC_FEDERATION_RULE_ID=fdrl_xxxxxxxxxxxx
-# export ANTHROPIC_ORGANIZATION_ID=xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx
-# export ANTHROPIC_SERVICE_ACCOUNT_ID=svac_xxxxxxxxxxxx
-# export ANTHROPIC_IDENTITY_TOKEN_FILE=/var/run/secrets/anthropic/token  # e.g. a projected k8s service-account token
-
-# Vertex AI (Google Cloud - uses native genai SDK)
-export HINDSIGHT_API_LLM_PROVIDER=vertexai
-export HINDSIGHT_API_LLM_MODEL=gemini-2.0-flash-001
-export HINDSIGHT_API_LLM_VERTEXAI_PROJECT_ID=your-gcp-project-id
-export HINDSIGHT_API_LLM_VERTEXAI_REGION=us-central1
-# Optional: use ADC (gcloud auth application-default login) or provide service account key:
-# export HINDSIGHT_API_LLM_VERTEXAI_SERVICE_ACCOUNT_KEY=/path/to/service-account-key.json
-
-# Ollama (local, no API key)
-export HINDSIGHT_API_LLM_PROVIDER=ollama
-export HINDSIGHT_API_LLM_BASE_URL=http://localhost:11434/v1
-export HINDSIGHT_API_LLM_MODEL=llama3
-
-# Ollama Cloud (hosted Ollama endpoint, requires API key)
-export HINDSIGHT_API_LLM_PROVIDER=ollama-cloud
-export HINDSIGHT_API_LLM_API_KEY=your-ollama-cloud-api-key
-export HINDSIGHT_API_LLM_MODEL=gemma3:12b
-
-# LM Studio (local, no API key)
-export HINDSIGHT_API_LLM_PROVIDER=lmstudio
-export HINDSIGHT_API_LLM_BASE_URL=http://localhost:1234/v1
-export HINDSIGHT_API_LLM_MODEL=your-local-model
-
-# llama.cpp (built-in local inference, no external server needed)
-export HINDSIGHT_API_LLM_PROVIDER=llamacpp
-# No API key, base URL, or external server required.
-# Auto-downloads Gemma 4 E2B (~3.5 GB GGUF) on first run.
-# See "Built-in llama.cpp" section below for all configuration options.
-
-# OpenAI-compatible endpoint (Chat Completions API, /v1/chat/completions)
-export HINDSIGHT_API_LLM_PROVIDER=openai
-export HINDSIGHT_API_LLM_BASE_URL=https://your-endpoint.com/v1
-export HINDSIGHT_API_LLM_API_KEY=your-api-key
-export HINDSIGHT_API_LLM_MODEL=your-model-name
-
-# OpenAI-compatible endpoint (Responses API, /v1/responses)
-# Same as above but targets /v1/responses instead of /v1/chat/completions.
-export HINDSIGHT_API_LLM_PROVIDER=openai-responses
-export HINDSIGHT_API_LLM_BASE_URL=https://your-endpoint.com/v1
-export HINDSIGHT_API_LLM_API_KEY=your-api-key
-export HINDSIGHT_API_LLM_MODEL=your-model-name
-
-# OpenAI Codex (ChatGPT Plus/Pro subscription - uses OAuth, no API key needed)
-export HINDSIGHT_API_LLM_PROVIDER=openai-codex
-export HINDSIGHT_API_LLM_MODEL=gpt-5.6-luna
-# No API key needed - uses OAuth tokens from ~/.codex/auth.json
-# For long-running services, set CODEX_HOME to a dedicated auth directory so
-# Hindsight doesn't share (and lose) its refresh token with another Codex process.
-# See Models docs → "Isolating Codex auth for long-running services".
-# export CODEX_HOME=/var/lib/hindsight/codex
-# Per-provider override of CODEX_HOME. Set it (with the indexed
-# HINDSIGHT_API_LLM_<n>_CODEX_HOME below) to run two independently authorized
-# ChatGPT profiles in one process.
-# export HINDSIGHT_API_LLM_CODEX_HOME=/var/lib/hindsight/codex-a
-
-# Claude Code (Claude Pro/Max subscription - uses OAuth)
-export HINDSIGHT_API_LLM_PROVIDER=claude-code
-export HINDSIGHT_API_LLM_MODEL=claude-sonnet-5-5
-# No API key needed - uses `claude auth login` credentials.
-# Set HINDSIGHT_API_LLM_API_KEY to a token from `claude setup-token` to authenticate with a key instead.
-
-# Cursor (Cursor subscription - drives the cursor-agent CLI in headless mode)
-export HINDSIGHT_API_LLM_PROVIDER=cursor
-export HINDSIGHT_API_LLM_MODEL=auto   # or any id from `cursor-agent --list-models`
-# No API key needed - uses `cursor-agent login` credentials.
-# Set HINDSIGHT_API_LLM_API_KEY (or CURSOR_API_KEY) to authenticate with a key instead.
-# An agent CLI turn takes 15-30s, well past the 30s reflect default, so raise the
-# timeouts or reflect burns its first iteration on a timeout retry.
-export HINDSIGHT_API_LLM_TIMEOUT=300
-export HINDSIGHT_API_REFLECT_LLM_TIMEOUT=180
-# The CLI exposes no response-format flag, so Hindsight emulates structured output
-# through the prompt and parses the JSON back. That is less reliable than a native
-# schema: prefer a stronger named model over `auto` for reflect, which leans hardest on it.
-
-# Google Antigravity (Google AI subscription - drives the official agy CLI headlessly)
-export HINDSIGHT_API_LLM_PROVIDER=antigravity
-export HINDSIGHT_API_LLM_MODEL=gemini-3.8-flash-low   # or any id from `agy models`
-# No API key needed - uses the login `agy` keeps itself.
-export HINDSIGHT_API_LLM_TIMEOUT=300
-export HINDSIGHT_API_REFLECT_LLM_TIMEOUT=180
-
-# Volcano Engine (ByteDance - OpenAI-compatible)
-export HINDSIGHT_API_LLM_PROVIDER=volcano
-export HINDSIGHT_API_LLM_API_KEY=your-api-key
-export HINDSIGHT_API_LLM_BASE_URL=https://ark.cn-beijing.volces.com/api/v3
-export HINDSIGHT_API_LLM_MODEL=doubao-pro-32k
-
-# OpenRouter (OpenAI-compatible, access 100+ models)
-export HINDSIGHT_API_LLM_PROVIDER=openrouter
-export HINDSIGHT_API_LLM_API_KEY=your-openrouter-api-key
-export HINDSIGHT_API_LLM_MODEL=qwen/qwen3.5-9b
-# Structured-output calls (fact extraction, consolidation) send
-# provider.require_parameters=true, so OpenRouter only routes them to upstreams
-# that support response_format. Any "provider" keys you set in
-# HINDSIGHT_API_LLM_EXTRA_BODY (e.g. "only") are kept and take precedence.
-# That also means every parameter sent must be supported, temperature included.
-# Models that reject temperature (e.g. anthropic/claude-haiku-5.5) then fail with
-# "No endpoints found that can handle the requested parameters". Fix: omit it.
-# export HINDSIGHT_API_LLM_TEMPERATURE=none
-
-# Requesty (OpenAI-compatible gateway)
-export HINDSIGHT_API_LLM_PROVIDER=requesty
-export HINDSIGHT_API_LLM_API_KEY=your-requesty-api-key
-export HINDSIGHT_API_LLM_MODEL=openai/gpt-4o-mini
-
-# DeepSeek (OpenAI-compatible, https://api.deepseek.com)
-export HINDSIGHT_API_LLM_PROVIDER=deepseek
-export HINDSIGHT_API_LLM_API_KEY=sk-xxxxxxxxxxxx
-export HINDSIGHT_API_LLM_MODEL=deepseek-v4-flash
-# Notes:
-# - `deepseek-v4-flash` defaults to thinking mode at the API level (treated as
-#   `deepseek-reasoner`).
-# - Use `deepseek-v4-pro` for the higher-quality reasoning route.
-# - Use `deepseek-chat` for the non-thinking alias (faster, cheaper).
-
-# z.ai (Zhipu GLM series, OpenAI-compatible, https://z.ai)
-export HINDSIGHT_API_LLM_PROVIDER=zai
-export HINDSIGHT_API_LLM_API_KEY=your-zai-api-key
-export HINDSIGHT_API_LLM_MODEL=glm-5.3-flash  # or glm-4.5-flash for the free tier
-# Default base_url: https://api.z.ai/api/coding/paas/v4 (override with HINDSIGHT_API_LLM_BASE_URL if needed)
-
-# opencode-go (OpenAI-compatible)
-export HINDSIGHT_API_LLM_PROVIDER=opencode-go
-export HINDSIGHT_API_LLM_API_KEY=your-opencode-go-api-key
-export HINDSIGHT_API_LLM_MODEL=deepseek-v4-flash
-# Default base_url: https://opencode.ai/zen/go/v1 (override with HINDSIGHT_API_LLM_BASE_URL if needed)
-
-# Meta Model API (Muse Spark, OpenAI-compatible, https://ai.developer.meta.com)
-export HINDSIGHT_API_LLM_PROVIDER=meta
-export HINDSIGHT_API_LLM_API_KEY=your-meta-model-api-key
-export HINDSIGHT_API_LLM_MODEL=muse-spark-1.3
-# Default base_url: https://api.meta.ai/v1 (override with HINDSIGHT_API_LLM_BASE_URL if needed)
-# Muse Spark always reasons: leave HINDSIGHT_API_LLM_REASONING_EFFORT unset or set it to
-# minimal/low/medium/high/xhigh. "none" is rejected with HTTP 400. Reasoning tokens are
-# billed against the output budget, so keep the per-operation max-token limits generous.
-# Muse Spark reasons before every reply, so calls are slow: reflect's 30s default
-# deadline is not enough for its final synthesis and the call fails after retries.
-# Raise it (and the global deadline) when using this provider:
-export HINDSIGHT_API_REFLECT_LLM_TIMEOUT=300
-export HINDSIGHT_API_LLM_TIMEOUT=300
-
-# Nous Portal (OpenAI-compatible; no API key — uses your `hermes portal` login)
-export HINDSIGHT_API_LLM_PROVIDER=nous
-export HINDSIGHT_API_LLM_MODEL=deepseek/deepseek-v4-flash
-# No API key needed — reads a rotating JWT from ~/.hermes/auth.json (run `hermes portal` first).
-# Default base_url: https://inference-api.nousresearch.com/v1 (override with HINDSIGHT_API_LLM_BASE_URL if needed)
-# See the "Nous Portal Setup" section in the Models guide for the login flow.
-
-# SuperGrok subscription (device-code OAuth; no API key). This is the subscription
-# lane, NOT xAI API support — for API-key access to api.x.ai use
-# HINDSIGHT_API_LLM_PROVIDER=openai with HINDSIGHT_API_LLM_BASE_URL=https://api.x.ai/v1.
-export HINDSIGHT_API_LLM_PROVIDER=xai-oauth
-export HINDSIGHT_API_LLM_MODEL=grok-4.5
-# No API key needed — reads an OAuth grant from ~/.hindsight/xai_oauth.json.
-# Log in once: python -m hindsight_api.engine.providers.xai_oauth_auth login
-# Default base_url: https://api.x.ai/v1
-# See the "SuperGrok Subscription Setup" section in the Models guide for the login flow.
-
-# AWS Bedrock (native support - no API key needed, uses AWS credentials)
-export HINDSIGHT_API_LLM_PROVIDER=bedrock
-export HINDSIGHT_API_LLM_MODEL=us.amazon.nova-2-lite-v1:0
-export AWS_ACCESS_KEY_ID=your-access-key
-export AWS_SECRET_ACCESS_KEY=your-secret-key
-export AWS_REGION_NAME=us-east-1
-# Optional: Use Flex tier for 50% cost savings (with variable latency)
-# export HINDSIGHT_API_LLM_BEDROCK_SERVICE_TIER=flex
-
-# LiteLLM (100+ providers via LiteLLM SDK)
-# Azure OpenAI via LiteLLM
-export HINDSIGHT_API_LLM_PROVIDER=litellm
-export HINDSIGHT_API_LLM_API_KEY=your-azure-api-key
-export HINDSIGHT_API_LLM_MODEL=azure/gpt-4o
-
-# Together AI via LiteLLM
-export HINDSIGHT_API_LLM_PROVIDER=litellm
-export HINDSIGHT_API_LLM_API_KEY=your-together-api-key
-export HINDSIGHT_API_LLM_MODEL=together_ai/meta-llama/Llama-3-70b-chat-hf
-
-# No LLM (chunk storage + semantic search only, no API key needed)
-export HINDSIGHT_API_LLM_PROVIDER=none
-# Retain automatically uses chunks mode (no fact extraction)
-# Recall works normally (semantic search, BM25, graph retrieval)
-# Reflect returns HTTP 400 (requires an LLM)
-# Consolidation/observations are disabled
-```
-
-:::tip OpenAI Codex, Claude Code & Vertex AI Setup
-For detailed setup instructions for **ChatGPT plan** ([Sign in with ChatGPT](./models#chatgpt-setup-sign-in-with-chatgpt)), **OpenAI Codex** (ChatGPT Plus/Pro), **Claude Code** (Claude Pro/Max), and **Vertex AI** (Google Cloud), see the [Models documentation](./models#openai-codex-setup-chatgpt-pluspro).
-:::
-
-### SuperGrok OAuth (`xai-oauth`)
-
-`HINDSIGHT_API_LLM_PROVIDER=xai-oauth` authenticates with a SuperGrok subscription via
-device-code OAuth instead of an API key. Log in once with
-`python -m hindsight_api.engine.providers.xai_oauth_auth login`; the grant is stored on disk
-and refreshed automatically. Every variable below is optional — the defaults match the
-vendor's own client, so a normal deployment sets none of them.
-
-| Variable | Description | Default |
-|----------|-------------|---------|
-| `HINDSIGHT_API_XAI_OAUTH_TOKEN_PATH` | Where the OAuth grant is stored. Both the login and the refresh follow it, so this relocates the store rather than overriding only the read. | `~/.hindsight/xai_oauth.json` |
-| `HINDSIGHT_API_XAI_OAUTH_BASE_URL` | Deployment-wide endpoint override. Takes precedence over `HINDSIGHT_API_LLM_BASE_URL`, which deployments often set for an unrelated proxy. | `https://api.x.ai/v1` |
-| `HINDSIGHT_API_XAI_OAUTH_CLIENT_ID` | OAuth client id used at login and refresh. | xAI's published Grok CLI client |
-| `HINDSIGHT_API_XAI_OAUTH_SCOPE` | Scope string requested at login. | vendor default |
-| `HINDSIGHT_API_XAI_OAUTH_REFRESH_SKEW_SECONDS` | How long before expiry a token counts as due for refresh. Widen it if this deployment calls the provider rarely (a cron or gateway shape). | `60` |
-| `HINDSIGHT_API_XAI_OAUTH_REFRESH_TIMEOUT_SECONDS` | Per-request timeout for discovery, device-code and refresh calls. | `20` |
-| `HINDSIGHT_API_XAI_OAUTH_DEBUG_HEADERS` | Log an allowlist of response headers (`via`, `x-request-id`, `cf-ray`, `server`, `date`) on a non-2xx reply. Diagnostic only; never logs credentials, cookies or bodies. | `false` |
-
-This is the subscription lane, not xAI API-key support — for `api.x.ai` with an API key use
-`HINDSIGHT_API_LLM_PROVIDER=openai` with `HINDSIGHT_API_LLM_BASE_URL=https://api.x.ai/v1`.
-
-### LLM Router (LiteLLM Router)
-
-`HINDSIGHT_API_LLM_PROVIDER=litellmrouter` runs the default LLM through [LiteLLM's `Router`](https://docs.litellm.ai/docs/routing). The config JSON is forwarded verbatim — for fallback chains, load-balancing, rate limits, routing strategies, and the rest of the supported keys, see the [LiteLLM Router docs](https://docs.litellm.ai/docs/routing). Hindsight always issues completions against `model_name: "default"`, so include at least one entry with that name.
-
-| Variable | Description |
-|----------|-------------|
-| `HINDSIGHT_API_LLM_LITELLMROUTER_CONFIG` | JSON object passed to `litellm.Router(**config)`. Required when provider is `litellmrouter`. |
-| `HINDSIGHT_API_{RETAIN,REFLECT,CONSOLIDATION}_LLM_LITELLMROUTER_CONFIG` | Per-operation overrides. Fall back to the default config when unset. |
-
-```bash
-export HINDSIGHT_API_LLM_PROVIDER=litellmrouter
-export HINDSIGHT_API_LLM_LITELLMROUTER_CONFIG='{
-  "model_list": [
-    {"model_name": "default",  "litellm_params": {"model": "openai/gpt-4o-mini", "api_key": "sk-..."}},
-    {"model_name": "fallback", "litellm_params": {"model": "anthropic/claude-sonnet-4-5", "api_key": "sk-ant-..."}}
-  ],
-  "fallbacks": [{"default": ["fallback"]}]
-}'
-```
-
-The config is a credential field — never returned by the bank-config API. Hindsight already retries calls; set `"num_retries": 0` in the Router config to avoid double-retries. Batch APIs aren't supported in router mode.
+See [generation protocol setup](./models#llm) for examples and migration guidance.
 
 ### Multi-LLM Strategies (failover / round-robin)
 
-Configure additional LLMs **by index** alongside the primary, then choose a strategy for routing across them. This is a provider-agnostic alternative to the LiteLLM Router: the indexed LLMs can be any mix of providers, each fully configured.
+Configure additional LLMs **by index** alongside the primary, then choose a strategy for routing across them. Each indexed member can use any of the three generation protocols and has its own endpoint, model and credentials.
 
 The unindexed `HINDSIGHT_API_LLM_*` config is the **primary** (member 1). Extra members are numbered from 1:
 
@@ -652,10 +362,6 @@ The unindexed `HINDSIGHT_API_LLM_*` config is the **primary** (member 1). Extra 
 | `HINDSIGHT_API_LLM_<n>_BASE_URL` | Base URL for member `n`. | Provider default |
 | `HINDSIGHT_API_LLM_<n>_REASONING_EFFORT` | Reasoning effort for member `n`. | `HINDSIGHT_API_LLM_REASONING_EFFORT` |
 | `HINDSIGHT_API_LLM_<n>_EXTRA_BODY` / `_DEFAULT_HEADERS` | Per-member JSON overrides. | - |
-| `HINDSIGHT_API_LLM_<n>_BEDROCK_SERVICE_TIER` / `_GEMINI_SERVICE_TIER` | Per-member service tier. | - |
-| `HINDSIGHT_API_LLM_<n>_VERTEXAI_PROJECT_ID` / `_VERTEXAI_REGION` / `_VERTEXAI_SERVICE_ACCOUNT_KEY` | Per-member Vertex AI project, region, and service-account key path (for a `vertexai` member). Each falls back to the global `HINDSIGHT_API_LLM_VERTEXAI_*` when unset. | Global / `us-central1` / ADC |
-| `HINDSIGHT_API_LLM_<n>_CODEX_HOME` | Per-member Codex credentials directory — the directory holding the `auth.json` this member authenticates with (for an `openai-codex` member). Set it so two Codex members run as two independently authorized ChatGPT profiles; without it every member resolves the same store. Falls back to the global `HINDSIGHT_API_LLM_CODEX_HOME`, then `CODEX_HOME`, then `~/.codex`. | Global / `CODEX_HOME` / `~/.codex` |
-| `HINDSIGHT_API_LLM_<n>_LITELLMROUTER_CONFIG` | Per-member LiteLLM Router config JSON (for a `litellmrouter` member). Falls back to the global `HINDSIGHT_API_LLM_LITELLMROUTER_CONFIG` when unset. | - |
 | `HINDSIGHT_API_LLM_<n>_TIMEOUT` | Per-member request timeout, in seconds. Falls back to the operation's timeout when unset. | Operation timeout |
 | `HINDSIGHT_API_LLM_<n>_MAX_RETRIES` | Per-member retry budget. Falls back to the operation's `MAX_RETRIES` when unset; `0` is a valid setting and means fail over immediately. | Operation `MAX_RETRIES` |
 | `HINDSIGHT_API_LLM_STRATEGY` | JSON routing strategy across the chain. Unset = single primary LLM (no change). | - |
@@ -670,16 +376,12 @@ In `failover` and `round-robin`, a retain reply with no `facts` list (for exampl
 
 **Cooldown.** In `failover` and `round-robin`, a member that fails (after its own retries) is moved to the back of the order for `cooldown_seconds` (default `60`), so later requests stop waiting on its errors and timeouts — useful when a member has run out of a daily or weekly quota. If it fails again once the cooldown is over, the cooldown doubles, up to one hour; its next success clears it. A cooling member is only deprioritized, never dropped: if every other member fails too, it is still tried. Set `"cooldown_seconds": 0` to try every member in order on every request. The cooldown is held in memory per process, so a restart clears it.
 
-**A member that is not signed in.** A provider that runs on a stored login (`chatgpt`, `openai-codex`, `nous`, `github-copilot`) and finds none when the server starts does not stop the server. It logs a warning with the login command to run, fails every call it gets, and the chain fails over past it. Sign in again and restart the server to bring it back.
-
 ```bash
-# Primary OpenAI, failover to Groq then Anthropic
+# Primary OpenAI Chat Completions, failover to Anthropic Messages
 export HINDSIGHT_API_LLM_PROVIDER=openai
 export HINDSIGHT_API_LLM_API_KEY=sk-...
-export HINDSIGHT_API_LLM_1_PROVIDER=groq
-export HINDSIGHT_API_LLM_1_API_KEY=gsk-...
-export HINDSIGHT_API_LLM_2_PROVIDER=anthropic
-export HINDSIGHT_API_LLM_2_API_KEY=sk-ant-...
+export HINDSIGHT_API_LLM_1_PROVIDER=anthropic
+export HINDSIGHT_API_LLM_1_API_KEY=sk-ant-...
 export HINDSIGHT_API_LLM_STRATEGY='{"mode": "failover"}'
 
 # Weighted round-robin: serve the primary 3x as often as member 1
@@ -696,7 +398,8 @@ export HINDSIGHT_API_LLM_STRATEGY='{"mode": "failover", "cooldown_seconds": 300}
 ```bash
 export HINDSIGHT_API_LLM_PROVIDER=openai
 export HINDSIGHT_API_LLM_API_KEY=sk-...
-export HINDSIGHT_API_LLM_1_PROVIDER=ollama
+export HINDSIGHT_API_LLM_1_PROVIDER=openai
+export HINDSIGHT_API_LLM_1_BASE_URL=http://localhost:11434/v1
 export HINDSIGHT_API_LLM_1_MODEL=qwen3:8b
 export HINDSIGHT_API_LLM_STRATEGY='{
   "mode": "metadata",
@@ -734,10 +437,10 @@ member its own budget with `HINDSIGHT_API_LLM_<n>_MAX_RETRIES`.
 
 ### Built-in llama.cpp
 
-The `llamacpp` provider runs a llama.cpp server as a managed subprocess — no external LLM server needed. On first run it auto-downloads a default GGUF model (~3.5 GB) into `~/.hindsight/models`. Requires the `local-llm` extra: `pip install 'hindsight-api-slim[local-llm]'`.
+Managed llama.cpp runs a `llama-server` subprocess as the backend for the standard `openai` Chat Completions protocol. On first run it auto-downloads a default GGUF model (~3.5 GB) into `~/.hindsight/models`. Requires the `local-llm` extra: `pip install 'hindsight-api-slim[local-llm]'`.
 
 :::warning Not available in the Docker image
-The published `ghcr.io/vectorize-io/hindsight` image deliberately leaves llama.cpp out, so `HINDSIGHT_API_LLM_PROVIDER=llamacpp` cannot run there — it fails immediately with a message telling you so.
+The published `ghcr.io/vectorize-io/hindsight` image deliberately leaves llama.cpp out, so `HINDSIGHT_API_LLM_BASE_URL=llamacpp://managed` cannot run there — it fails immediately with a message telling you so.
 
 For local inference in Docker, run llama.cpp as its own container and point Hindsight at its OpenAI-compatible API with `HINDSIGHT_API_LLM_PROVIDER=openai` and `HINDSIGHT_API_LLM_BASE_URL`. A ready-to-run setup is in [`docker/docker-compose/local-llm/`](https://github.com/vectorize-io/hindsight/tree/main/docker/docker-compose/local-llm).
 :::
@@ -753,10 +456,12 @@ For local inference in Docker, run llama.cpp as its own container and point Hind
 
 ```bash
 # Minimal setup (auto-downloads model, uses GPU)
-export HINDSIGHT_API_LLM_PROVIDER=llamacpp
+export HINDSIGHT_API_LLM_PROVIDER=openai
+export HINDSIGHT_API_LLM_BASE_URL=llamacpp://managed
 
 # Custom model with tuning
-export HINDSIGHT_API_LLM_PROVIDER=llamacpp
+export HINDSIGHT_API_LLM_PROVIDER=openai
+export HINDSIGHT_API_LLM_BASE_URL=llamacpp://managed
 export HINDSIGHT_API_LLM_MAX_CONCURRENT=2
 export HINDSIGHT_API_LLAMACPP_MODEL_PATH=~/.hindsight/models/my-model.gguf
 export HINDSIGHT_API_LLAMACPP_CONTEXT_SIZE=16384
@@ -841,7 +546,7 @@ which falls back to `HINDSIGHT_API_LLM_TEMPERATURE_CONSOLIDATION`.
 
 :::tip When to Use Per-Operation Config
 - **Retain**: Use models with strong structured output (e.g., GPT-4o, Claude) for accurate fact extraction
-- **Reflect**: Use faster/cheaper models (e.g., GPT-4o-mini, Groq) for reasoning and response generation
+- **Reflect**: Use faster or cheaper models for reasoning and response generation
 - **Mental model refresh**: On shared/local hardware, point it at a no-think or cheaper hosted model so the background job cannot destabilise interactive reflect
 - **Recall**: Does not use LLM (pure retrieval), so no configuration needed
 :::
@@ -858,9 +563,9 @@ export HINDSIGHT_API_LLM_MODEL=gpt-4o
 export HINDSIGHT_API_RETAIN_LLM_MODEL=gpt-4o
 
 # Use faster/cheaper model for reflect
-export HINDSIGHT_API_REFLECT_LLM_PROVIDER=groq
-export HINDSIGHT_API_REFLECT_LLM_API_KEY=gsk_xxxxxxxxxxxx
-export HINDSIGHT_API_REFLECT_LLM_MODEL=llama-3.3-70b-versatile
+export HINDSIGHT_API_REFLECT_LLM_PROVIDER=openai
+export HINDSIGHT_API_REFLECT_LLM_BASE_URL=http://localhost:11434/v1
+export HINDSIGHT_API_REFLECT_LLM_MODEL=qwen3:8b
 ```
 
 **Example: Tuning Retry Behavior for Rate-Limited APIs**
@@ -905,9 +610,9 @@ server-level only (not overridable per tenant/bank) and a change requires a rest
 
 | Variable | Description | Default |
 |----------|-------------|---------|
-| `HINDSIGHT_API_EMBEDDINGS_PROVIDER` | Provider: `local`, `tei`, `hindsight`, `openai`, `openai-codex`, `openrouter`, `requesty`, `cohere`, `google`, `zeroentropy`, `nvidia`, `litellm` | `local` |
+| `HINDSIGHT_API_EMBEDDINGS_PROVIDER` | Provider: `local`, `tei`, `hindsight`, `openai`, `openrouter`, `requesty`, `cohere`, `google`, `zeroentropy`, `nvidia`, `litellm` | `local` |
 | `HINDSIGHT_API_EMBEDDINGS_MAX_INPUT_TOKENS` | Applies to **every** provider: truncate each text to this many tokens (counted with `HINDSIGHT_API_TOKENIZER_ENCODING`, approximate) before embedding, so oversized content is truncated instead of failing the embed call permanently. The budget covers the whole payload, including any client-side prefix an asymmetric model needs. The default matches the input limit of essentially every remote embedding model (OpenAI `text-embedding-3-*`, Bedrock Titan V2, Cohere v3, a stock llama.cpp context) — set it to your model's real limit if it differs, or to `0` to send text uncapped. **The cap is counted in Hindsight's tokens, not your provider's.** If your model uses a different tokenizer (for example `BAAI/bge-m3`, `nomic-embed-text`, or most open-source models behind TEI or an OpenAI-compatible endpoint), the same text can count up to ~2× more tokens on the provider's side, especially code, logs, or minified text. Text cut to exactly 8192 then still exceeds the model's limit, and the embed call fails with a 400. For these models, convert the limit: divide the model's real limit by how many of its tokens one Hindsight token becomes on your content, e.g. `4096` for an 8192-token model when embedding code. (Deprecated alias: `HINDSIGHT_API_EMBEDDINGS_LITELLM_SDK_MAX_INPUT_TOKENS`.) | `8192` |
-| `HINDSIGHT_API_EMBEDDINGS_QUERY_PREFIX` | Text prepended to every search before it is embedded. Set it when your endpoint serves an asymmetric model that expects a search instruction — e.g. `task: search result \| query: ` for `google/embeddinggemma-300m`, or `query: ` for E5. Applies to the providers that only accept plain text (`tei`, `openai`, `openai-codex`, `openrouter`, `requesty`, `litellm`); see the note below for the ones that don't need it. When both prefix variables are unset, Qwen3 models get the official query instruction and Jina v5 models get `Query: `. Trailing spaces are kept as written. | - (built-in default per known model; otherwise no prefix) |
+| `HINDSIGHT_API_EMBEDDINGS_QUERY_PREFIX` | Text prepended to every search before it is embedded. Set it when your endpoint serves an asymmetric model that expects a search instruction — e.g. `task: search result \| query: ` for `google/embeddinggemma-300m`, or `query: ` for E5. Applies to the providers that only accept plain text (`tei`, `openai`, `openrouter`, `requesty`, `litellm`); see the note below for the ones that don't need it. When both prefix variables are unset, Qwen3 models get the official query instruction and Jina v5 models get `Query: `. Trailing spaces are kept as written. | - (built-in default per known model; otherwise no prefix) |
 | `HINDSIGHT_API_EMBEDDINGS_PASSAGE_PREFIX` | Text prepended to every stored memory/document before it is embedded — e.g. `title: none \| text: ` for `google/embeddinggemma-300m`, or `passage: ` for E5. Same providers as above. When both prefix variables are unset, Jina v5 models get `Document: `; Qwen3 models stay unprefixed. Trailing spaces are kept as written. | - (built-in default per known model; otherwise no prefix) |
 | `HINDSIGHT_API_EMBEDDINGS_LOCAL_MODEL` | GGUF preset name or local model file for the managed llama.cpp provider. Built-in embedding presets include `qwen3-0.6b`, `bge-m3`, and `jina-v5-text-small-retrieval`. | `qwen3-0.6b` |
 | `HINDSIGHT_API_EMBEDDINGS_LOCAL_FORCE_CPU` | Force CPU mode for local embeddings even when CUDA/XPU is available | `false` |
@@ -920,7 +625,7 @@ server-level only (not overridable per tenant/bank) and a change requires a rest
 | `HINDSIGHT_API_EMBEDDINGS_OPENAI_DIMENSIONS` | Optional requested output dimensions for OpenAI `text-embedding-3` models (e.g., `384` to match an existing pgvector schema) | - |
 | `HINDSIGHT_API_EMBEDDINGS_OPENAI_EXTRA_BODY` | JSON dict of extra request-body params sent on every embeddings call for the `openai`, `openrouter` and `requesty` providers — e.g. OpenRouter routing preferences `{"provider":{"zdr":true,"data_collection":"deny","only":["deepinfra/us"]}}`. Separate from `HINDSIGHT_API_LLM_EXTRA_BODY`, which never reaches embeddings | - |
 | `HINDSIGHT_API_EMBEDDINGS_MAX_CONCURRENT_REQUESTS` | Embedding requests a remote provider keeps in flight for one `encode()` call. This is what buys throughput from an embedding service: the same TEI server sustains ~903 texts/s at one in-flight request and ~2,080 at eight. Applies to every remote provider (`tei`, `openai`, `cohere`, `zeroentropy`, `litellm`, `google`, ...); the managed local backend uses its own limit. Lower it when the embedding service or your provider quota cannot take the parallelism | `8` |
-| `HINDSIGHT_API_EMBEDDINGS_MAX_RETRIES` | Retries after the first attempt when a remote embedding call fails transiently (5xx, timeout, connection error). `0` disables retrying. Applies to the `litellm`, `google` (Gemini API / Vertex AI), `cohere`, `zeroentropy` and `nvidia` providers — none of which retry on their own — including Gemini `429 RESOURCE_EXHAUSTED` quota responses; 4xx auth/validation errors are never retried. The `openai`, `openai-codex`, `openrouter`, `requesty` and `hindsight` providers pass it to the OpenAI SDK as its retry count, and also retry their startup dimension probe (sent for a model whose dimension is not known) with this backoff and budget, so a rate-limited endpoint does not stop the API from starting; an OpenAI `429 insufficient_quota` (out of credits) then parks the operation for 15 minutes instead of failing it. (`tei` uses its own built-in retry instead.) | `4` |
+| `HINDSIGHT_API_EMBEDDINGS_MAX_RETRIES` | Retries after the first attempt when a remote embedding call fails transiently (5xx, timeout, connection error). `0` disables retrying. Applies to the `litellm`, `google` (Gemini API / Vertex AI), `cohere`, `zeroentropy` and `nvidia` providers — none of which retry on their own — including Gemini `429 RESOURCE_EXHAUSTED` quota responses; 4xx auth/validation errors are never retried. The `openai`, `openrouter`, `requesty` and `hindsight` providers pass it to the OpenAI SDK as its retry count, and also retry their startup dimension probe (sent for a model whose dimension is not known) with this backoff and budget, so a rate-limited endpoint does not stop the API from starting; an OpenAI `429 insufficient_quota` (out of credits) then parks the operation for 15 minutes instead of failing it. (`tei` uses its own built-in retry instead.) | `4` |
 | `HINDSIGHT_API_EMBEDDINGS_INITIAL_BACKOFF` | Initial backoff in seconds between embedding retries (doubles per attempt, with jitter) | `0.5` |
 | `HINDSIGHT_API_EMBEDDINGS_MAX_BACKOFF` | Cap on the backoff between embedding retries, in seconds | `4.0` |
 | `HINDSIGHT_API_EMBEDDINGS_RETRY_BUDGET` | Wall-clock ceiling, in seconds, on the time one `encode()` call may spend retrying (failed attempts plus backoff). Keeps a degraded provider from stalling a synchronous recall. | `15.0` |
@@ -1010,9 +715,11 @@ This differs from LLM variables, which follow `HINDSIGHT_API_LLM_{PARAMETER}` wi
 If embedding keys are misnamed, Hindsight may fall back to default OpenAI embedding settings (for example, `text-embedding-3-small`) and fail with auth errors against the wrong endpoint.
 :::
 
-#### DeepSeek and Embeddings
+#### Generation endpoints and embeddings
 
-DeepSeek is supported as an **LLM** provider, but it does **not** expose an embeddings endpoint. If your LLM is DeepSeek, use a different embedding provider (for example `local`, `openai`, `cohere`, or `google`).
+An OpenAI Chat Completions endpoint may generate with a model such as DeepSeek without
+exposing an embeddings route. In that case configure `openai` for generation and use a
+different embedding provider (for example `local`, `openai`, `cohere`, or `google`).
 
 ```bash
 # Local (default) - managed llama.cpp
@@ -1022,11 +729,6 @@ export HINDSIGHT_API_EMBEDDINGS_LOCAL_MODEL=qwen3-0.6b
 # OpenAI - cloud-based embeddings
 export HINDSIGHT_API_EMBEDDINGS_PROVIDER=openai
 export HINDSIGHT_API_EMBEDDINGS_OPENAI_API_KEY=***  # or reuses HINDSIGHT_API_LLM_API_KEY
-export HINDSIGHT_API_EMBEDDINGS_OPENAI_MODEL=text-embedding-3-small  # 1536 dimensions by default
-# export HINDSIGHT_API_EMBEDDINGS_OPENAI_DIMENSIONS=384  # optional reduced output size
-
-# OpenAI Codex OAuth - uses existing ChatGPT/Codex login, no API key needed
-export HINDSIGHT_API_EMBEDDINGS_PROVIDER=openai-codex
 export HINDSIGHT_API_EMBEDDINGS_OPENAI_MODEL=text-embedding-3-small  # 1536 dimensions by default
 # export HINDSIGHT_API_EMBEDDINGS_OPENAI_DIMENSIONS=384  # optional reduced output size
 
@@ -1391,7 +1093,7 @@ and [Models › Decision Model](./models#decision-model) for the providers and t
 #### Set it up
 
 Choose a provider and give it a key. Every operation that supports a decision model starts
-using it. With [Hindsight Inference](https://inference.hindsight.vectorize.io) and `hs-decide-1-flash`:
+using it. With [Hindsight Inference](https://inference.hindsight.ai) and `hs-decide-1-flash`:
 
 ```bash
 hindsight-admin cloud login     # signs in to Hindsight Cloud and saves a key
@@ -1415,7 +1117,7 @@ export HINDSIGHT_API_DECISION_MODEL_API_KEY=your-key
 | `HINDSIGHT_API_DECISION_MODEL_BASE_URL` | API base URL. Required for `cloudflare`. | provider default |
 | `HINDSIGHT_API_DECISION_MODEL_TIMEOUT` | Request timeout in seconds. | `60` |
 | `HINDSIGHT_API_DECISION_MODEL_MAX_CONCURRENT` | Most requests in flight at once, for each operation using the decision model. | `24` |
-| `HINDSIGHT_API_DECISION_MODEL_MAX_REQUEST_TOKENS` | Most tokens one request may carry, counted on the whole request body. Larger asks are split across requests. Reflect's evidence ranking sizes each question to it too. Set it to the served model's context window less a margin. Only for endpoints that do not fit requests themselves: on Hindsight Inference's own URL, `hindsight` fits each request to its model's window, so the whole ask goes in one request (split only to stay under the 2 MB body limit). With a custom `HINDSIGHT_API_DECISION_MODEL_BASE_URL` (the model on your own vLLM), requests are split again. | `26000`; `54000` for `hindsight` on a custom URL; unset on Hindsight Inference |
+| `HINDSIGHT_API_DECISION_MODEL_MAX_REQUEST_TOKENS` | Most tokens one request may carry, counted on the whole request body. Larger asks are split across requests. Reflect's evidence ranking sizes each question to it too. Set it to the served model's context window less a margin. Only for endpoints that do not fit requests themselves: on Hindsight Inference's own URL, `hindsight` fits each request to its model's window, so nothing is cut and the whole ask goes in one request (split only to stay under the 2 MB body limit). With a custom `HINDSIGHT_API_DECISION_MODEL_BASE_URL` (the model on your own vLLM), requests are split again. | `26000`; `54000` for `hindsight` on a custom URL; unset on Hindsight Inference |
 | `HINDSIGHT_API_DECISION_MODEL_VISION` | Show the decision model pictures. Today that is reflect's knowledge-bank pictures, when it asks whether the evidence already answers the question; without them an answer only a picture holds reads as "not enough" and costs another round. System One providers only (`typesafe`, `hindsight`), on a model that reads images (Jev 1.13+). Only PNG and JPEG pictures 280–1568 px on each side are sent; others stay text. Off by default: images on System One are a preview. Server-level only. | `false` |
 | `HINDSIGHT_API_DECISION_MODEL_TOKENIZER` | The vocabulary the request ceiling, recall's caps (on the query, the shared context and each memory) and reflect's evidence ranking are counted in: the served model's own, since it is the model that refuses a request past its window. `jev` (an estimate of Jev's count), `qwen3.5` and `hs-decide-1-flash` are available besides the `HINDSIGHT_API_TOKENIZER_ENCODING` ones. Set it when the endpoint serves another model than the provider's default. | `jev` for `typesafe`; else `HINDSIGHT_API_TOKENIZER_ENCODING` |
 
@@ -1617,7 +1319,7 @@ validates the address it resolved, and a proxy would contact one that was never 
 | `HINDSIGHT_API_ADMISSION_KB_SEARCH_MAX_IN_FLIGHT` | As above, for knowledge-bank search. | `0` (derived) |
 | `HINDSIGHT_API_ADMISSION_KB_SEARCH_MAX_WAIT_MS` | As above, for knowledge-bank search. | `30000` |
 | `HINDSIGHT_API_RECALL_MAX_QUERY_TOKENS` | Maximum token length of a recall query. Longer queries are cut to the limit instead of failing. `0` disables the limit. | `500` |
-| `HINDSIGHT_API_QUERY_ANALYZER` | How recall finds the dates a query talks about ("last week", "上个月", "since March"). `text2date` uses [text2date](https://github.com/vectorize-io/text2date), a small model trained for this in 16 languages ([hs-date-1](https://huggingface.co/hindsight-ai/hs-date-1)): about 1 ms per query, numpy only, the model ships with the package. `dateparser` is the previous path (dateparser plus hand-written rules), kept as a fallback. | `text2date` |
+| `HINDSIGHT_API_QUERY_ANALYZER` | How recall finds the dates a query talks about ("last week", "上个月", "since March"). `text2date` uses [text2date](https://github.com/hindsightai/text2date), a small model trained for this in 16 languages ([hs-date-1](https://huggingface.co/hindsight-ai/hs-date-1)): about 1 ms per query, numpy only, the model ships with the package. `dateparser` is the previous path (dateparser plus hand-written rules), kept as a fallback. | `text2date` |
 | `HINDSIGHT_API_QUERY_ANALYZER_LANGUAGES` | With `HINDSIGHT_API_QUERY_ANALYZER=dateparser`: restrict the locales `dateparser` considers when extracting temporal constraints from a recall query, as a comma-separated list of language codes (e.g. `en` or `en,zh`). Empty keeps full auto-detection across all supported locales. Restricting is significantly faster (auto-detection dominates recall's CPU cost) and avoids locale misdetection on a known-language corpus, but explicit dates written in an unlisted locale will then misparse rather than yield no constraint — only set this when you know which languages your queries use. Does not affect Chinese, which is handled before `dateparser` runs. | _(empty)_ |
 | `HINDSIGHT_API_RERANKER_MAX_CANDIDATES` | Max candidates to rerank per recall (RRF pre-filters the rest) | `300` |
 | `HINDSIGHT_API_RERANKER_MAX_CANDIDATES_LOW` | Override the reranker candidate cap for `budget=low` recalls (the cross-encoder is the dominant cost of a large recall, so a lower cap trades some depth for latency). `0` falls back to `HINDSIGHT_API_RERANKER_MAX_CANDIDATES`. | `0` |
@@ -1763,9 +1465,7 @@ Controls the retain (memory ingestion) pipeline.
 | `HINDSIGHT_API_STORE_DOCUMENT_TEXT` | Persist the raw source text alongside extracted memories. Set to `false` to skip storing it (`documents.original_text` NULL, `chunks.chunk_text` empty). Hierarchical — overridable per bank via the [config API](#hierarchical-configuration), so a data-minimizing bank can keep only derived facts while others retain the raw source. | `true` |
 | `HINDSIGHT_API_FAIL_ON_EXTRACTION_ERRORS` | When `true`, a retain operation that accumulated any fact-extraction errors is marked `failed` (with an error message including the count) instead of `completed`, so silently-dropped facts surface as a hard failure. Default preserves existing behavior. Static, server-level. | `false` |
 
-> **Batch-capable providers.** `HINDSIGHT_API_RETAIN_BATCH_ENABLED=true` only works with a retain LLM provider that implements a batch API: `openai`, `groq`, `gemini`, and `fireworks`. Batch always requires async retain (`async=true`); a sync retain with batch enabled errors. Other providers fail fast at startup.
->
-> **Gemini** uses the [Gemini Batch API](https://ai.google.dev/gemini-api/docs/batch-api) (flat 50% input + output discount, 24h SLA — typically minutes). It needs no extra settings beyond `HINDSIGHT_API_RETAIN_BATCH_ENABLED=true` and an API-key `gemini` provider; Vertex AI (`vertexai`) is not batch-capable.
+> **Batch support.** `HINDSIGHT_API_RETAIN_BATCH_ENABLED=true` is supported by the OpenAI Chat Completions protocol against the native OpenAI API. Batch always requires async retain (`async=true`); a sync retain with batch enabled errors. Other generation protocols and custom OpenAI-compatible endpoints fail fast or report that batch is unsupported.
 
 #### Inline attachments in retain
 
@@ -1857,29 +1557,10 @@ references — because that is a question about the chunk, not about a fact.
 Two things will refuse the retain outright, both with `422`, rather than dropping
 attachments silently:
 
-- The retain LLM is not vision-capable, or Hindsight cannot tell that it is. See
-  [`HINDSIGHT_API_LLM_VISION`](#llm-provider).
+- The model reading attachments is not vision-capable, or Hindsight cannot tell that it is. See
+  [`HINDSIGHT_API_VLM_VISION`](#llm-provider).
 - `HINDSIGHT_API_RETAIN_BATCH_ENABLED=true`. The batch path builds provider
   request bodies directly and never sees the interleaved content.
-
-#### Fireworks batch inference
-
-Fireworks AI's batch API is **not** OpenAI `/v1/batches`-compatible — it is a proprietary, account-scoped dataset/job workflow on a separate control-plane host (`https://api.fireworks.ai`), distinct from the OpenAI-compatible inference host (`https://api.fireworks.ai/inference/v1`). Hindsight adapts it transparently, so enabling batch is the same as any other provider plus one required setting: your Fireworks **account id**. (This is separate from the existing LiteLLM `fireworks_ai/...` online path, which is unaffected.)
-
-| Variable | Description | Default |
-|----------|-------------|---------|
-| `HINDSIGHT_API_FIREWORKS_ACCOUNT_ID` | Fireworks account id. **Required** for `fireworks` batch retain — the control-plane endpoints are `/v1/accounts/{account_id}/...`. Static, server-level. | - |
-| `HINDSIGHT_API_FIREWORKS_BATCH_BASE_URL` | Fireworks batch control-plane host. | `https://api.fireworks.ai` |
-| `HINDSIGHT_API_FIREWORKS_BATCH_MAX_WAIT_SECONDS` | Max time to wait for a batch job before surfacing a failure. Guards against the Fireworks gotcha where a non-batch-eligible model leaves the job `PENDING` forever. | `86400` (24h) |
-
-```bash
-# Fireworks batch retain (50% cost savings, async only)
-export HINDSIGHT_API_RETAIN_LLM_PROVIDER=fireworks
-export HINDSIGHT_API_RETAIN_LLM_API_KEY=fw_xxxxxxxxxxxx
-export HINDSIGHT_API_RETAIN_LLM_MODEL=accounts/fireworks/models/llama-v3p1-8b-instruct
-export HINDSIGHT_API_FIREWORKS_ACCOUNT_ID=your-account-id
-export HINDSIGHT_API_RETAIN_BATCH_ENABLED=true
-```
 
 > **Entity labels** (`entity_labels`) and **free-form entity extraction** (`entities_allow_free_form`) are configured per bank via the [bank config API](/developer/api/memory-banks#retain-configuration), not as global environment variables — each bank can have its own controlled vocabulary. See [Entity Labels](/developer/retain#entity-labels) for details.
 
@@ -2301,11 +1982,11 @@ Observations are deduplicated, evidence-grounded knowledge consolidated from mul
 | `HINDSIGHT_API_MENTAL_MODEL_REFRESH_TICK_SECONDS` | How often the background loop checks for cron-scheduled mental models that are due for a refresh. This is only the *check* cadence; the actual schedule is the per-model `trigger.refresh_cron` expression set on the mental model. A due model is refreshed only when it is stale (new memories in its scope since the last refresh). It also sets a **floor on cron granularity** — at the default, a `* * * * *` schedule fires every 5 minutes, not every minute; lower it if you need finer schedules, at the cost of a more frequent cross-tenant scan (see [Background Maintenance](#background-maintenance)). `0` disables the sweep — but see the note below: that stops work being *scheduled*, not work already queued from *running*. | `300` |
 | `HINDSIGHT_API_ENABLE_OBSERVATION_HISTORY` | Track history of changes to each observation (previous text/tags/dates + timestamp), stored one row per change in the `observation_history` table. Set to `false` to disable entirely — no history rows are written. **This is how you turn the feature off** (not a zero cap). | `true` |
 | `HINDSIGHT_API_OBSERVATION_HISTORY_MAX_ENTRIES` | Max history rows kept per observation. On each update the previous version is inserted into the `observation_history` table and the oldest rows beyond this cap are deleted, so an often-reinforced observation's history can't grow without bound. `0` or a negative value **removes the cap** (unbounded); to turn history off entirely set `HINDSIGHT_API_ENABLE_OBSERVATION_HISTORY=false` instead. | `50` |
-| `HINDSIGHT_API_CONSOLIDATION_MAX_ATTEMPTS` | Outer retry attempts for the consolidation LLM batch call, used only for connection and rate-limit style failures (with backoff between attempts). Malformed or schema-invalid output is not re-sent — the batch fails immediately and is split into smaller batches instead. A provider quota exhaustion is not retried here at all: the whole job is rescheduled for when quota reopens. Each retried attempt uses the inner retry budget (`HINDSIGHT_API_CONSOLIDATION_LLM_MAX_RETRIES`), so worst-case API calls per batch = `MAX_ATTEMPTS × (LLM_MAX_RETRIES + 1)`. | `3` |
+| `HINDSIGHT_API_CONSOLIDATION_MAX_ATTEMPTS` | Outer retry attempts for the consolidation LLM batch call, used only for connection and rate-limit style failures (with backoff between attempts). Malformed or schema-invalid output is not re-sent — the batch fails immediately and is split into smaller batches instead. A provider quota exhaustion is not retried here at all: the whole job is rescheduled for when quota reopens. When a provider outage (5xx, timeout, connection error, a 429 without a reset time, or 402) outlasts these attempts, the facts are not marked failed: the job is retried later with a growing delay (up to 30 minutes) and picks up where it stopped. Each retried attempt uses the inner retry budget (`HINDSIGHT_API_CONSOLIDATION_LLM_MAX_RETRIES`), so worst-case API calls per batch = `MAX_ATTEMPTS × (LLM_MAX_RETRIES + 1)`. | `3` |
 | `HINDSIGHT_API_CONSOLIDATION_BATCH_SIZE` | Memories to load per batch (internal optimization) | `50` |
 | `HINDSIGHT_API_CONSOLIDATION_MAX_MEMORIES_PER_ROUND` | Maximum memories processed per consolidation round. When the limit is reached, the job yields its worker slot and re-queues itself so other banks get fair scheduling. Mental model refreshes only run on the final round. `0` = unlimited. Configurable per bank. | `100` |
 | `HINDSIGHT_API_CONSOLIDATION_MAX_TOKENS` | Max tokens for recall when finding related observations during consolidation | `1024` |
-| `HINDSIGHT_API_CONSOLIDATION_MAX_COMPLETION_TOKENS` | Max completion tokens requested for each consolidation LLM batch call. Unset by default, so each provider keeps its implicit output budget. Set this when a provider applies a low hidden cap (e.g. Bedrock imported models) that truncates consolidation output. | `unset` |
+| `HINDSIGHT_API_CONSOLIDATION_MAX_COMPLETION_TOKENS` | Max completion tokens requested for each consolidation LLM call. Unset by default, so the protocol keeps its implicit output budget. Set this when an endpoint applies a low hidden cap that truncates consolidation output. | `unset` |
 | `HINDSIGHT_API_CONSOLIDATION_LLM_BATCH_SIZE` | Number of facts sent to the LLM in a single consolidation call. Higher values reduce LLM calls and improve throughput at the cost of larger prompts. Set to `1` to disable batching. Configurable per bank. | `8` |
 | `HINDSIGHT_API_CONSOLIDATION_DEDUP_THRESHOLD` | Cosine similarity at/above which a newly-created or freshly-updated observation is reconciled against an existing near-identical one via a focused 1-by-1 LLM "merge or keep" call (the model reads both texts, so a number/negation/entity difference is respected). Catches near-duplicate observations that weaker consolidation models emit even when shown the twin, as well as duplicates that arise when an update rewrites an observation into a near-twin of another. Set to `1.0` to disable. Postgres only — consolidation skips reconciliation on Oracle regardless of this value. | `0.97` |
 | `HINDSIGHT_API_CONSOLIDATION_LLM_PARALLELISM` | Maximum number of tag groups consolidated concurrently within one consolidation op. Each group acquires per-scope locks before processing, so groups whose write scopes overlap (e.g. under `per_tag` / `all_combinations` / explicit-list `observation_scopes`) automatically serialise on the overlapping scopes — actual concurrency may be lower than this cap when scopes contend. Set to `1` for fully sequential behaviour. Higher values raise peak LLM QPS and connection-pool usage during consolidation proportionally — tune down if your LLM provider rate-limits tightly or your DB pool is small. Configurable per bank. | `4` |
@@ -2411,7 +2092,7 @@ How an interactive reflect searches the knowledge banks a memory bank links (ban
 | Variable | Description | Default |
 |----------|-------------|---------|
 | `HINDSIGHT_API_REFLECT_KB_SEARCH_MEDIA_TYPES` | Comma-separated media types the search may return: some of `document`, `image`, `audio`, `video`, `text`. Unset returns all. | - |
-| `HINDSIGHT_API_REFLECT_KB_SEARCH_IMAGES` | Show the reflect model the picture behind an image or PDF-page hit, as an image. Only when the model is known to read images (see `HINDSIGHT_API_LLM_VISION`); otherwise the hit stays text. | `true` |
+| `HINDSIGHT_API_REFLECT_KB_SEARCH_IMAGES` | Show the reflect model the picture behind an image or PDF-page hit, as an image. Only when the reflect model is known to read images (see `HINDSIGHT_API_REFLECT_LLM_VISION`); otherwise the hit stays text. | `true` |
 | `HINDSIGHT_API_REFLECT_KB_SEARCH_MAX_IMAGES` | The most pictures one search hands the model. Each one costs input tokens. `0` sends none. | `4` |
 | `HINDSIGHT_API_REFLECT_KB_SEARCH_BUDGET` | How deep the search ranks before its token budget picks the results, as the knowledge search's `budget`: `low` is fastest, `high` reaches the most candidates. | `mid` |
 | `HINDSIGHT_API_REFLECT_KB_SEARCH_APPLY_TAGS` | Filter the knowledge-bank search by the reflect's `tags`, `tags_match` and `tag_groups`, with the same rules as its memories (`any`/`all` keep untagged documents, the `_strict` modes drop them). `false` searches every document, whatever the reflect's tags. | `true` |
@@ -2689,6 +2370,8 @@ The same table also records the other model calls Hindsight pays for, told apart
 | LLM | every other scope | as above |
 
 Filter on a kind with `?call_type=embedding|rerank|decision|llm` on both `/llm-requests` and `/llm-requests/stats`. Every call joins the run of the operation it belongs to (`retain`, `recall`, `reflect`, `consolidation`, `refresh_mental_model`), so a reflect's searches show inside that reflect. A page created or edited directly, outside a refresh, is embedded under its own `mental_model_write` run.
+
+A call made inside an OpenTelemetry trace (for example a request that sent a W3C `traceparent`) also stores that trace's id as `metadata.otel_trace_id`, sampled or not; filter on it with `?otel_trace_id=<32 hex chars>`. See [Joining Model-Call History to a Trace](./monitoring#joining-model-call-history-to-a-trace).
 
 Rows are buffered in memory and written in batches (at most every 0.5s, or once 500 are waiting), so tracing a recall costs no extra database round trip on the request path. Rows still in the buffer when the process is killed are lost; a normal shutdown writes them first.
 
@@ -3140,8 +2823,8 @@ See `docker/compose-examples/` directory for:
 # API Service
 HINDSIGHT_API_DATABASE_URL=postgresql://hindsight:hindsight_dev@localhost:5432/hindsight
 # HINDSIGHT_API_DATABASE_SCHEMA=public  # optional, defaults to 'public'
-HINDSIGHT_API_LLM_PROVIDER=groq
-HINDSIGHT_API_LLM_API_KEY=gsk_xxxxxxxxxxxx
+HINDSIGHT_API_LLM_PROVIDER=openai
+HINDSIGHT_API_LLM_API_KEY=sk-xxxxxxxxxxxx
 
 # Authentication (optional, recommended for production)
 # HINDSIGHT_API_TENANT_EXTENSION=hindsight_api.extensions.builtin.tenant:ApiKeyTenantExtension

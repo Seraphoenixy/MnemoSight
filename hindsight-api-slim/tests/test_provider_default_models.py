@@ -12,8 +12,10 @@ def test_provider_default_models():
     # Save original env vars
     original_provider = os.environ.get("HINDSIGHT_API_LLM_PROVIDER")
     original_model = os.environ.get("HINDSIGHT_API_LLM_MODEL")
+    original_key = os.environ.get("HINDSIGHT_API_LLM_API_KEY")
 
     try:
+        os.environ["HINDSIGHT_API_LLM_API_KEY"] = "test-key"
         # Test each provider has a default
         for provider, expected_model in PROVIDER_DEFAULT_MODELS.items():
             clear_config_cache()
@@ -41,6 +43,11 @@ def test_provider_default_models():
         elif "HINDSIGHT_API_LLM_MODEL" in os.environ:
             del os.environ["HINDSIGHT_API_LLM_MODEL"]
 
+        if original_key:
+            os.environ["HINDSIGHT_API_LLM_API_KEY"] = original_key
+        elif "HINDSIGHT_API_LLM_API_KEY" in os.environ:
+            del os.environ["HINDSIGHT_API_LLM_API_KEY"]
+
 
 def test_explicit_model_overrides_provider_default():
     """Test that explicit model setting overrides provider default."""
@@ -48,8 +55,10 @@ def test_explicit_model_overrides_provider_default():
 
     original_provider = os.environ.get("HINDSIGHT_API_LLM_PROVIDER")
     original_model = os.environ.get("HINDSIGHT_API_LLM_MODEL")
+    original_key = os.environ.get("HINDSIGHT_API_LLM_API_KEY")
 
     try:
+        os.environ["HINDSIGHT_API_LLM_API_KEY"] = "test-key"
         clear_config_cache()
         os.environ["HINDSIGHT_API_LLM_PROVIDER"] = "anthropic"
         os.environ["HINDSIGHT_API_LLM_MODEL"] = "claude-sonnet-4-5-20250929"
@@ -70,6 +79,11 @@ def test_explicit_model_overrides_provider_default():
         elif "HINDSIGHT_API_LLM_MODEL" in os.environ:
             del os.environ["HINDSIGHT_API_LLM_MODEL"]
 
+        if original_key:
+            os.environ["HINDSIGHT_API_LLM_API_KEY"] = original_key
+        elif "HINDSIGHT_API_LLM_API_KEY" in os.environ:
+            del os.environ["HINDSIGHT_API_LLM_API_KEY"]
+
 
 def test_per_operation_provider_default_model():
     """Test that per-operation providers use their own default models."""
@@ -79,8 +93,12 @@ def test_per_operation_provider_default_model():
     original_model = os.environ.get("HINDSIGHT_API_LLM_MODEL")
     original_retain_provider = os.environ.get("HINDSIGHT_API_RETAIN_LLM_PROVIDER")
     original_retain_model = os.environ.get("HINDSIGHT_API_RETAIN_LLM_MODEL")
+    original_key = os.environ.get("HINDSIGHT_API_LLM_API_KEY")
+    original_retain_key = os.environ.get("HINDSIGHT_API_RETAIN_LLM_API_KEY")
 
     try:
+        os.environ["HINDSIGHT_API_LLM_API_KEY"] = "test-key"
+        os.environ["HINDSIGHT_API_RETAIN_LLM_API_KEY"] = "test-key"
         clear_config_cache()
         os.environ["HINDSIGHT_API_LLM_PROVIDER"] = "openai"
         # Remove explicit model to use provider default
@@ -123,3 +141,13 @@ def test_per_operation_provider_default_model():
             os.environ["HINDSIGHT_API_RETAIN_LLM_MODEL"] = original_retain_model
         elif "HINDSIGHT_API_RETAIN_LLM_MODEL" in os.environ:
             del os.environ["HINDSIGHT_API_RETAIN_LLM_MODEL"]
+
+        if original_key:
+            os.environ["HINDSIGHT_API_LLM_API_KEY"] = original_key
+        elif "HINDSIGHT_API_LLM_API_KEY" in os.environ:
+            del os.environ["HINDSIGHT_API_LLM_API_KEY"]
+
+        if original_retain_key:
+            os.environ["HINDSIGHT_API_RETAIN_LLM_API_KEY"] = original_retain_key
+        elif "HINDSIGHT_API_RETAIN_LLM_API_KEY" in os.environ:
+            del os.environ["HINDSIGHT_API_RETAIN_LLM_API_KEY"]

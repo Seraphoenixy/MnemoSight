@@ -24,15 +24,8 @@ from hindsight_api.tracing import (
 def test_provider_name_mapping():
     """Test that provider names are correctly mapped to GenAI conventions."""
     assert PROVIDER_NAME_MAPPING["openai"] == "openai"
+    assert PROVIDER_NAME_MAPPING["openai-responses"] == "openai"
     assert PROVIDER_NAME_MAPPING["anthropic"] == "anthropic"
-    assert PROVIDER_NAME_MAPPING["gemini"] == "google"
-    assert PROVIDER_NAME_MAPPING["vertexai"] == "google"
-    assert PROVIDER_NAME_MAPPING["groq"] == "groq"
-    assert PROVIDER_NAME_MAPPING["ollama"] == "ollama"
-    assert PROVIDER_NAME_MAPPING["openai-codex"] == "openai"
-    assert PROVIDER_NAME_MAPPING["chatgpt"] == "openai"
-    assert PROVIDER_NAME_MAPPING["cursor"] == "cursor"
-    assert PROVIDER_NAME_MAPPING["github-copilot"] == "github"
 
 
 def test_truncate_content_short():
@@ -249,10 +242,10 @@ def test_llm_span_recorder_provider_mapping(mock_time):
 
     recorder = LLMSpanRecorder(mock_tracer)
 
-    # Test gemini -> google mapping
+    # Test Responses -> OpenAI mapping
     recorder.record_llm_call(
-        provider="gemini",
-        model="gemini-pro",
+        provider="openai-responses",
+        model="gpt-test",
         scope="test",
         messages=[{"role": "user", "content": "test"}],
         response_content="test",
@@ -262,7 +255,7 @@ def test_llm_span_recorder_provider_mapping(mock_time):
     )
 
     attribute_calls = {call[0][0]: call[0][1] for call in mock_span.set_attribute.call_args_list}
-    assert attribute_calls[GenAIAttributes.PROVIDER_NAME] == "google"
+    assert attribute_calls[GenAIAttributes.PROVIDER_NAME] == "openai"
 
 
 # ==================== Parent Span Tests ====================

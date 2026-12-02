@@ -47,9 +47,3 @@ async def test_openai_sends_service_tier():
     params = await _sent_params(_make_llm("openai"))
     assert params["service_tier"] == "flex"
     assert "service_tier" not in params.get("extra_body", {})
-
-
-@pytest.mark.asyncio
-async def test_other_providers_do_not_send_openai_service_tier():
-    params = await _sent_params(_make_llm("lmstudio"))
-    assert "service_tier" not in params

@@ -3,7 +3,7 @@
 Hindsight can be deployed in several ways depending on your infrastructure and requirements.
 
 :::tip Don't want to manage infrastructure?
-**[Hindsight Cloud](https://ui.hindsight.vectorize.io)** is a fully managed service that handles all infrastructure, scaling, and maintenance — [sign up here](https://ui.hindsight.vectorize.io).
+**[Hindsight Cloud](https://ui.hindsight.ai)** is a fully managed service that handles all infrastructure, scaling, and maintenance — [sign up here](https://ui.hindsight.ai).
 :::
 
 ## Supported Platforms
@@ -140,7 +140,7 @@ Set `HINDSIGHT_API_WORKER_ID` to a stable value (e.g., `-e HINDSIGHT_API_WORKER_
 
 Sizes are on disk once pulled; the download is the compressed size. The slim image corresponds to the [`hindsight-api-slim`](#bare-metal-pip) pip package. See [Configuration](./configuration#embeddings) for external provider options.
 
-Neither image bundles llama.cpp, so the built-in `llamacpp` provider is not available in Docker. To run inference locally, start llama.cpp (or Ollama, LM Studio, vLLM) alongside Hindsight and point `HINDSIGHT_API_LLM_BASE_URL` at it — see [`docker/docker-compose/local-llm/`](https://github.com/vectorize-io/hindsight/tree/main/docker/docker-compose/local-llm) for a working compose file.
+Neither image bundles `llama-server`, so managed llama.cpp mode is not available in Docker. To run inference locally, start llama.cpp (or Ollama, LM Studio, vLLM) alongside Hindsight and point `HINDSIGHT_API_LLM_BASE_URL` at it — see [`docker/docker-compose/local-llm/`](https://github.com/vectorize-io/hindsight/tree/main/docker/docker-compose/local-llm) for a working compose file.
 
 ### NVIDIA GPU Acceleration (CUDA)
 
@@ -198,14 +198,14 @@ cosign verify ghcr.io/vectorize-io/hindsight:<tag> \
 ```bash
 # Install with built-in PostgreSQL
 helm install hindsight oci://ghcr.io/vectorize-io/charts/hindsight \
-  --set api.llm.provider=groq \
-  --set api.llm.apiKey=gsk_xxxxxxxxxxxx \
+  --set api.llm.provider=openai \
+  --set api.llm.apiKey=sk-xxxxxxxxxxxx \
   --set postgresql.enabled=true
 
 # Or use external PostgreSQL
 helm install hindsight oci://ghcr.io/vectorize-io/charts/hindsight \
-  --set api.llm.provider=groq \
-  --set api.llm.apiKey=gsk_xxxxxxxxxxxx \
+  --set api.llm.provider=openai \
+  --set api.llm.apiKey=sk-xxxxxxxxxxxx \
   --set postgresql.enabled=false \
   --set api.database.url=postgresql://user:pass@postgres.example.com:5432/hindsight
 
@@ -256,8 +256,8 @@ When using `hindsight-api-slim`, you must configure external providers for all m
 For development and testing, Hindsight can run with an embedded PostgreSQL (pg0):
 
 ```bash
-export HINDSIGHT_API_LLM_PROVIDER=groq
-export HINDSIGHT_API_LLM_API_KEY=gsk_xxxxxxxxxxxx
+export HINDSIGHT_API_LLM_PROVIDER=openai
+export HINDSIGHT_API_LLM_API_KEY=sk-xxxxxxxxxxxx
 
 hindsight-api
 ```
@@ -270,8 +270,8 @@ For production, connect to your own PostgreSQL instance:
 
 ```bash
 export HINDSIGHT_API_DATABASE_URL=postgresql://user:pass@localhost:5432/hindsight
-export HINDSIGHT_API_LLM_PROVIDER=groq
-export HINDSIGHT_API_LLM_API_KEY=gsk_xxxxxxxxxxxx
+export HINDSIGHT_API_LLM_PROVIDER=openai
+export HINDSIGHT_API_LLM_API_KEY=sk-xxxxxxxxxxxx
 
 hindsight-api
 ```
@@ -352,14 +352,14 @@ You can also use the slim package (`pip install hindsight-api-slim`) if you conf
 
 If you are running on Windows behind China network restrictions:
 
-1. DeepSeek works well for `HINDSIGHT_API_LLM_PROVIDER`, but DeepSeek does not provide an embeddings endpoint.
+1. DeepSeek works through the `openai` Chat Completions protocol, but it does not provide an embeddings endpoint.
 2. Use local embeddings (recommended for privacy and reliability in restricted networks).
 3. Set `HF_ENDPOINT=https://hf-mirror.com` before starting Hindsight so Hugging Face model downloads use a China-accessible mirror.
 
 ```powershell
 set HF_ENDPOINT=https://hf-mirror.com
 
-set HINDSIGHT_API_LLM_PROVIDER=deepseek
+set HINDSIGHT_API_LLM_PROVIDER=openai
 set HINDSIGHT_API_LLM_API_KEY=sk-your-deepseek-key
 set HINDSIGHT_API_LLM_MODEL=deepseek-v4-flash
 set HINDSIGHT_API_LLM_BASE_URL=https://api.deepseek.com
@@ -367,7 +367,7 @@ set HINDSIGHT_API_LLM_BASE_URL=https://api.deepseek.com
 set HINDSIGHT_API_EMBEDDINGS_PROVIDER=local
 set HINDSIGHT_API_EMBEDDINGS_LOCAL_MODEL=BAAI/bge-small-en-v1.5
 
-set HINDSIGHT_API_RERANKER_PROVIDER=flashrank
+set HINDSIGHT_API_RERANKER_PROVIDER=rrf
 
 hindsight-api
 ```

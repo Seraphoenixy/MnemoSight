@@ -128,18 +128,6 @@ ensure_env_file() {
     SUMMARY+=(".env: created — add your LLM API key")
 }
 
-setup_git_hooks() {
-    step "Git hooks"
-    local hooks_path
-    hooks_path="$(git config --get core.hooksPath || true)"
-    if [ "$hooks_path" = ".githooks" ] || [ "$hooks_path" = "$ROOT_DIR/.githooks" ]; then
-        ok "hooks already configured"
-        return
-    fi
-    ./scripts/setup-hooks.sh >/dev/null
-    ok "configured core.hooksPath -> .githooks"
-}
-
 # ---------------------------------------------------------------------------
 # Dependencies (also primes offline caches)
 # ---------------------------------------------------------------------------
@@ -194,7 +182,6 @@ printf '\033[1mHindsight dev setup\033[0m  (root: %s)\n' "$ROOT_DIR"
 ensure_uv
 ensure_node
 ensure_env_file
-setup_git_hooks
 
 install_python_deps
 install_node_deps

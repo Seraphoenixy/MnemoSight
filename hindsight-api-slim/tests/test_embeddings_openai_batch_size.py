@@ -106,43 +106,6 @@ def test_openrouter_provider_uses_configured_batch_size():
     assert embeddings.batch_size == 8
 
 
-def test_openai_codex_provider_uses_codex_oauth_token_and_configured_batch_size(tmp_path, monkeypatch):
-    """'openai-codex' embeddings reuse Codex OAuth auth without a separate API key."""
-    from hindsight_api.engine.embeddings import CodexOAuthEmbeddings, create_embeddings_from_env
-
-    codex_dir = tmp_path / ".codex"
-    codex_dir.mkdir()
-    (codex_dir / "auth.json").write_text(
-        json.dumps(
-            {
-                "auth_mode": "chatgpt",
-                "tokens": {
-                    "access_token": "codex-oauth-token-test",
-                    "account_id": "acct-test",
-                },
-            }
-        )
-    )
-
-    monkeypatch.setenv("HOME", str(tmp_path))
-    # Codex auth resolves via CODEX_HOME first (falling back to ~/.codex), so a
-    # CODEX_HOME leaking in from the runner's environment would point auth.json
-    # away from the tmp_path fixture. Pin resolution to the patched HOME.
-    monkeypatch.delenv("CODEX_HOME", raising=False)
-    os.environ["HINDSIGHT_API_LLM_PROVIDER"] = "mock"
-    os.environ["HINDSIGHT_API_EMBEDDINGS_PROVIDER"] = "openai-codex"
-    os.environ["HINDSIGHT_API_EMBEDDINGS_OPENAI_MODEL"] = "text-embedding-3-small"
-    os.environ["HINDSIGHT_API_EMBEDDINGS_OPENAI_BATCH_SIZE"] = "7"
-    os.environ["HINDSIGHT_API_EMBEDDINGS_OPENAI_DIMENSIONS"] = "384"
-
-    embeddings = create_embeddings_from_env()
-    assert isinstance(embeddings, CodexOAuthEmbeddings)
-    assert embeddings.provider_name == "openai-codex"
-    assert embeddings.model == "text-embedding-3-small"
-    assert embeddings.base_url == "https://api.openai.com/v1"
-    assert embeddings.api_key == "codex-oauth-token-test"
-    assert embeddings.batch_size == 7
-    assert embeddings.dimensions == 384
 
 
 def test_zero_batch_size_is_rejected():

@@ -27,6 +27,7 @@ import re
 import secrets
 import socket
 import sys
+import tempfile
 import webbrowser
 from collections.abc import Awaitable, Callable
 from datetime import datetime, timezone
@@ -38,10 +39,9 @@ from aiohttp import web
 from pydantic import BaseModel, ValidationError
 
 from ...banner import GRADIENT_END, GRADIENT_START, LOGO
-from .chatgpt_auth import _print_now, _state_matches, _write_private
 from .oauth_store_lock import oauth_store_lock
 
-CLOUD_URL = "https://ui.hindsight.vectorize.io"
+CLOUD_URL = "https://ui.hindsight.ai"
 HOME = Path("~/.hindsight/cloud").expanduser()
 CONNECT_PATH = "/connect/desktop"
 CALLBACK_PATH = "/callback"
@@ -90,6 +90,33 @@ _TEAL = GRADIENT_END
 _GREEN = (34, 197, 94)
 _GRAY = (153, 153, 153)
 _ANSI = re.compile(r"\033\[[0-9;]*m")
+
+
+def _print_now(line: str) -> None:
+    # Flushed: the login waits on the callback right after printing the URL, and a
+    # piped or redirected stdout would otherwise hold the URL in its buffer.
+    print(line, flush=True)
+
+def _write_private(path: Path, text: str) -> None:
+    """Atomically replace ``path`` with ``text``, mode ``0600``."""
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    fd, tmp_path = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent))
+    try:
+        with os.fdopen(fd, "w") as handle:
+            handle.write(text)
+            handle.flush()
+            os.fsync(handle.fileno())
+        with contextlib.suppress(OSError):
+            os.chmod(tmp_path, 0o600)
+        os.replace(tmp_path, path)
+    except Exception:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp_path)
+        raise
+
+def _state_matches(received: str, expected: str) -> bool:
+    # Bytes, because compare_digest raises TypeError on non-ASCII str input.
+    return secrets.compare_digest(received.encode(), expected.encode())
 
 
 def _color_on() -> bool:

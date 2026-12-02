@@ -144,7 +144,7 @@ API is restarted.
 | Variable                                  | Description                                                                       | Default             |
 | ----------------------------------------- | --------------------------------------------------------------------------------- | ------------------- |
 | `HINDSIGHT_API_LLM_API_KEY`               | **Required**. API key for LLM provider                                            | -                   |
-| `HINDSIGHT_API_LLM_PROVIDER`              | LLM provider: `openai`, `anthropic`, `gemini`, `groq`, `minimax`, `ollama`        | `openai`            |
+| `HINDSIGHT_API_LLM_PROVIDER`              | Generation protocol: `openai`, `openai-responses`, `anthropic`                   | `openai`            |
 | `HINDSIGHT_API_LLM_MODEL`                 | Model name                                                                        | `gpt-5-nano`        |
 | `HINDSIGHT_EMBED_DAEMON_LOG_MAX_BYTES`    | Rotate the daemon log at startup when it reaches this size; `0` disables rotation | `10485760` (10 MiB) |
 | `HINDSIGHT_EMBED_DAEMON_LOG_BACKUP_COUNT` | Retained backups; `0` truncates a full log at startup                             | `3`                 |
@@ -164,10 +164,10 @@ export HINDSIGHT_API_LLM_PROVIDER=openai
 export HINDSIGHT_API_LLM_API_KEY=sk-xxxxxxxxxxxx
 export HINDSIGHT_API_LLM_MODEL=gpt-4o
 
-# Groq (fast inference)
-export HINDSIGHT_API_LLM_PROVIDER=groq
-export HINDSIGHT_API_LLM_API_KEY=gsk_xxxxxxxxxxxx
-export HINDSIGHT_API_LLM_MODEL=llama-3.3-70b-versatile
+# OpenAI Responses
+export HINDSIGHT_API_LLM_PROVIDER=openai-responses
+export HINDSIGHT_API_LLM_API_KEY=sk-xxxxxxxxxxxx
+export HINDSIGHT_API_LLM_MODEL=gpt-5
 
 # Anthropic
 export HINDSIGHT_API_LLM_PROVIDER=anthropic
@@ -233,7 +233,7 @@ available.
 ```bash
 hindsight-embed ops profiles                  # every profile with daemon status
 hindsight-embed ops settings -p coding-agent  # grouped settings catalog + values
-echo '{"provider":"groq","api_key":null}' | hindsight-embed ops models  # ids the provider advertises; nothing saved
+echo '{"provider":"openai","api_key":null}' | hindsight-embed ops models  # ids the endpoint advertises; nothing saved
 hindsight-embed ops config                    # editable config (API key masked)
 hindsight-embed ops env                       # raw .env, verbatim
 hindsight-embed ops paths                     # files, database URL, addresses
@@ -245,7 +245,7 @@ hindsight-embed ops daemon-start|daemon-stop|daemon-restart
 hindsight-embed ops token                     # access token, created on first use
 
 # Writes take a JSON request document on stdin
-echo '{"values":{"HINDSIGHT_API_LLM_PROVIDER":"groq"}}' | hindsight-embed ops save-settings
+echo '{"values":{"HINDSIGHT_API_LLM_PROVIDER":"openai"}}' | hindsight-embed ops save-settings
 echo '{"content":"HINDSIGHT_API_LLM_PROVIDER=openai\n"}' | hindsight-embed ops write-env
 echo '{"api_port":"9200"}' | hindsight-embed ops save-config
 hindsight-embed ops delete-profile -p staging

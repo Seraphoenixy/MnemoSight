@@ -1,5 +1,5 @@
 version = 1
-revision = 3
+revision = 5
 requires-python = ">=3.11"
 resolution-markers = [
     "python_full_version >= '3.14' and sys_platform == 'win32'",
@@ -25,6 +25,9 @@ members = [
     "mnemosight-api",
 ]
 constraints = [{ name = "onnxruntime", marker = "sys_platform != 'win32'", specifier = ">=1.24.1" }]
+
+[manifest.dependency-groups]
+dev = []
 
 [[package]]
 name = "aiofile"
@@ -1348,19 +1351,6 @@ wheels = [
 ]
 
 [[package]]
-name = "github-copilot-sdk"
-version = "1.0.11"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "httpx" },
-    { name = "pydantic" },
-    { name = "python-dateutil" },
-]
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/67/ac/175cbb71fe637d963a885248a421040c9d500ea6390ed3b88bc68ecf51ca/github_copilot_sdk-1.0.11-py3-none-any.whl", hash = "sha256:6f664c7b843c34ab5a7455f7effb4d339eae75969d2b72f43c2e6214c9c637dc", size = 486719, upload-time = "2026-08-14T16:12:20.01Z" },
-]
-
-[[package]]
 name = "google-auth"
 version = "2.56.3"
 source = { registry = "https://pypi.org/simple" }
@@ -2330,8 +2320,7 @@ dependencies = [
     { name = "fastapi", extra = ["standard"] },
     { name = "fastmcp" },
     { name = "filelock" },
-    { name = "github-copilot-sdk" },
-    { name = "google-auth" },
+    { name = "google-auth", extra = ["requests"] },
     { name = "google-genai" },
     { name = "greenlet" },
     { name = "httpx" },
@@ -2353,7 +2342,6 @@ dependencies = [
     { name = "pyasn1" },
     { name = "pydantic" },
     { name = "pygments" },
-    { name = "pyjwt" },
     { name = "python-dateutil" },
     { name = "python-dotenv" },
     { name = "python-multipart" },
@@ -2424,8 +2412,7 @@ requires-dist = [
     { name = "fastmcp", specifier = ">=3.2.0" },
     { name = "filelock", specifier = ">=3.20.1" },
     { name = "filelock", marker = "extra == 'test'", specifier = ">=3.20.1" },
-    { name = "github-copilot-sdk", specifier = ">=1.0.11" },
-    { name = "google-auth", specifier = ">=2.0.0" },
+    { name = "google-auth", extras = ["requests"], specifier = ">=2.0.0" },
     { name = "google-genai", specifier = ">=1.72.0" },
     { name = "greenlet", specifier = ">=3.2.4,<3.4.0" },
     { name = "httpx", specifier = ">=0.27.0" },
@@ -2444,7 +2431,7 @@ requires-dist = [
     { name = "opentelemetry-semantic-conventions", specifier = ">=0.65b0" },
     { name = "oracledb", marker = "extra == 'oracle'", specifier = ">=2.5.0" },
     { name = "orjson", specifier = ">=3.11.0" },
-    { name = "pg0-embedded", marker = "extra == 'embedded-db'", specifier = ">=0.17.0" },
+    { name = "pg0-embedded", marker = "extra == 'embedded-db'", specifier = ">=0.18.1" },
     { name = "pgvector", specifier = ">=0.4.1" },
     { name = "pillow", specifier = ">=12.3.0" },
     { name = "protobuf", specifier = ">=7.35.1" },
@@ -2452,7 +2439,6 @@ requires-dist = [
     { name = "pyasn1", specifier = ">=0.6.3" },
     { name = "pydantic", specifier = ">=2.0.0" },
     { name = "pygments", specifier = ">=2.20.0" },
-    { name = "pyjwt", specifier = ">=2.12.0" },
     { name = "pytest", marker = "extra == 'test'", specifier = ">=7.0.0" },
     { name = "pytest-asyncio", marker = "extra == 'test'", specifier = ">=0.21.0" },
     { name = "pytest-timeout", marker = "extra == 'test'", specifier = ">=2.4.0" },
@@ -2464,7 +2450,7 @@ requires-dist = [
     { name = "rich", specifier = ">=13.0.0" },
     { name = "sqlalchemy", specifier = ">=2.0.44,<2.1" },
     { name = "testcontainers", marker = "extra == 'test'", specifier = ">=4.0.0" },
-    { name = "text2date", specifier = ">=0.1.0" },
+    { name = "text2date", specifier = ">=0.1.3" },
     { name = "toktok-rs", specifier = ">=0.5.0" },
     { name = "typer", specifier = ">=0.9.0" },
     { name = "urllib3", specifier = ">=2.7.0" },
@@ -3297,15 +3283,15 @@ wheels = [
 
 [[package]]
 name = "pg0-embedded"
-version = "0.17.0"
+version = "0.18.1"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/09/72/6dedd75f77a4fcf505ca0b168db89980d1aee0ff8b2c6395ecbb0046ef49/pg0_embedded-0.17.0.tar.gz", hash = "sha256:b1405fd3caff84f8e03d61ed062e956217de1b67a12a095a5a16b94b81a70ee8", size = 22164, upload-time = "2026-11-17T10:28:33.864Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/f0/d4/9589bcf60494723df62d33ab1ec50ae950decb7543a83d743820ee75831d/pg0_embedded-0.18.1.tar.gz", hash = "sha256:109b75220f4b76cacef33bb1cc2bc5ead1a7fe48551ddcdbc166fd0e4b4f66e9", size = 22165, upload-time = "2026-11-26T13:12:47.337Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/df/9f/edd81db64dfdc218f2a4de9ce8a5ede443edc7e25501cbc4f73673cba359/pg0_embedded-0.17.0-py3-none-macosx_14_0_arm64.whl", hash = "sha256:76a09237210ed09e78e9a1234ec04ac9ae0441c2c6779d63b958cff8d698e675", size = 16138805, upload-time = "2026-11-17T10:28:19.621Z" },
-    { url = "https://files.pythonhosted.org/packages/e7/20/7c35cd4ed9d1bf6071c510a8b2bc39805ef1e904c61c6ec0e7952ce0512d/pg0_embedded-0.17.0-py3-none-macosx_15_0_x86_64.whl", hash = "sha256:66f923c2e6ca38051fcf5195d0aa4d08598f560a74a2113da26d829c732b4399", size = 16744819, upload-time = "2026-11-17T10:28:22.513Z" },
-    { url = "https://files.pythonhosted.org/packages/c7/92/b87ad746f314c808d0ae96b5a3855cae5b414529086975971aff7f34b42d/pg0_embedded-0.17.0-py3-none-manylinux_2_35_aarch64.whl", hash = "sha256:2229c79004c8c9232104e4677c91de3dfa226a72a28c0347324f00a062b696dc", size = 30144508, upload-time = "2026-11-17T10:28:25.137Z" },
-    { url = "https://files.pythonhosted.org/packages/e1/9f/0cabf1653cdb6dc0f904c3fe021ea8d7348780f2d85d77863d9005ad3b81/pg0_embedded-0.17.0-py3-none-manylinux_2_35_x86_64.whl", hash = "sha256:1aa031fe4700d3f1f36c8b04bd0e6bbc3f20709ccbd059b2b15ba651bbacbd10", size = 30757553, upload-time = "2026-11-17T10:28:27.761Z" },
-    { url = "https://files.pythonhosted.org/packages/6a/27/f199df57a0e5fbe9163cada199d1cc9e22cf829af411c2a9014ffe15ee48/pg0_embedded-0.17.0-py3-none-win_amd64.whl", hash = "sha256:6ab68646b59c74b2e32024865bf097e571b1a77bab9d2ee5705df2af52e59886", size = 55508925, upload-time = "2026-11-17T10:28:31.233Z" },
+    { url = "https://files.pythonhosted.org/packages/fc/c9/6127464c483d4a476d2948be82d600653677c5d9a792153e98b654aeea0b/pg0_embedded-0.18.1-py3-none-macosx_14_0_arm64.whl", hash = "sha256:d9a72fe77ea201fd2f25f47ee49bf9743ac28bd6c5c2632fb005fc9f08fc756b", size = 33368894, upload-time = "2026-11-26T13:12:30.073Z" },
+    { url = "https://files.pythonhosted.org/packages/59/a6/de6ea15b7ad17946d9a6125a645dae1404235974568d9e76a70fbe3eec96/pg0_embedded-0.18.1-py3-none-macosx_15_0_x86_64.whl", hash = "sha256:66b89dfe49bad5a4e757d45081be9e3e0ff1311b0eed91fd3d27ecd811858de5", size = 33996629, upload-time = "2026-11-26T13:12:33.113Z" },
+    { url = "https://files.pythonhosted.org/packages/8a/15/33bd816d89d186291b68a4097b8351a7d9c3ca23a2090254fa0a961d2f06/pg0_embedded-0.18.1-py3-none-manylinux_2_35_aarch64.whl", hash = "sha256:7ea8e70e868d79d52a5f0f8fac5149ec1ef95a334b5ad5d2c70d3260f4506d3e", size = 37064023, upload-time = "2026-11-26T13:12:36.931Z" },
+    { url = "https://files.pythonhosted.org/packages/18/c0/81c5e3dd0ba1c7fb29f47182cbe8b24edb4473efe58da6eaad9e7819194d/pg0_embedded-0.18.1-py3-none-manylinux_2_35_x86_64.whl", hash = "sha256:027fd841e47fccba2544c524a1acb3b1a204d50aa58986aec9154f1ad143e1d7", size = 37921974, upload-time = "2026-11-26T13:12:40.644Z" },
+    { url = "https://files.pythonhosted.org/packages/e6/65/b60adba106261c26130e0b099b3556a7753a04968783ab36bedb12ba785c/pg0_embedded-0.18.1-py3-none-win_amd64.whl", hash = "sha256:6904c02794313bfd7b82d6a4a0fecec3047b5df3c97e6417bcb10e2297720699", size = 52335002, upload-time = "2026-11-26T13:12:44.783Z" },
 ]
 
 [[package]]
@@ -4697,16 +4683,16 @@ wheels = [
 
 [[package]]
 name = "text2date"
-version = "0.1.2"
+version = "0.1.3"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "numpy" },
     { name = "threadpoolctl" },
     { name = "tzdata" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/a6/fd/f142fc7c42c8e4f72b20727118f36a9240065e6b7a518469d1deaeaf1090/text2date-0.1.2.tar.gz", hash = "sha256:aa391169239cb04f2e0f1cf8e1b0d773d20a89dccabfcd35e731997d81de8b61", size = 8998231, upload-time = "2026-11-27T16:51:43.572Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/53/fa/907d5ecaf03b87a3ca1644fd1e21af465e31a1f9f7abc92b38f747183323/text2date-0.1.3.tar.gz", hash = "sha256:7bd904abb922997b8972a26ff9e27b776b8eef3dad781b90d6526392b0e25abb", size = 8999101, upload-time = "2026-12-01T09:02:09.332Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/db/2e/017ba6689776d0d801f0e43805ee963979da2dbbe8963ce6f9c953d0c687/text2date-0.1.2-py3-none-any.whl", hash = "sha256:7e1c67f1ad937e312134f3440bc1a2f08262a3727df8e20b32063fb401ff1f90", size = 8998270, upload-time = "2026-11-27T16:51:41.738Z" },
+    { url = "https://files.pythonhosted.org/packages/37/e2/1f61f8c98f31418eb8ba62b2ef35d866caa82e5a7954843a0a4f17e0cb41/text2date-0.1.3-py3-none-any.whl", hash = "sha256:c6059b6847c58483a75a9a0212a20a81656b592262dc5cb039f1c80ab881d4b7", size = 8999153, upload-time = "2026-12-01T09:02:06.239Z" },
 ]
 
 [[package]]

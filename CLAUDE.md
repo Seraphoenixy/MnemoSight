@@ -86,8 +86,8 @@ uv run python -m benchmarks.obs.obs_benchmark
 
 ### Core Engine (hindsight-api-slim/hindsight_api/engine/)
 - `memory_engine.py`: Main orchestrator for retain/recall/reflect operations
-- `llm_wrapper.py`: LLM abstraction supporting OpenAI, Anthropic, Gemini, VertexAI, Groq, MiniMax, Ollama, LM Studio, LiteLLM, Claude Code, Cursor, Antigravity, GitHub Copilot, DeepSeek, Fireworks, Codex (openai-codex), xAI (xai-oauth), Llama.cpp, Nous, etc. (See `hindsight-docs/docs/developer/configuration.mdx` for full provider lists)
-- `embeddings.py`: Embedding generation. The default `local` provider uses managed llama.cpp; retained remote providers include TEI, OpenAI, OpenAI Codex OAuth, Cohere, Google, NVIDIA, ZeroEntropy and LiteLLM variants. The in-process ONNX and old sentence-transformers paths are removed.
+- `llm_wrapper.py`: generation via OpenAI Chat Completions, OpenAI Responses or Anthropic Messages. Managed llama.cpp uses Chat Completions.
+- `embeddings.py`: Embedding generation. The default `local` provider uses managed llama.cpp; retained remote providers include TEI, OpenAI, Cohere, Google, NVIDIA, ZeroEntropy and LiteLLM variants. The in-process ONNX and old sentence-transformers paths are removed.
 - `cross_encoder.py`: Reranking. The default `rrf` provider preserves fusion order; the retained `local` path uses managed llama.cpp, with TEI, Cohere, Google, NVIDIA, SiliconFlow, ZeroEntropy, Alibaba, LiteLLM and decision-model adapters. FlashRank, ONNX and Jina MLX rerankers are removed.
 - `query_analyzer.py`: Query intent analysis
 
@@ -435,7 +435,7 @@ Fields must be categorized as either **hierarchical** (can be overridden per-ten
 ## Environment Setup
 
 ### Recommended: One-Shot Bootstrap
-Run the dev environment setup script to install uv and Node, create `.env`, configure Git hooks, sync workspace dependencies, prime configured local models, and build the TypeScript SDK:
+Run the dev environment setup script to install uv and Node, create `.env`, sync workspace dependencies, prime configured local models, and build the TypeScript SDK:
 ```bash
 ./scripts/dev/setup.sh
 ```
@@ -458,12 +458,12 @@ Common server settings:
 - `HINDSIGHT_CP_DATAPLANE_API_URL`: Control Plane backend URL (default: `http://localhost:8888`)
 
 LLM settings:
-- `HINDSIGHT_API_LLM_PROVIDER`: openai, anthropic, gemini, deepseek, groq, minimax, ollama, lmstudio, fireworks, openai-codex, xai-oauth, etc. (See `hindsight-docs/docs/developer/configuration.mdx` for full provider lists)
+- `HINDSIGHT_API_LLM_PROVIDER`: `openai`, `openai-responses` or `anthropic`.
 - `HINDSIGHT_API_LLM_API_KEY`: API key for providers that require one
 - `HINDSIGHT_API_LLM_MODEL`: Model name (defaults are provider-specific)
 
 Optional:
-- `HINDSIGHT_API_EMBEDDINGS_PROVIDER`: `local` (default, managed llama.cpp) or a retained remote provider such as `tei`, `openai`, `openai-codex`, `cohere`, `google`, `zeroentropy` or `litellm`
+- `HINDSIGHT_API_EMBEDDINGS_PROVIDER`: `local` (default, managed llama.cpp) or a retained remote provider such as `tei`, `openai`, `cohere`, `google`, `zeroentropy` or `litellm`
 - `HINDSIGHT_API_RERANKER_PROVIDER`: `rrf` (default), `local` (managed llama.cpp), or a retained remote provider such as `tei`, `cohere`, `google`, `nvidia`, `siliconflow`, `zeroentropy` or `alibaba`
 - `HINDSIGHT_API_DATABASE_URL`: External PostgreSQL (uses embedded pg0 by default)
 - `HINDSIGHT_API_ENABLE_BANK_CONFIG_API`: Allow per-bank config *writes* (default: true; reads are always allowed)

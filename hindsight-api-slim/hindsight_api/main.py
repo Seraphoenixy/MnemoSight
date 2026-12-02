@@ -95,6 +95,7 @@ def _cleanup():
     global _memory
     if _memory is not None and _memory._pg0 is not None:
         try:
+            # Sync on purpose: by atexit time the thread pool refuses new work (#7031).
             _memory._pg0.stop_sync()
             print("\npg0 stopped.")
         except Exception as e:

@@ -4,7 +4,7 @@
 effort on Claude. Hindsight puts the strict response schema in that same object
 (``output_config.format``), and the SDKs merge ``extra_body`` one level deep only, so the
 operator's object used to replace Hindsight's and the schema never reached the model. Same
-for ``text`` / ``reasoning`` on the OpenAI Responses and Codex bodies. Each test checks the
+for ``text`` / ``reasoning`` on the OpenAI Responses body. Each test checks the
 body as it goes on the wire, after the SDK's own merge.
 """
 
@@ -19,10 +19,8 @@ from pydantic import BaseModel
 
 from hindsight_api.engine.llm_interface import merge_extra_body
 from hindsight_api.engine.providers.anthropic_llm import AnthropicLLM
-from hindsight_api.engine.providers.codex_llm import CodexLLM, _CodexStreamReply
 from hindsight_api.engine.providers.openai_responses_llm import OpenAIResponsesLLM
 from hindsight_api.engine.response_models import BatchRequest
-from tests.codex_stream_stub import stub_codex_stream
 
 
 class _Answer(BaseModel):
@@ -165,37 +163,3 @@ async def test_openai_responses_verbosity_keeps_the_schema_and_effort():
     assert wire["text"]["verbosity"] == "low"
     assert wire["text"]["format"]["type"] == "json_schema"
     assert wire["reasoning"] == {"effort": "high", "summary": "auto"}
-
-
-async def test_codex_verbosity_keeps_the_schema_and_effort():
-    with (
-        patch.object(CodexLLM, "_load_codex_auth", return_value=("token", "account")),
-        patch.object(CodexLLM, "_load_codex_refresh_token", return_value=None),
-    ):
-        llm = CodexLLM(
-            provider="openai-codex",
-            api_key="ignored",
-            base_url="https://chatgpt.com/backend-api",
-            model="gpt-5.6-luna",
-            reasoning_effort="low",
-            extra_body={"text": {"verbosity": "low"}, "reasoning": {"summary": "auto"}},
-        )
-    response = MagicMock(status_code=200)
-    response.raise_for_status.return_value = None
-
-    with (
-        stub_codex_stream(llm, response) as mock_stream,
-        patch.object(
-            llm,
-            "_parse_sse_stream",
-            new_callable=AsyncMock,
-            return_value=_CodexStreamReply(text='{"answer": "a"}', usage=None),
-        ),
-    ):
-        await llm.call([{"role": "user", "content": "q"}], response_format=_Answer, strict_schema=True, max_retries=0)
-
-    body = mock_stream.call_args.kwargs["json"]
-    assert body["text"]["verbosity"] == "low"
-    assert body["text"]["format"]["type"] == "json_schema"
-    assert body["reasoning"]["summary"] == "auto"
-    assert body["reasoning"]["effort"] == "low"

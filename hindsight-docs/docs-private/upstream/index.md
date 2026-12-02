@@ -6,12 +6,12 @@
 | --- | --- |
 | private 初始快照 | `ea5330491a69802747adb503b31e81906f381dd4` |
 | 对应上游基准 | `55dde528`；其完整文件树与初始快照相同 |
-| 最近评估边界 | `c828c7e41527d0c4916cac0ba2b56334fed4a79d` |
+| 最近评估边界 | `a4299d0d7db09393484aa72cdb1bf0b4a8d5daa7` |
 | 同步方式 | 筛选上游提交，按顺序移植保留目录的补丁 |
-| 最近批次 | [2026-11-29：Coding Agents、Wrapped 2026、text2date 与 API 增强](2026-11-29.md) |
-| 暂缓功能 | 无；HTTP MCP 初始化说明及知识库工具已补入 |
+| 最近批次 | [2026-12-02 生成协议收敛](2026-12-02-llm-protocols.md) |
+| 暂缓功能 | 无 |
 
-`private` 是独立初始提交，当前与上游无共同祖先。文件树一致确认了初始内容来源，但不会让 Git 自动建立祖先关系。因此不能直接用 `main..private` 的提交数判断落后范围，也不能把“已评估到某个 SHA”写成“已完整合并该 SHA”。
+旧 `private` 从独立快照开始，现有 MnemoSight `main` 延续独立维护。当前分支与上游无共同祖先。文件树一致确认了初始内容来源，但不会让 Git 自动建立祖先关系。上游提交范围以连续两次评估 SHA 为准。
 
 最近批次只移植了指定提交中的保留目录；已裁剪的系统测试、评测和文档站点资源没有恢复。未引入内容必须继续保留在暂缓或跳过清单中。
 
@@ -19,14 +19,14 @@ HTTP MCP 已按用户要求纳入保留范围（默认关闭），不再因独�
 
 ## 分支与远程约定
 
-- `main` 保持与上游一致，`private` 承载个人定制。
-- 本机无需创建或检出 `main`。目前 `origin` 指向个人仓库，`origin/main` 是评估上游输入的引用。
+- `origin/main` 跟踪 MnemoSight 的独立维护分支。
+- 上游地址为 `https://github.com/vectorize-io/hindsight.git`，显式获取其 `main` 至 `upstream/main`。
 - 远程跟踪引用会移动，完整 SHA 固定不变；每轮记录评估前后的 SHA，不能只记分支名或日期。
 
 ## 下一轮同步步骤
 
 1. 检查工作区、暂存区和现有同步记录，确认尚未提交的改动。
-2. 获取 `origin/main`，无需切换工作目录；如果 clone 只跟踪 private，显式获取 main 引用。
+2. 从 Hindsight 仓库获取上游 `main`。Git 传输受限时，用 GitHub Compare 和各提交的补丁固定评估范围。
 3. 从当前评估边界到最新引用列出新增提交，同时重新检查此前暂缓的功能。
 4. 按[裁剪边界](../maintenance/trimming.md)筛选，逐项决定引入、部分移植、暂缓或跳过，并写明原因。
 5. 按上游顺序移植；保留本地配置默认值、原生推理与 Magpie 生命周期，检查同一文件的前置依赖。
@@ -37,8 +37,8 @@ HTTP MCP 已按用户要求纳入保留范围（默认关闭），不再因独�
 
 ```bash
 git status --short
-git fetch --filter=blob:none origin refs/heads/main:refs/remotes/origin/main
-git log --reverse --oneline 46e2ab8157762a142e843495cf6a52a4120e9ca3..origin/main
+git fetch --no-tags https://github.com/vectorize-io/hindsight.git refs/heads/main:refs/remotes/upstream/main
+git log --reverse --oneline a4299d0d7db09393484aa72cdb1bf0b4a8d5daa7..upstream/main
 git show <待评估提交>
 ```
 

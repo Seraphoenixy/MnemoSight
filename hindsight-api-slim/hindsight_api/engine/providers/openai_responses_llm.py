@@ -18,9 +18,8 @@ reasoning and function tools coexist. This provider issues requests against
 and reads the reply message (``_reply_text``). No request carries tools: reflect's tool calls
 are replies to a response schema (see ``tools_via_schema``).
 
-It is OpenAI-only (unlike the multi-vendor ``OpenAICompatibleLLM``, it carries no
-groq/ollama/deepseek special-casing) and stands alone on ``LLMInterface`` so the
-"always Responses, never completions" guarantee is structural.
+It stands alone on ``LLMInterface`` so the "always Responses, never Chat
+Completions" guarantee is structural.
 
 The conversation is replayed statelessly on every turn (``store=False``, no
 ``previous_response_id``); the model re-derives reasoning each turn rather than
@@ -36,8 +35,7 @@ from contextlib import AbstractAsyncContextManager, nullcontext
 from typing import Any, Callable
 from urllib.parse import parse_qs, urlparse, urlunparse
 
-import openai
-from openai import APIConnectionError, APIStatusError, AsyncOpenAI
+from openai import APIConnectionError, APIStatusError, AsyncOpenAI, Timeout
 
 from hindsight_api.config import get_config
 from hindsight_api.engine.bank_attribution import apply_bank_attribution
@@ -85,9 +83,10 @@ def _reply_message_index(phases: list[str | None]) -> int:
     """Which of a response's assistant messages (at least one) is the reply, given each
     one's ``phase``.
 
-    Codex-family models stream a ``commentary`` preamble before the ``final_answer``
-    message (#6347). Under a strict schema both are JSON, so joining them, as the SDK's
-    ``output_text`` does, is not a reply. Without phase labels the last message answers.
+    Some Responses-compatible models stream a ``commentary`` preamble before the
+    ``final_answer`` message (#6347). Under a strict schema both are JSON, so joining
+    them, as the SDK's ``output_text`` does, is not a reply. Without phase labels the
+    last message answers.
     """
     finals = [i for i, phase in enumerate(phases) if phase == "final_answer"]
     return finals[-1] if finals else len(phases) - 1
@@ -159,7 +158,7 @@ def _inject_schema_into_input(input_items: list[dict[str, Any]], schema: dict[st
     """
     schema_msg = (
         f"\n\nYou must respond with valid JSON matching this schema:\n"
-        f"{json.dumps(schema, indent=2, ensure_ascii=False)}"
+        f"{json.dumps(schema, separators=(',', ':'), ensure_ascii=False)}"
     )
     items = [dict(item) for item in input_items]
     for item in items:
@@ -237,8 +236,9 @@ class OpenAIResponsesLLM(LLMInterface):
             else:
                 client_kwargs["base_url"] = self.base_url
         if self.timeout:
-            # Per-phase so the connect leg is capped independently (issue #3881).
-            client_kwargs["timeout"] = build_sdk_timeout(self.timeout, openai.Timeout)
+            # Per-phase so the connect leg is capped independently (issue #3881), built with
+            # openai's own Timeout so it works on openai 3.x (httpx2) and 2.x (httpx) (#7065).
+            client_kwargs["timeout"] = build_sdk_timeout(self.timeout, Timeout)
 
         self._client = AsyncOpenAI(**client_kwargs)
         logger.info(
@@ -378,8 +378,8 @@ class OpenAIResponsesLLM(LLMInterface):
     async def _create_response(self, params: dict[str, Any]) -> Any:
         """Send one Responses request with streaming and return the final response object.
 
-        The hook subclasses override to change transport (``chatgpt`` streams
-        and swaps the bearer token per call); everything around it stays shared.
+        A provider hook can override the transport while everything around it
+        stays shared.
         """
         idle_timeout = float(self.timeout) if self.timeout else None
         create_coro = self._client.responses.create(**{**params, "stream": True})

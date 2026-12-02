@@ -22,7 +22,6 @@ from hindsight_api.engine.providers.openai_compatible_llm import (
     _rate_limit_retry_at,
 )
 from hindsight_api.worker.stage import StageHolder, bind_holder, set_stage
-from tests.ollama_stub import OllamaStub, chat_body, ollama_stub
 
 # These tests assert the default json_object behaviour, not a job's JSON-mode override.
 pytestmark = pytest.mark.usefixtures("default_json_mode")
@@ -140,9 +139,9 @@ async def test_json_object_call_strips_gemma_thought_tags_before_parsing():
 @pytest.mark.parametrize("model", ["qwen/qwen3.6-35b-a3b", "openai/gpt-oss-120b"])
 async def test_openrouter_verification_uses_larger_reasoning_safe_budget(model: str):
     llm = OpenAICompatibleLLM(
-        provider="openrouter",
+        provider="openai",
         api_key="test-key",
-        base_url="",
+        base_url="https://openrouter.ai/api/v1",
         model=model,
     )
     create = AsyncMock(return_value=_response(content="ok"))
@@ -223,18 +222,6 @@ async def test_missing_choices_are_retryable_provider_response_errors():
     assert result.ok is True
     assert create.await_count == 2
     sleep_mock.assert_awaited_once()
-
-
-def _ollama_llm(stub: OllamaStub, *, num_ctx: int | None = None) -> OpenAICompatibleLLM:
-    llm = OpenAICompatibleLLM(
-        provider="ollama",
-        api_key="",
-        base_url=stub.openai_base_url,
-        model="qwen3",
-        ollama_num_ctx=num_ctx,
-    )
-    stub.clients.append(llm)
-    return llm
 
 
 @pytest.mark.asyncio
@@ -326,101 +313,14 @@ async def test_a_changed_response_still_earns_a_fresh_generation():
     assert create.await_count == 3
 
 
-@pytest.mark.asyncio
-async def test_ollama_native_repairs_malformed_json_instead_of_dropping_it():
-    """The native /api/chat path parses the same way and had the same gap (#3683).
-
-    ``done_reason="stop"`` is what real Ollama sends on a completed generation,
-    and repair is gated on it.
-    """
-    async with ollama_stub(chat_body('{"ok": true,}', done_reason="stop")) as stub:
-        with patch("hindsight_api.engine.providers.openai_compatible_llm.get_metrics_collector"):
-            llm = _ollama_llm(stub)
-            result = (
-                await llm.call(
-                    messages=[{"role": "user", "content": "Return whether this worked."}],
-                    response_format=SimpleJsonResponse,
-                    max_retries=1,
-                    initial_backoff=0,
-                )
-            ).content
-
-    assert result.ok is True
 
 
-@pytest.mark.asyncio
-async def test_ollama_native_reports_a_truncated_body_rather_than_repairing_it():
-    """The native path carries the same risk under the done_reason key."""
-    async with ollama_stub(chat_body('{"facts": ["alpha", "beta", "gam', done_reason="length")) as stub:
-        with patch("hindsight_api.engine.providers.openai_compatible_llm.get_metrics_collector"):
-            llm = _ollama_llm(stub)
-            with pytest.raises(OutputTooLongError):
-                await llm.call(
-                    messages=[{"role": "user", "content": "List the facts."}],
-                    response_format=FactListResponse,
-                    max_retries=1,
-                    initial_backoff=0,
-                )
 
 
-@pytest.mark.asyncio
-async def test_ollama_native_reports_a_truncated_body_that_still_parses():
-    """The native path has the same quiet case under done_reason."""
-    async with ollama_stub(chat_body('{"facts": ["alpha", "beta"]}', done_reason="length")) as stub:
-        with patch("hindsight_api.engine.providers.openai_compatible_llm.get_metrics_collector"):
-            llm = _ollama_llm(stub)
-            with pytest.raises(OutputTooLongError):
-                await llm.call(
-                    messages=[{"role": "user", "content": "List the facts."}],
-                    response_format=FactListResponse,
-                    max_retries=3,
-                    initial_backoff=0,
-                )
-
-    assert len(stub.requests) == 1
 
 
-@pytest.mark.asyncio
-async def test_ollama_native_reports_a_capped_free_form_answer():
-    """A cap on a free-form native call fails rather than returning the cut text.
-
-    The guard sits ahead of the free-form/structured split, matching what the
-    OpenAI-compatible path has done for every scope since #3827: a truncated
-    reflect synthesis or mental-model page is a failure, not a short success.
-    """
-    # Free-form calls only take the native path once num_ctx is configured.
-    async with ollama_stub(chat_body("The three causes are, first,", done_reason="length")) as stub:
-        with patch("hindsight_api.engine.providers.openai_compatible_llm.get_metrics_collector"):
-            llm = _ollama_llm(stub, num_ctx=8192)
-            with pytest.raises(OutputTooLongError):
-                await llm.call(
-                    messages=[{"role": "user", "content": "Explain the causes."}],
-                    max_retries=3,
-                    initial_backoff=0,
-                )
-
-    assert len(stub.requests) == 1
 
 
-@pytest.mark.asyncio
-async def test_ollama_native_does_not_retry_a_capped_empty_free_form_answer():
-    """A cap reached before the first visible token must not be re-sent (#3811).
-
-    Empty content on the free-form branch raises a *retryable*
-    ProviderResponseError, so without the guard ahead of it the identical request
-    goes back out against the identical limit.
-    """
-    async with ollama_stub(chat_body("", done_reason="length")) as stub:
-        with patch("hindsight_api.engine.providers.openai_compatible_llm.get_metrics_collector"):
-            llm = _ollama_llm(stub, num_ctx=8192)
-            with pytest.raises(OutputTooLongError):
-                await llm.call(
-                    messages=[{"role": "user", "content": "Explain the causes."}],
-                    max_retries=3,
-                    initial_backoff=0,
-                )
-
-    assert len(stub.requests) == 1
 
 
 @pytest.mark.asyncio
@@ -524,49 +424,8 @@ async def test_an_unknown_finish_reason_does_not_earn_a_repair():
             )
 
 
-@pytest.mark.asyncio
-async def test_ollama_does_not_repair_a_truncated_list_without_done_reason():
-    """The native path is gated the same way."""
-    async with ollama_stub(chat_body('{"facts": ["alpha", "beta", "gam')) as stub:
-        with patch("hindsight_api.engine.providers.openai_compatible_llm.get_metrics_collector"):
-            llm = _ollama_llm(stub)
-            with pytest.raises(json.JSONDecodeError):
-                await llm.call(
-                    messages=[{"role": "user", "content": "List the facts."}],
-                    response_format=FactListResponse,
-                    max_retries=0,
-                    initial_backoff=0,
-                )
 
 
-@pytest.mark.asyncio
-async def test_ollama_records_usage_for_a_capped_response_before_raising():
-    """A capped call still cost tokens, and those are the expensive calls.
-
-    The done_reason guard raises before the usage extraction further down, so
-    without stashing here the most expensive responses would be the ones missing
-    from accounting.
-    """
-    body = chat_body('{"facts": ["alpha", "beta", "gam', done_reason="length", prompt_eval_count=1234, eval_count=567)
-
-    token = set_response_usage(None)
-    try:
-        async with ollama_stub(body) as stub:
-            with patch("hindsight_api.engine.providers.openai_compatible_llm.get_metrics_collector"):
-                llm = _ollama_llm(stub)
-                with pytest.raises(OutputTooLongError):
-                    await llm.call(
-                        messages=[{"role": "user", "content": "List the facts."}],
-                        response_format=FactListResponse,
-                        max_retries=0,
-                        initial_backoff=0,
-                    )
-        usage = current_response_usage()
-        assert usage is not None
-        assert usage.input_tokens == 1234
-        assert usage.output_tokens == 567
-    finally:
-        reset_response_usage(token)
 
 
 @pytest.mark.parametrize(

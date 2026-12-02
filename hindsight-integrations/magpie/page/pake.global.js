@@ -7,23 +7,22 @@
   var GROUP_BYTES = 384;
   var GENERATOR = 5n;
   var MODULUS = BigInt(
-    "0x" +
-      [
-        "FFFFFFFFFFFFFFFFC90FDAA22168C234C4C6628B80DC1CD129024E08",
-        "8A67CC74020BBEA63B139B22514A08798E3404DDEF9519B3CD3A431B",
-        "302B0A6DF25F14374FE1356D6D51C245E485B576625E7EC6F44C42E9",
-        "A637ED6B0BFF5CB6F406B7EDEE386BFB5A899FA5AE9F24117C4B1FE6",
-        "49286651ECE45B3DC2007CB8A163BF0598DA48361C55D39A69163FA8",
-        "FD24CF5F83655D23DCA3AD961C62F356208552BB9ED529077096966D",
-        "670C354E4ABC9804F1746C08CA18217C32905E462E36CE3BE39E772C",
-        "180E86039B2783A2EC07A28FB5C55DF06F4C52C9DE2BCBF695581718",
-        "3995497CEA956AE515D2261898FA051015728E5A8AAAC42DAD33170D",
-        "04507A33A85521ABDF1CBA64ECFB850458DBEF0A8AEA71575D060C7D",
-        "B3970F85A6E1E4C7ABF5AE8CDB0933D71E8C94E04A25619DCEE3D226",
-        "1AD2EE6BF12FFA06D98A0864D87602733EC86A64521F2B18177B200C",
-        "BBE117577A615D6C770988C0BAD946E208E24FA074E5AB3143DB5BFC",
-        "E0FD108E4B82D120A93AD2CAFFFFFFFFFFFFFFFF",
-      ].join("")
+    "0x" + [
+      "FFFFFFFFFFFFFFFFC90FDAA22168C234C4C6628B80DC1CD129024E08",
+      "8A67CC74020BBEA63B139B22514A08798E3404DDEF9519B3CD3A431B",
+      "302B0A6DF25F14374FE1356D6D51C245E485B576625E7EC6F44C42E9",
+      "A637ED6B0BFF5CB6F406B7EDEE386BFB5A899FA5AE9F24117C4B1FE6",
+      "49286651ECE45B3DC2007CB8A163BF0598DA48361C55D39A69163FA8",
+      "FD24CF5F83655D23DCA3AD961C62F356208552BB9ED529077096966D",
+      "670C354E4ABC9804F1746C08CA18217C32905E462E36CE3BE39E772C",
+      "180E86039B2783A2EC07A28FB5C55DF06F4C52C9DE2BCBF695581718",
+      "3995497CEA956AE515D2261898FA051015728E5A8AAAC42DAD33170D",
+      "04507A33A85521ABDF1CBA64ECFB850458DBEF0A8AEA71575D060C7D",
+      "B3970F85A6E1E4C7ABF5AE8CDB0933D71E8C94E04A25619DCEE3D226",
+      "1AD2EE6BF12FFA06D98A0864D87602733EC86A64521F2B18177B200C",
+      "BBE117577A615D6C770988C0BAD946E208E24FA074E5AB3143DB5BFC",
+      "E0FD108E4B82D120A93AD2CAFFFFFFFFFFFFFFFF"
+    ].join("")
   );
   function concatBytes(...parts) {
     const total = parts.reduce((acc, p) => acc + p.length, 0);
@@ -43,7 +42,7 @@
   function bytesToBigInt(bytes) {
     let result = 0n;
     for (const b of bytes) {
-      result = (result << 8n) | BigInt(b);
+      result = result << 8n | BigInt(b);
     }
     return result;
   }
@@ -66,12 +65,12 @@
   }
   function modPow(base, exp, mod) {
     let result = 1n;
-    let b = ((base % mod) + mod) % mod;
+    let b = (base % mod + mod) % mod;
     let e = exp;
     while (e > 0n) {
-      if (e & 1n) result = (result * b) % mod;
+      if (e & 1n) result = result * b % mod;
       e >>= 1n;
-      b = (b * b) % mod;
+      b = b * b % mod;
     }
     return result;
   }
@@ -99,11 +98,20 @@
   }
   async function derivePrivateKey(password, accessSalt, srpSalt) {
     const pwBytes = concatBytes(new TextEncoder().encode(password), CONTEXT);
-    const keyMaterial = await crypto.subtle.importKey("raw", pwBytes, "PBKDF2", false, [
-      "deriveBits",
-    ]);
+    const keyMaterial = await crypto.subtle.importKey(
+      "raw",
+      pwBytes,
+      "PBKDF2",
+      false,
+      ["deriveBits"]
+    );
     const bits = await crypto.subtle.deriveBits(
-      { name: "PBKDF2", salt: accessSalt, iterations: ITERATIONS, hash: "SHA-256" },
+      {
+        name: "PBKDF2",
+        salt: accessSalt,
+        iterations: ITERATIONS,
+        hash: "SHA-256"
+      },
       keyMaterial,
       256
     );
@@ -133,13 +141,11 @@
         }
         const nBytes = bigIntToMinimalBytes(MODULUS);
         const gBytes = bigIntToMinimalBytes(GENERATOR);
-        const kInt = bytesToBigInt(
-          await sha256(nBytes, bigIntToFixedBytes(GENERATOR, GROUP_BYTES))
-        );
+        const kInt = bytesToBigInt(await sha256(nBytes, bigIntToFixedBytes(GENERATOR, GROUP_BYTES)));
         const uInt = bytesToBigInt(await sha256(aPadded, bPadded));
         if (uInt === 0n) throw new Error("Invalid SRP challenge");
         const vInt = modPow(GENERATOR, x, MODULUS);
-        const base = (((bPublic - ((kInt * vInt) % MODULUS)) % MODULUS) + MODULUS) % MODULUS;
+        const base = ((bPublic - kInt * vInt % MODULUS) % MODULUS + MODULUS) % MODULUS;
         if (base === 0n || base === 1n || base === MODULUS - 1n)
           throw new Error("Invalid SRP challenge");
         const shared = modPow(base, aSecret + uInt * x, MODULUS);
@@ -150,14 +156,7 @@
         for (let i = 0; i < nHash.length; i++) groupHash[i] = nHash[i] ^ gHash[i];
         const aMinimal = bigIntToMinimalBytes(aPublic);
         const bMinimal = bigIntToMinimalBytes(bPublic);
-        const m1 = await sha256(
-          groupHash,
-          await sha256(USERNAME),
-          srpSalt,
-          aMinimal,
-          bMinimal,
-          key
-        );
+        const m1 = await sha256(groupHash, await sha256(USERNAME), srpSalt, aMinimal, bMinimal, key);
         const expectedM2 = await sha256(aMinimal, stripLeadingZeros(m1), key);
         return {
           clientProof: toBase64(m1),
@@ -168,9 +167,9 @@
             padded.set(actual, 32 - actual.length);
             if (!constantTimeEqual(expectedM2, padded))
               throw new Error("Server failed SRP proof verification");
-          },
+          }
         };
-      },
+      }
     };
   }
 
@@ -180,8 +179,9 @@
   var status = document.getElementById("agentAuthStatus");
   var button = document.getElementById("agentAuth");
   function requestId() {
-    const suffix = Array.from(crypto.getRandomValues(new Uint8Array(8)), (value) =>
-      (value % 36).toString(36)
+    const suffix = Array.from(
+      crypto.getRandomValues(new Uint8Array(8)),
+      (value) => (value % 36).toString(36)
     ).join("");
     return `${Date.now()}-${suffix}`;
   }
@@ -190,7 +190,7 @@
     const options = await window.magpie.options.get();
     await window.magpie.options.set({
       ...options,
-      processRequest: { id, action, ...fields },
+      processRequest: { id, action, ...fields }
     });
     const deadline = Date.now() + 3e4;
     while (Date.now() < deadline) {
@@ -219,12 +219,7 @@
       status.textContent = "\u6B63\u5728\u9A8C\u8BC1\u7BA1\u7406\u5BC6\u7801\u2026";
       const start = await submit("pake-start", { clientPublic: client.clientPublic });
       const challenge = start.pake;
-      if (
-        !challenge?.access_salt ||
-        !challenge.srp_salt ||
-        !challenge.challenge_id ||
-        !challenge.server_public
-      ) {
+      if (!challenge?.access_salt || !challenge.srp_salt || !challenge.challenge_id || !challenge.server_public) {
         throw new Error("\u8BA4\u8BC1\u670D\u52A1\u8FD4\u56DE\u4E86\u65E0\u6548\u6311\u6218");
       }
       const proof = await client.prove(
@@ -234,15 +229,13 @@
       );
       const verified = await submit("pake-verify", {
         challengeId: challenge.challenge_id,
-        clientProof: proof.clientProof,
+        clientProof: proof.clientProof
       });
-      if (!verified.pake?.server_proof)
-        throw new Error("\u8BA4\u8BC1\u670D\u52A1\u672A\u63D0\u4F9B\u670D\u52A1\u7AEF\u8BC1\u660E");
+      if (!verified.pake?.server_proof) throw new Error("\u8BA4\u8BC1\u670D\u52A1\u672A\u63D0\u4F9B\u670D\u52A1\u7AEF\u8BC1\u660E");
       proof.verifyServerProof(verified.pake.server_proof);
       status.textContent = "\u6B63\u5728\u4FDD\u5B58 Coding Agent \u51ED\u8BC1\u2026";
       await submit("pake-finalize", { verifyRequestId: verified.id });
-      status.textContent =
-        "Coding Agent \u5DF2\u914D\u7F6E\uFF0C\u53EF\u4EE5\u901A\u8FC7 MCP \u8BBF\u95EE\u8BB0\u5FC6\u670D\u52A1\u3002";
+      status.textContent = "Coding Agent \u5DF2\u914D\u7F6E\uFF0C\u53EF\u4EE5\u901A\u8FC7 MCP \u8BBF\u95EE\u8BB0\u5FC6\u670D\u52A1\u3002";
     } catch (error) {
       status.textContent = error instanceof Error ? error.message : "PAKE \u767B\u5F55\u5931\u8D25";
     } finally {

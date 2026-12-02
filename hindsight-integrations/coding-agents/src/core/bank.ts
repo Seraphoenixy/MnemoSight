@@ -394,6 +394,7 @@ export function bankProjectName(
   directory: string,
   sessionRoot?: string
 ): string | undefined {
+  if (config.bankMode === "shared") return undefined;
   if (mappedBank(config, directory, sessionRoot)) return undefined;
 
   const dynamic = config.dynamicBankId ?? !config.bankId;

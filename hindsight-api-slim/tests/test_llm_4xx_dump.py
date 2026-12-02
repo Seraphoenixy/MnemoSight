@@ -102,18 +102,18 @@ def test_dump_handles_anthropic_block_list_content(monkeypatch, caplog):
     assert "block text" in caplog.text
 
 
-# ── gemini shape: Pydantic config + separate contents ──────────────────────────
+# ── Pydantic config + separate messages ────────────────────────────────────────
 
 
 def test_dump_pydantic_config_with_separate_contents(monkeypatch, caplog):
     _enable(monkeypatch, "yes")
     config = SimpleNamespace(model_dump_json=lambda **_: '{"response_schema": {"maxItems": 0}}')
-    contents = [SimpleNamespace(role="user", parts=[SimpleNamespace(text="gemini hi")])]
+    contents = [SimpleNamespace(role="user", parts=[SimpleNamespace(text="structured hi")])]
     with caplog.at_level(logging.ERROR):
-        _dump(provider="gemini", err=SimpleNamespace(code=400), request=config, messages=contents)
+        _dump(provider="openai", err=SimpleNamespace(code=400), request=config, messages=contents)
     assert "[LLM_4XX_DUMP]" in caplog.text
     assert "maxItems" in caplog.text  # serialized config
-    assert "gemini hi" in caplog.text  # content preview
+    assert "structured hi" in caplog.text  # content preview
 
 
 # ── force: always-on structural profile for deterministic rejections ───────────

@@ -22,7 +22,7 @@ from hindsight_api.engine.retain.fact_extraction import RetainContent, extract_f
 
 
 def _provider(name: str) -> LLMProvider:
-    """A real provider: ``mock`` has no batch API, ``openai``/``groq`` do."""
+    """A real provider: ``mock`` has no batch API and native OpenAI does."""
     return LLMProvider(
         provider=name,
         api_key="sk-test",
@@ -61,10 +61,10 @@ async def test_startup_allows_batch_enabled_when_only_a_secondary_supports_it() 
 
 async def test_startup_rejects_batch_enabled_when_no_chain_member_supports_it() -> None:
     with pytest.raises(RuntimeError, match="no member of the retain LLM chain") as excinfo:
-        await validate_retain_batch_support(_chain("mock", "ollama"), _config(batch_enabled=True))
+        await validate_retain_batch_support(_chain("mock", "openai-responses"), _config(batch_enabled=True))
     # The operator has to know which members were considered, not just the primary.
     assert "'mock'" in str(excinfo.value)
-    assert "'ollama'" in str(excinfo.value)
+    assert "'openai-responses'" in str(excinfo.value)
 
 
 async def test_runtime_raises_if_batch_unsupported() -> None:

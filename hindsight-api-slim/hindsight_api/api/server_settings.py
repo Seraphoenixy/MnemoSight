@@ -191,11 +191,11 @@ def _current_settings_payload(env_path: Path) -> dict[str, Any]:
         if not values.get(key):
             values[key] = fallback
 
-    from ..provider_auth import requires_api_key
+    from ..provider_auth import LLM_PROTOCOLS, requires_api_key
 
     llm_provider = values.get("HINDSIGHT_API_LLM_PROVIDER", cfg.llm_provider)
     llm_model = values.get("HINDSIGHT_API_LLM_MODEL", cfg.llm_model)
-    llm_requires_key = requires_api_key(llm_provider)
+    llm_requires_key = requires_api_key(llm_provider, values.get("HINDSIGHT_API_LLM_BASE_URL") or cfg.llm_base_url)
     llm_key_set = bool(secrets_set.get("HINDSIGHT_API_LLM_API_KEY"))
 
     return {
@@ -211,9 +211,9 @@ def _current_settings_payload(env_path: Path) -> dict[str, Any]:
             "api_key_set": llm_key_set,
             "configured": (not llm_requires_key) or llm_key_set,
         },
-        "llm_providers": list(PROVIDER_DEFAULT_MODELS.keys()),
-        "provider_default_models": PROVIDER_DEFAULT_MODELS,
-        "embeddings_providers": ["local", "openai", "openai-codex", "tei", "cohere", "google", "nvidia", "litellm"],
+        "llm_providers": list(LLM_PROTOCOLS),
+        "provider_default_models": {protocol: PROVIDER_DEFAULT_MODELS[protocol] for protocol in LLM_PROTOCOLS},
+        "embeddings_providers": ["local", "openai", "tei", "cohere", "google", "nvidia", "litellm"],
         "reranker_providers": [
             "rrf",
             "local",

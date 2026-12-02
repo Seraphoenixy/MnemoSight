@@ -41,6 +41,7 @@ from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
 from ..config import LLM_STRATEGY_FAILOVER, LLM_STRATEGY_METADATA, LLMStrategyConfig
+from .llm_interface import ProviderRateLimitResetError
 from .llm_wrapper import LLMProvider, OutputTooLongError
 
 if TYPE_CHECKING:
@@ -196,7 +197,7 @@ class MultiLLMProvider:
     async def _dispatch(
         self, method_name: str, accept_reply: Callable[[Any], bool] | None = None, **kwargs: Any
     ) -> Any:
-        last_exc: BaseException | None = None
+        failures: list[BaseException] = []
         rejected: Any = None
         order = self._member_order()
         for position, idx in enumerate(order):
@@ -224,7 +225,7 @@ class MultiLLMProvider:
             except BaseException as e:  # noqa: BLE001 - re-raised unless it should fail over
                 if not _should_failover(e):
                     raise
-                last_exc = e
+                failures.append(e)
                 remaining = len(order) - position - 1
                 cooldown = self._cool_down(idx)
                 logger.warning(
@@ -246,8 +247,15 @@ class MultiLLMProvider:
         # own handling of an unusable reply applies, as it would without a chain.
         if rejected is not None:
             return rejected
-        assert last_exc is not None  # the loop ran at least once
-        raise last_exc
+        assert failures  # the loop ran at least once
+        # A member that failed without a reset time may work on the next plain retry, so
+        # its error wins. When every member is rate-limited until a known time, raise the
+        # earliest reset: the caller parks the operation until then, and one member is
+        # usable again at that point. Try order must not decide how long we wait.
+        resets = [e for e in failures if isinstance(e, ProviderRateLimitResetError)]
+        if len(resets) < len(failures):
+            raise next(e for e in reversed(failures) if not isinstance(e, ProviderRateLimitResetError))
+        raise min(resets, key=lambda e: e.retry_at)
 
     async def call(
         self, messages: list[dict[str, Any]], accept_reply: Callable[[Any], bool] | None = None, **kwargs: Any
@@ -262,7 +270,17 @@ class MultiLLMProvider:
         tools: list[dict[str, Any]],
         **kwargs: Any,
     ) -> "LLMToolCallResult":
-        return await self._dispatch("call_with_tools", messages=messages, tools=tools, **kwargs)
+        # A 200 with neither a tool call nor text gives the caller nothing to act on
+        # (some OpenAI-compatible gateways do this, #6936): try the next member, as for any
+        # unusable reply. Text alone is kept: the caller may answer from it, or read a
+        # call the model wrote out as text (#6520).
+        return await self._dispatch(
+            "call_with_tools",
+            accept_reply=lambda result: bool(result.tool_calls or (result.content or "").strip()),
+            messages=messages,
+            tools=tools,
+            **kwargs,
+        )
 
     # ── lifecycle ────────────────────────────────────────────────────────────────
 
@@ -310,7 +328,7 @@ class MultiLLMProvider:
 
         The single-provider path delegates to the primary, but in a multi-LLM
         chain batch capacity may live on a secondary member (e.g. an ``openai`` /
-        ``groq`` fallback behind a non-batch primary). Mirroring the failover
+        non-batch fallback behind a batch primary). Mirroring the failover
         semantics, the batch path can proceed as long as one member can serve it.
         """
         return (await self.batch_provider_impl()) is not None
@@ -351,13 +369,13 @@ class MultiLLMProvider:
         metadata: dict[str, Any] | None = None,
     ) -> "ConfiguredLLMProvider":
         """Mirror ``LLMProvider.with_config`` so the strategy runs inside the
-        per-operation configured wrapper (gemini-safety + trace contextvars wrap
+        per-operation configured wrapper (trace context wraps
         every member call)."""
         from .llm_trace import operation_trace_context
         from .llm_wrapper import ConfiguredLLMProvider
 
         trace_ctx = operation_trace_context(bank_id, operation, metadata)
-        return ConfiguredLLMProvider(self, config.llm_gemini_safety_settings, trace_ctx)
+        return ConfiguredLLMProvider(self, trace_ctx)
 
     # ── attribute passthrough ────────────────────────────────────────────────────
 

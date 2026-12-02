@@ -603,7 +603,7 @@ class MCPMiddleware:
         body = json.dumps({"error": message}).encode()
         headers = [(b"content-type", b"application/json")]
         for key, value in (extra_headers or {}).items():
-            headers.append((key.encode(), value.encode()))
+            headers.append((key.lower().encode(), value.encode()))
         await send(
             {
                 "type": "http.response.start",

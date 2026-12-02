@@ -37,7 +37,7 @@ BESPOKE = {
 
 
 def _tree():
-    return ast.parse(MCP_TOOLS.read_text())
+    return ast.parse(MCP_TOOLS.read_text(encoding="utf-8"))
 
 
 def _tool_pairs():

@@ -210,13 +210,16 @@ async def _create_page(
     *,
     based_on: dict[str, list[dict[str, Any]]],
     content: str = _PAGE_CONTENT,
+    name: str = "Conventions",
+    tags: list[str] | None = None,
 ) -> str:
     """A delta-mode page with a stored grounding, as a real refresh would leave it."""
     model = await memory.create_mental_model(
         bank_id=bank_id,
-        name="Conventions",
+        name=name,
         source_query="What are the project's conventions?",
         content=content,
+        tags=tags,
         request_context=request_context,
         trigger={"mode": "delta", "refresh_after_consolidation": True},
     )
@@ -534,6 +537,65 @@ async def test_sweep_schedules_on_a_bank_without_observations_despite_pending_fa
     with patch.object(memory, "submit_async_refresh_mental_model", new=submit):
         assert await memory._submit_refreshes_for_retracted_grounding(bank_id, request_context=request_context) == 1
     submit.assert_awaited_once()
+    await memory.delete_bank(bank_id, request_context=request_context)
+
+
+@pytest.mark.asyncio
+# Retracts the grounding with a raw DELETE FROM memory_units, as the sibling sweep tests do.
+@pytest.mark.memory_backend_incompatible
+async def test_consolidation_hook_refreshes_a_tagged_page_whose_grounding_is_gone(
+    memory: MemoryEngine, request_context: RequestContext
+):
+    """#6895: a delete while consolidation is pending leaves the retraction to the completion hook.
+
+    That run consolidated an untagged memory, so its tag prefilter skips a page tagged
+    ``person:ananya``. The page still has to be refreshed when a memory it cites is gone —
+    and a tagged page whose grounding is intact must not be (no refresh, no LLM call).
+    """
+    from hindsight_api.engine.consolidation.consolidator import _trigger_mental_model_refreshes
+
+    bank_id = f"test-retract-hook-{uuid.uuid4().hex[:8]}"
+    await _ensure_bank(memory, bank_id, request_context)
+    pool = await memory._get_pool()
+    async with pool.acquire() as conn:
+        gone = await _insert_memory(memory, conn, bank_id, "Ananya's phone is +91 90000 11111.")
+        kept = await _insert_memory(memory, conn, bank_id, "Ananya lives in Pune.")
+        retracted_page = await _create_page(
+            memory,
+            conn,
+            bank_id,
+            request_context,
+            based_on={"world": [_fact(str(gone), "phone")]},
+            name="Ananya's phone",
+            tags=["person:ananya"],
+        )
+        intact_page = await _create_page(
+            memory,
+            conn,
+            bank_id,
+            request_context,
+            based_on={"world": [_fact(str(kept), "city")]},
+            name="Ananya's city",
+            tags=["person:ananya"],
+        )
+        # Raw delete, not the delete API: that API runs its own sweep, and this test asks
+        # what the consolidation hook alone schedules.
+        await conn.execute(
+            f"DELETE FROM {fq_store_table('memory_units')} WHERE bank_id = $1 AND id = $2", bank_id, gone
+        )
+
+    submit = AsyncMock(return_value={"operation_id": "op-1"})
+    with patch.object(memory, "submit_async_refresh_mental_model", new=submit):
+        # The pending consolidation was of an untagged memory: no consolidated tags.
+        assert (
+            await _trigger_mental_model_refreshes(
+                memory_engine=memory, bank_id=bank_id, request_context=request_context, consolidated_tags=None
+            )
+            == 1
+        )
+    # Only the page that lost a memory: the intact one costs a SQL read and no refresh.
+    assert intact_page not in [c.kwargs["mental_model_id"] for c in submit.await_args_list]
+    assert [c.kwargs["mental_model_id"] for c in submit.await_args_list] == [retracted_page]
     await memory.delete_bank(bank_id, request_context=request_context)
 
 
@@ -1369,13 +1431,6 @@ def retraction_llm():
         api_key=config.llm_api_key or _GEMINI_API_KEY or _OPENAI_API_KEY or "",
         base_url=config.llm_base_url or "",
         model=config.llm_model,
-        # Vertex AI authenticates by project + service account, not an api_key, so a
-        # config built from provider/key/model alone raises before any call. The gap
-        # was invisible while this test was skipped everywhere; CI runs the evals
-        # under `provider=vertexai`, which is exactly the case it did not cover.
-        vertexai_project_id=config.llm_vertexai_project_id,
-        vertexai_region=config.llm_vertexai_region,
-        vertexai_service_account_key=config.llm_vertexai_service_account_key,
     )
 
 

@@ -28,7 +28,7 @@ import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import AsyncExitStack, asynccontextmanager, contextmanager, nullcontext
 from dataclasses import dataclass, field, replace
-from datetime import UTC, date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta, timezone, tzinfo
 from types import SimpleNamespace
 from typing import IO, TYPE_CHECKING, Any, Literal, NoReturn, ParamSpec, TypeVar, cast
 
@@ -36,6 +36,12 @@ import asyncpg
 import numpy as np
 from pydantic import TypeAdapter, ValidationError
 
+from .._pg_extensions import (
+    MANAGED_EXTENSIONS,
+    STRANDED_EXTENSION_SCHEMAS_SQL,
+    VCHORD_SEARCH_SCHEMAS,
+    vchord_search_path,
+)
 from .._vector_index import (
     ann_search_tuning_settings,
     configured_vector_extension,
@@ -107,7 +113,7 @@ from ..metrics import get_metrics_collector
 from ..schema_context import _current_bank_id, _current_schema, get_current_schema
 from ..tracing import create_operation_span, extract_task_trace_context, inject_task_trace_context
 from ..utils import mask_network_location
-from ..worker.backpressure import RATE_LIMIT_DEFERRED_TASKS, is_store_backpressure, is_upstream_rate_limit
+from ..worker.backpressure import is_store_backpressure
 from ..worker.exceptions import DeferOperation, RetryTaskAt, format_task_error
 from ..worker.stage import set_stage
 from .audit import AuditLogger
@@ -1004,8 +1010,6 @@ def _member_to_llm(member: "LLMMemberConfig", config: ConfigLike, defaults: _LLM
     ``LLMProvider`` uses its arguments verbatim (it no longer reads global config),
     so resolve each fallback here: a member's explicit value wins, otherwise inherit
     the global LLM default. Fields that aren't per-member configurable
-    (``gemini_safety_settings``, ``prompt_cache_enabled``) take the global default.
-    ``gemini_safety_settings`` is bank-configurable so it comes from the raw config
     (the proxy blocks it); the per-bank value is applied per-call downstream.
 
     ``defaults`` are the operation's already-resolved request defaults (timeout +
@@ -1021,7 +1025,6 @@ def _member_to_llm(member: "LLMMemberConfig", config: ConfigLike, defaults: _LLM
     transient error and a failed request, and it is where honouring a
     ``Retry-After`` actually pays. One shared value cannot serve both.
     """
-    from ..config import _get_raw_config
 
     return LLMConfig(
         provider=member.provider,
@@ -1035,17 +1038,6 @@ def _member_to_llm(member: "LLMMemberConfig", config: ConfigLike, defaults: _LLM
         extra_body=member.extra_body,
         default_headers=member.default_headers or config.llm_default_headers,
         cache_affinity=member.cache_affinity or config.llm_cache_affinity,
-        ollama_num_ctx=config.llm_ollama_num_ctx,
-        bedrock_service_tier=member.bedrock_service_tier,
-        structured_output_in_prompt=config.llm_structured_output_in_prompt,
-        gemini_service_tier=member.gemini_service_tier or config.llm_gemini_service_tier,
-        gemini_safety_settings=_get_raw_config().llm_gemini_safety_settings,
-        prompt_cache_enabled=config.llm_prompt_cache_enabled,
-        codex_home=member.codex_home or config.llm_codex_home,
-        vertexai_project_id=member.vertexai_project_id or config.llm_vertexai_project_id,
-        vertexai_region=member.vertexai_region or config.llm_vertexai_region,
-        vertexai_service_account_key=member.vertexai_service_account_key or config.llm_vertexai_service_account_key,
-        litellmrouter_config=member.litellmrouter_config or config.llm_litellmrouter_config,
         **_member_call_defaults(member, defaults),
     )
 
@@ -1201,7 +1193,7 @@ async def validate_retain_batch_support(retain_llm_config: "LLMConfig | MultiLLM
     raise RuntimeError(
         f"Configuration error: HINDSIGHT_API_RETAIN_BATCH_ENABLED=true but {cause}. "
         f"Either switch to a provider that supports batch operations "
-        f"(e.g. 'openai', 'groq', 'gemini') or set HINDSIGHT_API_RETAIN_BATCH_ENABLED=false."
+        f"(e.g. 'openai', 'anthropic') or set HINDSIGHT_API_RETAIN_BATCH_ENABLED=false."
     )
 
 
@@ -1821,6 +1813,46 @@ def _entity_map_from_results(
     return out
 
 
+def _slot_supports_vision(
+    override: bool | None, llm: "LLMConfig | MultiLLMProvider | ConfiguredLLMProvider"
+) -> bool | None:
+    """Whether images may go to the LLM of one slot: its own setting (HINDSIGHT_API_VLM_VISION,
+    HINDSIGHT_API_REFLECT_LLM_VISION) if set, else the LLM's answer, which applies the global
+    HINDSIGHT_API_LLM_VISION. Per slot, because the global one turned images on for a vision
+    model behind a gateway and so also sent them to a text-only reflect model (#7069)."""
+    return override if override is not None else llm.supports_vision()
+
+
+# Observations whose entities the observation tree resolves per query.
+_OBSERVATION_TREE_ENTITY_PAGE = 5000
+
+
+def _build_observation_tree_from_units(
+    units: "list[StoredMemory]",
+    entity_map: dict[str, list[dict[str, str]]],
+    bank_id: str,
+    tz: tzinfo,
+) -> "TreeFolder":
+    """The observation tree of ``units``. CPU only, so callers run it off the event loop."""
+    from .observation_tree import TreeObservation, build_observation_tree
+
+    observations = [
+        TreeObservation(
+            id=u.unit_id,
+            text=u.text,
+            proof_count=u.proof_count or 1,
+            entities=[e["canonical_name"] for e in entity_map.get(u.unit_id, [])],
+            occurred_start=u.occurred_start,
+            occurred_end=u.occurred_end,
+            mentioned_at=u.mentioned_at,
+            updated_at=u.updated_at,
+            tags=list(u.tags or []),
+        )
+        for u in units
+    ]
+    return build_observation_tree(observations, bank_id, tz)
+
+
 def _is_foreign_key_violation(e: Exception) -> bool:
     """Return True for a foreign-key violation on either dialect.
 
@@ -1863,6 +1895,10 @@ def _is_non_retryable_task_error(e: Exception) -> bool:
     # retry_count=0 and dropped the content silently (issue #4453).
     if _is_foreign_key_violation(e):
         return False
+    # Imported here, not at module level: the transfer package is loaded lazily throughout
+    # this module, and this only runs once a task has already failed.
+    from .transfer.importer import BankRestoreRefusedError
+
     return (
         isinstance(e, InvalidRetainRequestError)
         or isinstance(e, asyncpg.exceptions.IntegrityConstraintViolationError)
@@ -1880,6 +1916,9 @@ def _is_non_retryable_task_error(e: Exception) -> bool:
         # An operation validator rejected the refresh's document and did not ask
         # for another run (#5970).
         or (isinstance(e, MentalModelRefreshError) and not e.retryable)
+        # A whole-bank restore refused its target: it exists, another restore created it
+        # first, or the archive has no bank row. A rerun finds the same and refuses again.
+        or isinstance(e, BankRestoreRefusedError)
     )
 
 
@@ -2825,22 +2864,13 @@ async def _observation_attachment_refs(
 
 
 def _provider_default_base_url(provider: str | None) -> str:
-    """The base URL a provider needs when the caller did not supply one.
+    """Return a generation protocol's default base URL.
 
-    Mirrors the inline ladder the retain slot applies a few lines below its own
-    resolution. Kept as a function because the vision slot needs the same answer
-    and silently getting it wrong means requests going to the default OpenAI
-    host with someone else's key.
+    All three protocols use their SDK's standard endpoint when no explicit URL is
+    supplied, so this helper exists to make that rule explicit at the vision-slot
+    boundary and has no provider-specific aliases.
     """
-    match (provider or "").lower():
-        case "groq":
-            return "https://api.groq.com/openai/v1"
-        case "ollama":
-            return "http://localhost:11434/v1"
-        case "ollama-cloud":
-            return "https://ollama.com/v1"
-        case _:
-            return ""
+    return ""
 
 
 # Each unit links to at most this many later units that share an entity with it.
@@ -3149,7 +3179,7 @@ class MemoryEngine(MemoryEngineInterface):
         Args:
             db_url: PostgreSQL connection URL. Defaults to HINDSIGHT_API_DATABASE_URL env var or "pg0".
                     Also supports pg0 URLs: "pg0" or "pg0://instance-name" or "pg0://instance-name:port"
-            memory_llm_provider: LLM provider. Defaults to HINDSIGHT_API_LLM_PROVIDER env var or "groq".
+            memory_llm_provider: Generation protocol. Defaults to HINDSIGHT_API_LLM_PROVIDER or "openai".
             memory_llm_api_key: API key for the LLM provider. Defaults to HINDSIGHT_API_LLM_API_KEY env var.
             memory_llm_model: Model name. Defaults to HINDSIGHT_API_LLM_MODEL env var.
             memory_llm_base_url: Base URL for the LLM API. Defaults based on provider.
@@ -3189,12 +3219,10 @@ class MemoryEngine(MemoryEngineInterface):
         from ..config import _get_raw_config, get_config
 
         config = get_config()
-        # Gemini safety settings are bank-configurable, so the StaticConfigProxy from
         # get_config() blocks reading them. The server-level default legitimately seeds
         # each provider at construction (per-bank values are applied per-call via
         # ConfiguredLLMProvider), so read it from the raw config. The other LLM fields
         # below are static and safe to read off the proxy.
-        _llm_gemini_safety_settings = _get_raw_config().llm_gemini_safety_settings
 
         # Apply optimization flags from config if not explicitly provided
         self._skip_llm_verification = (
@@ -3209,12 +3237,14 @@ class MemoryEngine(MemoryEngineInterface):
         if memory_llm_provider == "none":
             self._skip_llm_verification = True
         memory_llm_api_key = memory_llm_api_key or config.llm_api_key
-        if not memory_llm_api_key and requires_api_key(memory_llm_provider):
+        if not memory_llm_api_key and requires_api_key(memory_llm_provider, memory_llm_base_url):
             raise ValueError("LLM API key is required. Set HINDSIGHT_API_LLM_API_KEY environment variable.")
         memory_llm_model = memory_llm_model or config.llm_model
         memory_llm_base_url = memory_llm_base_url or config.get_llm_base_url() or None
         # Track pg0 instance (if used)
         self._pg0: EmbeddedPostgres | None = None
+        # The in-flight pg0 start during initialize(), so a failed startup can wait for it.
+        self._pg0_starting: asyncio.Future[None] | None = None
         # The knowledge-bank service, created on first use (knowledge/service.py get_knowledge_service).
         self._knowledge_service: KnowledgeService | None = None
 
@@ -3235,14 +3265,7 @@ class MemoryEngine(MemoryEngineInterface):
 
         # Set default base URL if not provided
         if memory_llm_base_url is None:
-            if memory_llm_provider.lower() == "groq":
-                memory_llm_base_url = "https://api.groq.com/openai/v1"
-            elif memory_llm_provider.lower() == "ollama":
-                memory_llm_base_url = "http://localhost:11434/v1"
-            elif memory_llm_provider.lower() == "ollama-cloud":
-                memory_llm_base_url = "https://ollama.com/v1"
-            else:
-                memory_llm_base_url = ""
+            memory_llm_base_url = _provider_default_base_url(memory_llm_provider)
 
         # Database backend and SQL dialect (created during initialize())
         self._database_backend_type = config.database_backend
@@ -3340,19 +3363,7 @@ class MemoryEngine(MemoryEngineInterface):
             extra_body=config.llm_extra_body,
             default_headers=config.llm_default_headers,
             cache_affinity=config.llm_cache_affinity,
-            ollama_num_ctx=config.llm_ollama_num_ctx,
-            litellmrouter_config=config.llm_litellmrouter_config,
-            bedrock_service_tier=config.llm_bedrock_service_tier,
-            structured_output_in_prompt=config.llm_structured_output_in_prompt,
-            gemini_service_tier=config.llm_gemini_service_tier,
-            groq_service_tier=config.llm_groq_service_tier,
             openai_service_tier=config.llm_openai_service_tier,
-            gemini_safety_settings=_llm_gemini_safety_settings,
-            prompt_cache_enabled=config.llm_prompt_cache_enabled,
-            codex_home=config.llm_codex_home,
-            vertexai_project_id=config.llm_vertexai_project_id,
-            vertexai_region=config.llm_vertexai_region,
-            vertexai_service_account_key=config.llm_vertexai_service_account_key,
             **default_call_defaults.as_kwargs(),
         )
         self._llm_config = _build_llm(_default_base_llm, config, "", default_call_defaults)
@@ -3370,14 +3381,7 @@ class MemoryEngine(MemoryEngineInterface):
         retain_base_url = retain_llm_base_url or config.retain_llm_base_url or memory_llm_base_url
         # Apply provider-specific base URL defaults for retain
         if retain_base_url is None:
-            if retain_provider.lower() == "groq":
-                retain_base_url = "https://api.groq.com/openai/v1"
-            elif retain_provider.lower() == "ollama":
-                retain_base_url = "http://localhost:11434/v1"
-            elif retain_provider.lower() == "ollama-cloud":
-                retain_base_url = "https://ollama.com/v1"
-            else:
-                retain_base_url = ""
+            retain_base_url = _provider_default_base_url(retain_provider)
 
         _retain_base_llm = LLMConfig(
             provider=retain_provider,
@@ -3388,19 +3392,7 @@ class MemoryEngine(MemoryEngineInterface):
             extra_body=config.retain_llm_extra_body or config.llm_extra_body,
             default_headers=config.llm_default_headers,
             cache_affinity=config.retain_llm_cache_affinity or config.llm_cache_affinity,
-            ollama_num_ctx=config.llm_ollama_num_ctx,
-            litellmrouter_config=config.retain_llm_litellmrouter_config or config.llm_litellmrouter_config,
-            bedrock_service_tier=config.llm_bedrock_service_tier,
-            structured_output_in_prompt=config.llm_structured_output_in_prompt,
-            gemini_service_tier=config.llm_gemini_service_tier,
-            groq_service_tier=config.llm_groq_service_tier,
             openai_service_tier=config.llm_openai_service_tier,
-            gemini_safety_settings=_llm_gemini_safety_settings,
-            prompt_cache_enabled=config.llm_prompt_cache_enabled,
-            codex_home=config.llm_codex_home,
-            vertexai_project_id=config.llm_vertexai_project_id,
-            vertexai_region=config.llm_vertexai_region,
-            vertexai_service_account_key=config.llm_vertexai_service_account_key,
             **retain_call_defaults.as_kwargs(),
         )
         self._retain_llm_config = _build_llm(_retain_base_llm, config, "retain_", retain_call_defaults)
@@ -3443,18 +3435,7 @@ class MemoryEngine(MemoryEngineInterface):
                 cache_affinity=config.vlm_cache_affinity
                 or config.retain_llm_cache_affinity
                 or config.llm_cache_affinity,
-                ollama_num_ctx=config.llm_ollama_num_ctx,
-                bedrock_service_tier=config.llm_bedrock_service_tier,
-                structured_output_in_prompt=config.llm_structured_output_in_prompt,
-                gemini_service_tier=config.llm_gemini_service_tier,
-                groq_service_tier=config.llm_groq_service_tier,
                 openai_service_tier=config.llm_openai_service_tier,
-                gemini_safety_settings=_llm_gemini_safety_settings,
-                prompt_cache_enabled=config.llm_prompt_cache_enabled,
-                codex_home=config.llm_codex_home,
-                vertexai_project_id=config.llm_vertexai_project_id,
-                vertexai_region=config.llm_vertexai_region,
-                vertexai_service_account_key=config.llm_vertexai_service_account_key,
                 **vlm_call_defaults.as_kwargs(),
             )
             # Deliberately NOT run through `_build_llm`: that would make the
@@ -3480,14 +3461,7 @@ class MemoryEngine(MemoryEngineInterface):
         reflect_base_url = reflect_llm_base_url or config.reflect_llm_base_url or memory_llm_base_url
         # Apply provider-specific base URL defaults for reflect
         if reflect_base_url is None:
-            if reflect_provider.lower() == "groq":
-                reflect_base_url = "https://api.groq.com/openai/v1"
-            elif reflect_provider.lower() == "ollama":
-                reflect_base_url = "http://localhost:11434/v1"
-            elif reflect_provider.lower() == "ollama-cloud":
-                reflect_base_url = "https://ollama.com/v1"
-            else:
-                reflect_base_url = ""
+            reflect_base_url = _provider_default_base_url(reflect_provider)
 
         _reflect_base_llm = LLMConfig(
             provider=reflect_provider,
@@ -3498,19 +3472,7 @@ class MemoryEngine(MemoryEngineInterface):
             extra_body=config.reflect_llm_extra_body or config.llm_extra_body,
             default_headers=config.llm_default_headers,
             cache_affinity=config.reflect_llm_cache_affinity or config.llm_cache_affinity,
-            ollama_num_ctx=config.llm_ollama_num_ctx,
-            litellmrouter_config=config.reflect_llm_litellmrouter_config or config.llm_litellmrouter_config,
-            bedrock_service_tier=config.llm_bedrock_service_tier,
-            structured_output_in_prompt=config.llm_structured_output_in_prompt,
-            gemini_service_tier=config.llm_gemini_service_tier,
-            groq_service_tier=config.llm_groq_service_tier,
             openai_service_tier=config.llm_openai_service_tier,
-            gemini_safety_settings=_llm_gemini_safety_settings,
-            prompt_cache_enabled=config.llm_prompt_cache_enabled,
-            codex_home=config.llm_codex_home,
-            vertexai_project_id=config.llm_vertexai_project_id,
-            vertexai_region=config.llm_vertexai_region,
-            vertexai_service_account_key=config.llm_vertexai_service_account_key,
             **reflect_call_defaults.as_kwargs(),
         )
         self._reflect_llm_config = _build_llm(_reflect_base_llm, config, "reflect_", reflect_call_defaults)
@@ -3541,14 +3503,8 @@ class MemoryEngine(MemoryEngineInterface):
             if refresh_base_url is None:
                 if config.mental_model_refresh_llm_provider is None:
                     refresh_base_url = reflect_base_url
-                elif refresh_provider.lower() == "groq":
-                    refresh_base_url = "https://api.groq.com/openai/v1"
-                elif refresh_provider.lower() == "ollama":
-                    refresh_base_url = "http://localhost:11434/v1"
-                elif refresh_provider.lower() == "ollama-cloud":
-                    refresh_base_url = "https://ollama.com/v1"
                 else:
-                    refresh_base_url = ""
+                    refresh_base_url = _provider_default_base_url(refresh_provider)
 
             _mental_model_refresh_base_llm = LLMConfig(
                 provider=refresh_provider,
@@ -3569,23 +3525,8 @@ class MemoryEngine(MemoryEngineInterface):
                     or config.reflect_llm_cache_affinity
                     or config.llm_cache_affinity
                 ),
-                ollama_num_ctx=config.llm_ollama_num_ctx,
-                litellmrouter_config=(
-                    config.mental_model_refresh_llm_litellmrouter_config
-                    or config.reflect_llm_litellmrouter_config
-                    or config.llm_litellmrouter_config
-                ),
-                bedrock_service_tier=config.llm_bedrock_service_tier,
-                structured_output_in_prompt=config.llm_structured_output_in_prompt,
-                gemini_service_tier=config.llm_gemini_service_tier,
-                groq_service_tier=config.llm_groq_service_tier,
+
                 openai_service_tier=config.llm_openai_service_tier,
-                gemini_safety_settings=_llm_gemini_safety_settings,
-                prompt_cache_enabled=config.llm_prompt_cache_enabled,
-                codex_home=config.llm_codex_home,
-                vertexai_project_id=config.llm_vertexai_project_id,
-                vertexai_region=config.llm_vertexai_region,
-                vertexai_service_account_key=config.llm_vertexai_service_account_key,
                 **mental_model_refresh_call_defaults.as_kwargs(),
             )
             self._mental_model_refresh_llm_override = _build_llm(
@@ -3603,14 +3544,7 @@ class MemoryEngine(MemoryEngineInterface):
         consolidation_base_url = consolidation_llm_base_url or config.consolidation_llm_base_url or memory_llm_base_url
         # Apply provider-specific base URL defaults for consolidation
         if consolidation_base_url is None:
-            if consolidation_provider.lower() == "groq":
-                consolidation_base_url = "https://api.groq.com/openai/v1"
-            elif consolidation_provider.lower() == "ollama":
-                consolidation_base_url = "http://localhost:11434/v1"
-            elif consolidation_provider.lower() == "ollama-cloud":
-                consolidation_base_url = "https://ollama.com/v1"
-            else:
-                consolidation_base_url = ""
+            consolidation_base_url = _provider_default_base_url(consolidation_provider)
 
         _consolidation_base_llm = LLMConfig(
             provider=consolidation_provider,
@@ -3621,19 +3555,7 @@ class MemoryEngine(MemoryEngineInterface):
             extra_body=config.consolidation_llm_extra_body or config.llm_extra_body,
             default_headers=config.llm_default_headers,
             cache_affinity=config.consolidation_llm_cache_affinity or config.llm_cache_affinity,
-            ollama_num_ctx=config.llm_ollama_num_ctx,
-            litellmrouter_config=config.consolidation_llm_litellmrouter_config or config.llm_litellmrouter_config,
-            bedrock_service_tier=config.llm_bedrock_service_tier,
-            structured_output_in_prompt=config.llm_structured_output_in_prompt,
-            gemini_service_tier=config.llm_gemini_service_tier,
-            groq_service_tier=config.llm_groq_service_tier,
             openai_service_tier=config.llm_openai_service_tier,
-            gemini_safety_settings=_llm_gemini_safety_settings,
-            prompt_cache_enabled=config.llm_prompt_cache_enabled,
-            codex_home=config.llm_codex_home,
-            vertexai_project_id=config.llm_vertexai_project_id,
-            vertexai_region=config.llm_vertexai_region,
-            vertexai_service_account_key=config.llm_vertexai_service_account_key,
             **consolidation_call_defaults.as_kwargs(),
         )
         self._consolidation_llm_config = _build_llm(
@@ -5406,6 +5328,15 @@ class MemoryEngine(MemoryEngineInterface):
                 logger.error(f"Failed to check operation status {operation_id}: {e}")
                 # Continue with processing if we can't check status
 
+        from .llm_trace import background_operation
+
+        with background_operation(operation_id):
+            await self._run_task(task_dict, task_type, operation_id, schema)
+
+    async def _run_task(
+        self, task_dict: dict[str, Any], task_type: str | None, operation_id: str | None, schema: str | None
+    ) -> None:
+        """Dispatch a task, inside its bank life when it is bound to one. See :meth:`execute_task`."""
         bank_id = task_dict.get("bank_id")
         if not bank_id or task_type not in _TASKS_BOUND_TO_BANK:
             await self._dispatch_task(task_dict, task_type, operation_id, schema)
@@ -5534,11 +5465,6 @@ class MemoryEngine(MemoryEngineInterface):
                 # failure of the task, and it clears once a server on the new model runs it.
                 logger.warning(f"Task deferred: {task_type} needs a server on the new embedding model ({e})")
                 raise DeferOperation(exec_date=datetime.now(UTC) + timedelta(seconds=60), reason=str(e)) from e
-            if task_type in RATE_LIMIT_DEFERRED_TASKS and is_upstream_rate_limit(e):
-                # The embedder still rate-limiting after its own retries: not a failure, and not a
-                # retry to count. Passed up as is for the poller to defer, with its own backoff and
-                # count (worker/poller.py, worker/backpressure.RATE_LIMIT_DEFERRED_TASKS).
-                raise
             if is_store_backpressure(e):
                 # A store shedding the write is "not now", whatever the task. Re-raised as is so
                 # the poller defers it with its own backoff and cap; turned into a RetryTaskAt
@@ -6637,11 +6563,31 @@ class MemoryEngine(MemoryEngineInterface):
         """Initialize the connection pool, models, and background workers.
 
         Loads models (embeddings, cross-encoder) in parallel with pg0 startup
-        for faster overall initialization.
+        for faster overall initialization. If startup fails, the pg0 this call
+        started is stopped before the error propagates: a failed startup never
+        reaches close(), and the atexit hook is too late to stop it cleanly
+        (issue #7031). A pg0 that was already running is left alone.
         """
         if self._initialized:
             return
+        try:
+            await self._initialize()
+        except BaseException:
+            # The pg0 start may still be in flight when a sibling init task
+            # fails first; let it land so we know whether it is ours to stop.
+            if self._pg0_starting is not None:
+                await asyncio.gather(self._pg0_starting, return_exceptions=True)
+            if self._pg0 is not None:
+                try:
+                    await self._pg0.stop()
+                    self._pg0 = None
+                except Exception as stop_error:
+                    logger.error(f"Failed to stop pg0 after a failed startup: {stop_error}")
+            raise
+        finally:
+            self._pg0_starting = None
 
+    async def _initialize(self) -> None:
         # Before anything can make an LLM call through it.
         if self._llm_request_extension is not None:
             await self._llm_request_extension.on_startup()
@@ -6745,8 +6691,11 @@ class MemoryEngine(MemoryEngineInterface):
         # eagerly here (single-threaded, before any request is served) so that
         # the per-request ensure_initialized() guard always short-circuits and
         # concurrent cold-start recalls can never double-load the model.
+        # Shielded so a timeout cancelling the gather does not abandon a pg0
+        # start halfway; initialize() waits for it on the failure path.
+        self._pg0_starting = asyncio.ensure_future(start_pg0())
         init_tasks = [
-            start_pg0(),
+            asyncio.shield(self._pg0_starting),
             init_embeddings(),
             init_query_analyzer(),
             init_cross_encoder(),
@@ -6844,8 +6793,12 @@ class MemoryEngine(MemoryEngineInterface):
         trgm_similarity_threshold = self._entity_trgm_probe_threshold
         text_search_extension = get_config().text_search_extension
 
+        # Computed on the first connection and reused: the catalog does not change under a running pool.
+        vchord_path: str | None = None
+
         # Per-connection initialization callback (PostgreSQL-specific for now)
         async def _init_connection(conn: asyncpg.Connection) -> None:
+            nonlocal vchord_path
             settings: list[tuple[str, str]] = []
 
             # VectorChord BM25 registers its objects in dedicated schemas
@@ -6858,8 +6811,20 @@ class MemoryEngine(MemoryEngineInterface):
             # Postgres does not, so we add them ourselves. Tenant tables are always
             # accessed via fully-qualified names (fq_table), so this does not
             # affect schema isolation. Only needed for the vchord backend.
+            # This path replaces the role's own, so schemas still holding one of
+            # our extensions (pgvector in an admin-owned `extensions` schema we
+            # could not relocate) are appended too, or pgvector stops resolving
+            # (#6826). Looked up once per process: concurrent first connections
+            # may each run the cheap catalog query, which is harmless.
             if text_search_extension == "vchord":
-                settings.append(("search_path", '"$user", public, bm25_catalog, tokenizer_catalog'))
+                if vchord_path is None:
+                    rows = await conn.fetch(
+                        STRANDED_EXTENSION_SCHEMAS_SQL.format(names="$1", exclude="$2"),
+                        list(MANAGED_EXTENSIONS),
+                        list(VCHORD_SEARCH_SCHEMAS),
+                    )
+                    vchord_path = vchord_search_path([row[0] for row in rows])
+                settings.append(("search_path", vchord_path))
 
             # Session-scoped (not SET LOCAL) so per-backend ANN tuning persists for
             # the connection lifetime. The dispatcher returns only safe, portable
@@ -9489,7 +9454,7 @@ class MemoryEngine(MemoryEngineInterface):
                 "images, or send the content as text only."
             )
 
-        supported = self._vlm_config.supports_vision()
+        supported = _slot_supports_vision(get_config().vlm_vision, self._vlm_config)
         if supported:
             return
 
@@ -9504,7 +9469,7 @@ class MemoryEngine(MemoryEngineInterface):
         raise VisionNotSupportedError(
             f"Hindsight cannot tell whether the model configured to read attachments ({model}) "
             f"can read images, and this retain carries inline image content. If that model is "
-            f"vision-capable, set HINDSIGHT_API_LLM_VISION=true; otherwise point "
+            f"vision-capable, set HINDSIGHT_API_VLM_VISION=true; otherwise point "
             f"HINDSIGHT_API_VLM_MODEL at one that is, or send the content as text only."
         )
 
@@ -9595,19 +9560,37 @@ class MemoryEngine(MemoryEngineInterface):
                     )
                 )
             # Only a bank this operation created, and only if it is still there (someone
-            # may have deleted the leftovers by hand before the retry ran).
-            if (metadata or {}).get("restored_bank_id") == bank_id and (
-                await bank_utils.get_bank_profile_if_exists(backend, bank_id) is not None
-            ):
-                logger.info("[transfer] Retrying operation %s: discarding partial restore of %s", operation_id, bank_id)
-                await self.delete_bank(bank_id, request_context=request_context)
+            # may have deleted the leftovers by hand before the retry ran). The id alone does
+            # not say that: the leftovers may have been deleted and the id taken by another
+            # bank since, which this retry would then delete as its own. So the marker also
+            # carries the bank row's internal_id, minted per row, and the bank must still have
+            # it. A marker without one comes from an operation that crashed before this check
+            # existed, and keeps the old id-only behaviour.
+            marker = metadata or {}
+            if marker.get("restored_bank_id") == bank_id:
+                async with acquire_with_retry(backend) as conn:
+                    current_internal_id = await conn.fetchval(
+                        f"SELECT internal_id FROM {fq_table('banks')} WHERE bank_id = $1", bank_id
+                    )
+                marked_internal_id = marker.get("restored_bank_internal_id")
+                if current_internal_id is not None and (
+                    marked_internal_id is None or str(current_internal_id) == marked_internal_id
+                ):
+                    logger.info(
+                        "[transfer] Retrying operation %s: discarding partial restore of %s", operation_id, bank_id
+                    )
+                    await self.delete_bank(bank_id, request_context=request_context)
 
             async def on_bank_created(conn: Any) -> None:
+                # Same transaction as the bank row, after the restore checked the row is its own.
+                internal_id = await conn.fetchval(
+                    f"SELECT internal_id FROM {fq_table('banks')} WHERE bank_id = $1", bank_id
+                )
                 await conn.execute(
                     f"UPDATE {operations} "
                     f"SET result_metadata = COALESCE(result_metadata, '{{}}'::jsonb) || $1::jsonb "
                     f"WHERE operation_id = $2",
-                    json.dumps({"restored_bank_id": bank_id}),
+                    json.dumps({"restored_bank_id": bank_id, "restored_bank_internal_id": str(internal_id)}),
                     uuid.UUID(operation_id),
                 )
 
@@ -12256,13 +12239,14 @@ class MemoryEngine(MemoryEngineInterface):
         write_scope = await self._write_tag_scope(bank_id, request_context)
         if observation_scopes is not None:
             self._refuse_unwritable_scopes(observation_scopes, write_scope)
-        # A retag replaces the DOCUMENT's tags on every unit, but the column also holds the
-        # projection of the `entity_labels` groups flagged `tag: true` — derived per memory from
-        # that memory's own entities at extraction, not from the document. This PATCH re-processes
-        # nothing, so it has no business rewriting them: each unit keeps the ones it carries
-        # (issue #4068). Resolved before the row lock below: on a cache miss it takes a second
-        # pool connection, which must not be awaited while holding the lock.
-        from .retain.entity_labels import carried_label_tags, label_tag_keys
+        # A retag changes the DOCUMENT's tags on every unit, but the column also holds tags given
+        # per memory at extraction: the projection of the `entity_labels` groups flagged
+        # `tag: true` (issue #4068) and whatever an extension's `filter_retain_facts` set (issue
+        # #6452). This PATCH re-processes nothing, so it applies only the change: the tags the
+        # document dropped leave, the ones it gained join, the rest stays (`relabelled_unit_tags`).
+        # The label keys are resolved before the row lock below: on a cache miss that takes a
+        # second pool connection, which must not be awaited while holding the lock.
+        from .retain.entity_labels import label_tag_keys, relabelled_unit_tags
 
         _label_keys: set[str] = set()
         if tags is not None or partial:
@@ -12326,13 +12310,7 @@ class MemoryEngine(MemoryEngineInterface):
                         if retag is None:
                             # A scope change alone: every unit keeps the tags it has.
                             return list(existing or [])
-                        merged = list(retag)
-                        seen = set(merged)
-                        for t in carried_label_tags(existing, _label_keys, current_tags):
-                            if t not in seen:
-                                seen.add(t)
-                                merged.append(t)
-                        return merged
+                        return relabelled_unit_tags(existing, retag, current_tags, _label_keys)
 
                     def _rescoped(scopes: Any) -> str | None:
                         # The unit's scopes after the PATCH, as JSON — or None when they do not change.
@@ -15323,6 +15301,8 @@ class MemoryEngine(MemoryEngineInterface):
         trace_id: str | None = None,
         document_id: str | None = None,
         memory_id: str | None = None,
+        operation_id: str | None = None,
+        otel_trace_id: str | None = None,
         start_date: datetime | None = None,
         end_date: datetime | None = None,
         group: bool = False,
@@ -15381,6 +15361,33 @@ class MemoryEngine(MemoryEngineInterface):
             # extraction path); a document accrues one trace per retain run.
             where_clauses.append(f"metadata->>'document_id' = ${idx}")
             params.append(document_id)
+            idx += 1
+        if otel_trace_id is not None:
+            # The distributed (OpenTelemetry) trace a call ran in; see traced_call_metadata.
+            where_clauses.append(f"metadata->>'otel_trace_id' = ${idx}")
+            params.append(otel_trace_id.lower())
+            idx += 1
+        if operation_id is not None:
+            # Calls carry the id of the background operation whose task made them. A
+            # batch retain's calls are made by its sub-batches, so a parent also
+            # matches its children's calls. Calls traced before this existed have no id.
+            try:
+                op_uuid = uuid.UUID(operation_id)
+            except ValueError:
+                op_uuid = None
+            op_ids = [str(op_uuid) if op_uuid is not None else operation_id]
+            if op_uuid is not None:
+                backend = await self._get_backend()
+                async with acquire_with_retry(backend) as conn:
+                    rows = await conn.fetch(
+                        f"SELECT operation_id FROM {fq_table('async_operations')} "
+                        "WHERE bank_id = $1 AND result_metadata::jsonb @> $2::jsonb",
+                        bank_id,
+                        json.dumps({"parent_operation_id": str(op_uuid)}),
+                    )
+                op_ids += [str(r["operation_id"]) for r in rows]
+            where_clauses.append(f"metadata->>'operation_id' = ANY(${idx}::text[])")
+            params.append(op_ids)
             idx += 1
         if memory_id is not None:
             # Match the run(s) that produced this memory (metadata.memory_ids) or
@@ -15536,7 +15543,8 @@ class MemoryEngine(MemoryEngineInterface):
                        COALESCE(SUM(output_tokens), 0) AS output_tokens,
                        COALESCE(SUM(cached_tokens), 0) AS cached_tokens,
                        COALESCE(SUM(thoughts_tokens), 0) AS thoughts_tokens,
-                       COALESCE(SUM(total_tokens), 0) AS total_tokens
+                       COALESCE(SUM(total_tokens), 0) AS total_tokens,
+                       COALESCE(SUM(duration_ms), 0) AS duration_ms
                 FROM {table}
                 WHERE {where_sql}
                 GROUP BY bucket, status, series
@@ -15551,6 +15559,7 @@ class MemoryEngine(MemoryEngineInterface):
         statuses_by_bucket: dict[str, dict[str, int]] = {}
         tokens_by_bucket: dict[str, dict[str, int]] = {}
         series_by_bucket: dict[str, dict[str, LLMRequestSeriesSums]] = {}
+        duration_by_bucket: dict[str, int] = {}
         order: list[str] = []
         for row in rows:
             key = row["bucket"].isoformat()
@@ -15558,13 +15567,19 @@ class MemoryEngine(MemoryEngineInterface):
                 statuses_by_bucket[key] = {}
                 tokens_by_bucket[key] = {"input": 0, "output": 0, "cached": 0, "thoughts": 0, "total": 0}
                 series_by_bucket[key] = {}
+                duration_by_bucket[key] = 0
                 order.append(key)
             statuses = statuses_by_bucket[key]
             statuses[row["status"]] = statuses.get(row["status"], 0) + row["count"]
+            duration_by_bucket[key] += row["duration_ms"]
             if split_by:
-                sums = series_by_bucket[key].setdefault(row["series"], LLMRequestSeriesSums(calls=0, tokens=0))
+                sums = series_by_bucket[key].setdefault(
+                    row["series"], LLMRequestSeriesSums(calls=0, tokens=0, errors=0, duration_ms=0)
+                )
                 sums.calls += row["count"]
                 sums.tokens += row["total_tokens"] + row["thoughts_tokens"]
+                sums.errors = (sums.errors or 0) + (row["count"] if row["status"] == "error" else 0)
+                sums.duration_ms = (sums.duration_ms or 0) + row["duration_ms"]
             tok = tokens_by_bucket[key]
             tok["input"] += row["input_tokens"]
             tok["output"] += row["output_tokens"]
@@ -15584,6 +15599,7 @@ class MemoryEngine(MemoryEngineInterface):
                     statuses=statuses_by_bucket[k],
                     total=sum(statuses_by_bucket[k].values()),
                     tokens=LLMRequestTokenSums(**tokens_by_bucket[k]),
+                    duration_ms=duration_by_bucket[k],
                     series=series_by_bucket[k] if split_by else None,
                 )
                 for k in order
@@ -16955,7 +16971,7 @@ class MemoryEngine(MemoryEngineInterface):
 
             raise LLMNotAvailableError(
                 "Reflect requires an LLM provider. Current provider is set to 'none'. "
-                "Set HINDSIGHT_API_LLM_PROVIDER to a real provider (e.g., openai, anthropic, gemini)."
+                "Set HINDSIGHT_API_LLM_PROVIDER to a real provider (e.g., openai, openai-responses, anthropic)."
             )
 
         # Authenticate tenant and set schema in context (for fq_table())
@@ -17270,7 +17286,9 @@ class MemoryEngine(MemoryEngineInterface):
         # settings, not per bank: what the model is shown costs the operator.
         kb_images = (
             config.reflect_kb_search_max_images
-            if not is_refresh and config.reflect_kb_search_images and reflect_llm.supports_vision() is True
+            if not is_refresh
+            and config.reflect_kb_search_images
+            and _slot_supports_vision(get_config().reflect_llm_vision, reflect_llm) is True
             else 0
         )
 
@@ -17640,11 +17658,10 @@ class MemoryEngine(MemoryEngineInterface):
         matching observations are grouped, so a scope gets its own topics, not a filtered copy of
         the whole bank's.
 
-        # ponytail: scans every observation and rebuilds on each call (~0.06s for 2.5k observations).
-        # Cache by the bank's last write once banks are large.
+        # ponytail: scans every observation and rebuilds on each call (~8s for 237k observations,
+        # off the event loop). Cache by the bank's last write if that gets too slow.
         """
         from .memories import get_memories
-        from .observation_tree import TreeObservation, build_observation_tree
 
         await self._authenticate_tenant(request_context)
         tag_scope = await self._authorize_bank_read(bank_id, BankReadOperation.LIST_MEMORY_UNITS, request_context)
@@ -17681,27 +17698,24 @@ class MemoryEngine(MemoryEngineInterface):
                 entity_map = _entity_map_from_results(ids_by_unit, names)
             else:
                 # SQL stores leave `entity_ids` empty on a scanned row, and an observation
-                # inherits its source memories' entities, which this resolves.
-                entity_map = await store.entity_map_for_units(
-                    conn=conn, fq_table=fq_table, bank_id=bank_id, unit_ids=[u.unit_id for u in units]
-                )
-        observations = [
-            TreeObservation(
-                id=u.unit_id,
-                text=u.text,
-                proof_count=u.proof_count or 1,
-                entities=[e["canonical_name"] for e in entity_map.get(u.unit_id, [])],
-                occurred_start=u.occurred_start,
-                occurred_end=u.occurred_end,
-                mentioned_at=u.mentioned_at,
-                updated_at=u.updated_at,
-                tags=list(u.tags or []),
-            )
-            for u in units
-        ]
-        # CPU-bound (~0.1s per few thousand observations): off the event loop, like the entity graph.
+                # inherits its source memories' entities, which this resolves. In pages: one
+                # query for every observation returned millions of rows and held the event loop
+                # while they became Python objects (#7029); a page at a time keeps each step short.
+                unit_ids = [u.unit_id for u in units]
+                entity_map = {}
+                for start in range(0, len(unit_ids), _OBSERVATION_TREE_ENTITY_PAGE):
+                    entity_map.update(
+                        await store.entity_map_for_units(
+                            conn=conn,
+                            fq_table=fq_table,
+                            bank_id=bank_id,
+                            unit_ids=unit_ids[start : start + _OBSERVATION_TREE_ENTITY_PAGE],
+                        )
+                    )
         tz = bank_timezone(await self._config_resolver.resolve_full_config(bank_id, request_context))
-        return await asyncio.to_thread(build_observation_tree, observations, bank_id, tz)
+        # Off the event loop, like the entity graph: building the observations and the tree is
+        # seconds of CPU on a large bank, and health checks and every other request wait meanwhile.
+        return await asyncio.to_thread(_build_observation_tree_from_units, units, entity_map, bank_id, tz)
 
     async def get_entity_graph(
         self,
@@ -22645,7 +22659,8 @@ class MemoryEngine(MemoryEngineInterface):
             async with acquire_with_retry(backend) as conn:
                 # Someone else is already going to notice. Consolidation is pending, and
                 # its completion hook re-checks staleness — which now asks about retracted
-                # grounding too — so scheduling here would only queue a refresh that
+                # grounding too, for every page that refreshes after consolidation, not only
+                # the ones whose tags that run touched (#6895) — so scheduling here would only queue a refresh that
                 # defers on those same pending facts and has to be repaid afterwards.
                 # (A bank with auto-consolidation off never reaches that hook; its
                 # cron-refreshed pages are still covered by the scheduled loop, and its
@@ -23523,8 +23538,8 @@ class MemoryEngine(MemoryEngineInterface):
             # Get operations with pagination (include result_metadata to check for parent operations)
             operations = await conn.fetch(
                 f"""
-                SELECT operation_id, operation_type, created_at, updated_at, status, error_message,
-                       result_metadata, retry_count, next_retry_at
+                SELECT operation_id, operation_type, created_at, updated_at, claimed_at, completed_at,
+                       status, error_message, result_metadata, retry_count, next_retry_at
                 FROM {fq_table("async_operations")}
                 WHERE {where_clause}
                 ORDER BY created_at DESC
@@ -23562,6 +23577,11 @@ class MemoryEngine(MemoryEngineInterface):
                         "details": _operation_details(row["operation_type"], result_metadata),
                         "created_at": row["created_at"].isoformat(),
                         "updated_at": row["updated_at"].isoformat() if row["updated_at"] else None,
+                        # The worker's claim time is the start of the current or last attempt
+                        # (a retry or deferral clears it). A parent batch is never claimed —
+                        # its sub-batches are — so it stays null here; the single read derives it.
+                        "started_at": row["claimed_at"].isoformat() if row["claimed_at"] else None,
+                        "completed_at": row["completed_at"].isoformat() if row["completed_at"] else None,
                         "status": row["status"],
                         "error_message": row["error_message"],
                         "retry_count": row["retry_count"] or 0,
@@ -23591,7 +23611,8 @@ class MemoryEngine(MemoryEngineInterface):
         Returns:
             - status: "pending", "completed", or "failed" (from database)
             - updated_at: last update timestamp
-            - completed_at: completion timestamp (if completed)
+            - started_at: when a worker claimed it (last attempt); a parent's earliest child claim
+            - completed_at: when it ended (completed, failed or cancelled)
             - child_operations: (for parent operations) list of child operation statuses
         """
         await self._authenticate_tenant(request_context)
@@ -23615,7 +23636,8 @@ class MemoryEngine(MemoryEngineInterface):
             payload_column = ", task_payload" if include_payload else ""
             row = await conn.fetchrow(
                 f"""
-                SELECT operation_id, operation_type, created_at, updated_at, completed_at, status, error_message, result_metadata, retry_count, next_retry_at{payload_column}
+                SELECT operation_id, operation_type, created_at, updated_at, claimed_at, completed_at, status,
+                       error_message, result_metadata, retry_count, next_retry_at{payload_column}
                 FROM {fq_table("async_operations")}
                 WHERE operation_id = $1 AND bank_id = $2
                 """,
@@ -23639,7 +23661,7 @@ class MemoryEngine(MemoryEngineInterface):
                     # Query child operations
                     child_rows = await conn.fetch(
                         f"""
-                        SELECT operation_id, status, error_message, result_metadata
+                        SELECT operation_id, status, error_message, result_metadata, claimed_at
                         FROM {fq_table("async_operations")}
                         WHERE bank_id = $1
                         AND result_metadata::jsonb @> $2::jsonb
@@ -23651,6 +23673,9 @@ class MemoryEngine(MemoryEngineInterface):
 
                     # Build child operations list and check if parent status needs updating
                     child_statuses = []
+                    # A worker never claims the parent itself, only its sub-batches: the batch
+                    # started when the first of them did.
+                    started_at = None
                     all_done = True
                     any_failed = False
 
@@ -23669,26 +23694,36 @@ class MemoryEngine(MemoryEngineInterface):
                             }
                         )
 
+                        child_claimed_at = child_row["claimed_at"]
+                        if child_claimed_at and (started_at is None or child_claimed_at < started_at):
+                            started_at = child_claimed_at
                         if child_status not in ("completed", "failed"):
                             all_done = False
                         if child_status == "failed":
                             any_failed = True
-                    # Self-healing: if parent status is out of sync with children, update it
+                    completed_at = row["completed_at"]
+                    updated_at = row["updated_at"]
+                    # Self-healing: reflect the timestamps from the same write in this response.
                     if all_done and api_status == "pending":
                         correct_status = "failed" if any_failed else "completed"
                         logger.warning(
                             f"Parent operation {operation_id} status out of sync (DB: pending, should be: {correct_status}). Fixing."
                         )
-                        await conn.execute(
+                        repaired = await conn.fetchrow(
                             f"""
                             UPDATE {fq_table("async_operations")}
-                            SET status = $2, updated_at = NOW(), completed_at = NOW()
-                            WHERE operation_id = $1
+                            SET status = $3, updated_at = NOW(), completed_at = NOW()
+                            WHERE operation_id = $1 AND bank_id = $2 AND status = 'pending'
+                            RETURNING updated_at, completed_at
                             """,
                             op_uuid,
+                            bank_id,
                             correct_status,
                         )
-                        api_status = correct_status
+                        if repaired:
+                            api_status = correct_status
+                            completed_at = repaired["completed_at"]
+                            updated_at = repaired["updated_at"]
 
                     return {
                         "operation_id": operation_id,
@@ -23699,8 +23734,9 @@ class MemoryEngine(MemoryEngineInterface):
                         "task_type": row["operation_type"],
                         "mental_model_id": result_metadata.get("mental_model_id"),
                         "created_at": row["created_at"].isoformat() if row["created_at"] else None,
-                        "updated_at": row["updated_at"].isoformat() if row["updated_at"] else None,
-                        "completed_at": row["completed_at"].isoformat() if row["completed_at"] else None,
+                        "updated_at": updated_at.isoformat() if updated_at else None,
+                        "started_at": started_at.isoformat() if started_at else None,
+                        "completed_at": completed_at.isoformat() if completed_at else None,
                         "error_message": row["error_message"],
                         "retry_count": row["retry_count"] or 0,
                         "next_retry_at": row["next_retry_at"].isoformat() if row["next_retry_at"] else None,
@@ -23722,6 +23758,7 @@ class MemoryEngine(MemoryEngineInterface):
                         "mental_model_id": result_metadata.get("mental_model_id"),
                         "created_at": row["created_at"].isoformat() if row["created_at"] else None,
                         "updated_at": row["updated_at"].isoformat() if row["updated_at"] else None,
+                        "started_at": row["claimed_at"].isoformat() if row["claimed_at"] else None,
                         "completed_at": row["completed_at"].isoformat() if row["completed_at"] else None,
                         "error_message": row["error_message"],
                         "retry_count": row["retry_count"] or 0,
@@ -24619,10 +24656,14 @@ class MemoryEngine(MemoryEngineInterface):
                         if dedupe_by_bank_includes_processing
                         else "status = 'pending'"
                     )
+                    # Only rows a worker can claim (the claim query requires a payload): a
+                    # payload-less row is never run, so letting it stand for "already queued"
+                    # stopped the bank consolidating, silently and for good (#7017).
                     pending = await conn.fetch(
                         f"""
                         SELECT operation_id, task_payload, status FROM {fq_table("async_operations")}
                         WHERE bank_id = $1 AND operation_type = $2 AND {status_filter}
+                          AND task_payload IS NOT NULL
                         """,
                         bank_id,
                         operation_type,
@@ -25971,5 +26012,5 @@ class MemoryEngine(MemoryEngineInterface):
 
         raise LLMNotAvailableError(
             "Mental model refresh requires an LLM provider. Current provider is set to 'none'. "
-            "Set HINDSIGHT_API_LLM_PROVIDER to a real provider (e.g., openai, anthropic, gemini)."
+            "Set HINDSIGHT_API_LLM_PROVIDER to a real provider (e.g., openai, openai-responses, anthropic)."
         )

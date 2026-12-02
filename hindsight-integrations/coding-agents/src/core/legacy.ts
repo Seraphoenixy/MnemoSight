@@ -21,7 +21,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, relative, isAbsolute } from "node:path";
-import { CLOUD_URL, DEFAULT_DAEMON_PORT } from "./config";
+import { DEFAULT_DAEMON_PORT, isCloudUrl } from "./config";
 
 /** The old per-agent Claude Code plugin's name in Claude's plugin registry (`<name>@<marketplace>`). */
 const LEGACY_CLAUDE_PLUGIN = "hindsight-memory";
@@ -158,7 +158,7 @@ function readOne(harness: string, home: string): LegacyEndpoint | undefined {
   if (url) {
     return {
       harness,
-      serverMode: url.replace(/\/+$/, "") === CLOUD_URL ? "cloud" : "self-hosted",
+      serverMode: isCloudUrl(url) ? "cloud" : "self-hosted",
       apiUrl: url,
       ...(apiToken ? { apiToken } : {}),
       source,

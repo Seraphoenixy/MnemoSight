@@ -121,12 +121,12 @@ describe.skipIf(!embed)("hindsight-embed ops contract", () => {
   it("writes a setting sent as a stdin request document", () => {
     const saved = ops<{ groups: { fields: { key: string; value: string }[] }[] }>(
       ["save-settings"],
-      JSON.stringify({ values: { HINDSIGHT_API_LLM_PROVIDER: "groq" } })
+      JSON.stringify({ values: { HINDSIGHT_API_LLM_PROVIDER: "openai" } })
     );
     const field = saved.groups
       .flatMap((group) => group.fields)
       .find((entry) => entry.key === "HINDSIGHT_API_LLM_PROVIDER");
-    expect(field?.value).toBe("groq");
+    expect(field?.value).toBe("openai");
   });
 
   it("reports a rejected value as a JSON error on a non-zero exit", () => {

@@ -1,15 +1,16 @@
 """A tool turn answered with a native tool call is read as the reply (#6520).
 
 A schema tool turn sends no ``tools``, but it describes the functions and asks for one by
-name. gpt-oss on Ollama's native API answers with a native
-call and empty ``content``; every provider read only ``content``, so every forced reflect
-step came back "no usable call" and reflect failed on its first turn.
+name. Some Chat Completions endpoints answer with a native call and empty ``content``;
+reading only ``content`` made every forced reflect step return "no usable call".
 """
 
 import json
 import types
 from unittest.mock import AsyncMock, patch
 
+import httpx
+import openai
 import pytest
 from pydantic import BaseModel
 
@@ -22,7 +23,6 @@ from hindsight_api.engine.providers.tools_via_schema import (
     response_schema,
     schema_format,
 )
-from tests.ollama_stub import chat_body, ollama_stub
 
 TOOLS = [
     {
@@ -129,17 +129,62 @@ async def test_openai_compatible_tool_turn_reads_a_native_call() -> None:
             )
 
 
+
+
+def _compatible_tool_use_failed() -> openai.BadRequestError:
+    """An OpenAI-compatible 400 when the model makes a native call outside a tool turn (#6832).
+
+    ``body`` is what the openai SDK passes on: the response's ``"error"`` object, unwrapped.
+    """
+    body = {
+        "message": "Tool choice is none, but model called a tool",
+        "type": "invalid_request_error",
+        "code": "tool_use_failed",
+        "failed_generation": json.dumps({"name": "search_mental_models", "arguments": ARGS}),
+    }
+    response = httpx.Response(
+        400,
+        request=httpx.Request("POST", "https://gateway.example/v1/chat/completions"),
+    )
+    return openai.BadRequestError(body["message"], response=response, body=body)
+
+
 @pytest.mark.asyncio
-async def test_ollama_native_tool_turn_reads_a_native_call() -> None:
-    body = chat_body("", done_reason="stop")
-    body["message"]["tool_calls"] = [{"function": {"name": "search_mental_models", "arguments": ARGS}}]
-    async with ollama_stub(body) as stub:
-        llm = OpenAICompatibleLLM(provider="ollama", api_key="", base_url=stub.openai_base_url, model="gpt-oss:20b")
+async def test_compatible_tool_use_failed_reads_the_rejected_call() -> None:
+    """A compatible server rejects the reply, so the call is read from the error, not retried."""
+    llm = OpenAICompatibleLLM(
+        provider="openai",
+        api_key="test-key",
+        base_url="https://gateway.example/v1",
+        model="openai/gpt-oss-20b",
+    )
+    with patch.object(llm._client.chat.completions, "create", new_callable=AsyncMock) as create:
+        create.side_effect = _compatible_tool_use_failed()
         result = await llm.call(
             messages=[{"role": "user", "content": "q"}],
             response_format=schema_format(response_schema(TOOLS, FORCED)),
             skip_validation=True,
-            max_retries=0,
+            max_retries=2,
         )
-        await llm.cleanup()
     assert result.content == {"call": {"name": "search_mental_models", "arguments": ARGS}}
+    assert _read_as_call(json.dumps(result.content)) == {"name": "search_mental_models", "arguments": ARGS}
+    assert create.await_count == 1
+
+
+@pytest.mark.asyncio
+async def test_compatible_tool_use_failed_outside_a_tool_turn_still_fails() -> None:
+    llm = OpenAICompatibleLLM(
+        provider="openai",
+        api_key="test-key",
+        base_url="https://gateway.example/v1",
+        model="openai/gpt-oss-20b",
+    )
+    with patch.object(llm._client.chat.completions, "create", new_callable=AsyncMock) as create:
+        create.side_effect = _compatible_tool_use_failed()
+        with pytest.raises(openai.BadRequestError):
+            await llm.call(
+                messages=[{"role": "user", "content": "q"}],
+                response_format=_Facts,
+                skip_validation=True,
+                max_retries=0,
+            )

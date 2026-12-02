@@ -536,7 +536,9 @@ async def test_mcp_transport_rejects_anonymous_and_dispatches_valid_tenant(mock_
     mock_memory._tenant_extension = DefaultTenantExtension({})
     middleware = MCPMiddleware(target, mock_memory, multi_bank_app=target, single_bank_app=target)
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=middleware), base_url="http://test") as client:
-        assert (await client.get("/mcp/")).status_code == 401
+        denied = await client.get("/mcp/")
+        assert denied.status_code == 401
+        assert (b"www-authenticate", b"Bearer") in denied.headers.raw
 
     mock_memory._tenant_extension = ApiKeyTenantExtension({"api_key": "test-tenant-key"})
     middleware = MCPMiddleware(target, mock_memory, multi_bank_app=target, single_bank_app=target)

@@ -216,15 +216,12 @@ ENV_LLM_TIMEOUT = "HINDSIGHT_API_LLM_TIMEOUT"
 ENV_LLM_CONNECT_TIMEOUT = "HINDSIGHT_API_LLM_CONNECT_TIMEOUT"
 ENV_LLM_HTTP_LOG_LEVEL = "HINDSIGHT_API_LLM_HTTP_LOG_LEVEL"
 ENV_LLM_REASONING_EFFORT = "HINDSIGHT_API_LLM_REASONING_EFFORT"
-ENV_LLM_GROQ_SERVICE_TIER = "HINDSIGHT_API_LLM_GROQ_SERVICE_TIER"
 ENV_LLM_OPENAI_SERVICE_TIER = "HINDSIGHT_API_LLM_OPENAI_SERVICE_TIER"
-ENV_LLM_BEDROCK_SERVICE_TIER = "HINDSIGHT_API_LLM_BEDROCK_SERVICE_TIER"
-ENV_LLM_GEMINI_SERVICE_TIER = "HINDSIGHT_API_LLM_GEMINI_SERVICE_TIER"
 ENV_LLM_EXTRA_BODY = "HINDSIGHT_API_LLM_EXTRA_BODY"
 ENV_LLM_DEFAULT_HEADERS = "HINDSIGHT_API_LLM_DEFAULT_HEADERS"
-# Backend prompt-cache pinning for the OpenAI-compatible providers and Fireworks. Server-side
-# prompt caches are per backend server, so the same conversation has to reach the same
-# one: "xai_conv_id" sends xAI's documented x-grok-conv-id header, and
+# Backend prompt-cache pinning for the OpenAI-compatible protocols. Server-side
+# prompt caches are per backend server, so the same conversation has to reach the
+# same one: "xai_conv_id" sends xAI's documented x-grok-conv-id header, and
 # "openai_prompt_cache_key" sends OpenAI's prompt_cache_key field. See
 # engine/cache_affinity.py. Per-operation variants override the global one.
 ENV_LLM_CACHE_AFFINITY = "HINDSIGHT_API_LLM_CACHE_AFFINITY"
@@ -238,11 +235,6 @@ ENV_LLM_STRICT_SCHEMA_RETAIN = "HINDSIGHT_API_LLM_STRICT_SCHEMA_RETAIN"
 ENV_LLM_STRICT_SCHEMA_REFLECT = "HINDSIGHT_API_LLM_STRICT_SCHEMA_REFLECT"
 ENV_LLM_STRICT_SCHEMA_CONSOLIDATION = "HINDSIGHT_API_LLM_STRICT_SCHEMA_CONSOLIDATION"
 ENV_LLM_SUPPORTS_STRING_PATTERN = "HINDSIGHT_API_LLM_SUPPORTS_STRING_PATTERN"
-# Give the structured-output schema in the prompt instead of the
-# OpenAI-style ``response_format`` on the LiteLLM-backed providers (``litellm``,
-# ``litellmrouter``, ``bedrock``). Off by default; see
-# DEFAULT_LLM_STRUCTURED_OUTPUT_IN_PROMPT.
-ENV_LLM_STRUCTURED_OUTPUT_IN_PROMPT = "HINDSIGHT_API_LLM_STRUCTURED_OUTPUT_IN_PROMPT"
 # Whether the configured LLM accepts image parts in a user message. Tri-state:
 # unset lets each provider answer for itself (see LLMInterface.supports_vision),
 # while an explicit true/false overrides it in both directions. The escape hatch
@@ -250,15 +242,15 @@ ENV_LLM_STRUCTURED_OUTPUT_IN_PROMPT = "HINDSIGHT_API_LLM_STRUCTURED_OUTPUT_IN_PR
 # identify — and the off switch for an endpoint that rejects images despite its
 # model name.
 ENV_LLM_VISION = "HINDSIGHT_API_LLM_VISION"
-# Whether the LiteLLM-backed providers (``litellm``, ``litellmrouter``, ``bedrock``) mark the
-# prompt for the provider's prompt cache and keep one reply shape across a tool conversation.
-# Tri-state like ENV_LLM_VISION: unset turns it on for a model named "claude"; true/false
-# overrides that, e.g. true for a Bedrock application inference profile ARN of a Claude model.
-ENV_LLM_LITELLM_PROMPT_CACHE = "HINDSIGHT_API_LLM_LITELLM_PROMPT_CACHE"
+# The same override for one model only, so turning images on for a vision model behind a
+# gateway does not also claim the text-only reflect model reads them (#7069). Unset: falls
+# back to ENV_LLM_VISION.
+ENV_VLM_VISION = "HINDSIGHT_API_VLM_VISION"
+ENV_REFLECT_LLM_VISION = "HINDSIGHT_API_REFLECT_LLM_VISION"
 # Whether the backend honours OpenAI's ``response_format={"type": "json_object"}``.
-# Tri-state like ENV_LLM_VISION: unset lets the provider decide (LM Studio, Ollama,
-# Volcano and z.ai say no; llama.cpp follows HINDSIGHT_API_LLAMACPP_NO_GRAMMAR; the
-# rest say yes). When false, the soft path sends the schema in the prompt only. Needed
+# Tri-state like ENV_LLM_VISION: unset lets the endpoint decide (managed llama.cpp
+# follows HINDSIGHT_API_LLAMACPP_NO_GRAMMAR). When false, the soft path sends the
+# schema in the prompt only. Needed
 # for ``provider=openai`` pointed at a local server that can't constrain output and
 # instead rewrites the prompt in ways a thinking model can loop on (issue #4935).
 ENV_LLM_OPENAI_COMPATIBLE_JSON_MODE = "HINDSIGHT_API_LLM_OPENAI_COMPATIBLE_JSON_MODE"
@@ -288,7 +280,6 @@ ENV_LLM_OPENAI_COMPATIBLE_ENFORCE_SCHEMA = "HINDSIGHT_API_LLM_OPENAI_COMPATIBLE_
 # ENFORCE_SCHEMA on for everything else. Consolidation and refresh need no such switch.
 ENV_RETAIN_LLM_OPENAI_COMPATIBLE_JSON_MODE = "HINDSIGHT_API_RETAIN_LLM_OPENAI_COMPATIBLE_JSON_MODE"
 ENV_LLM_SEND_BANK_AS_USER = "HINDSIGHT_API_LLM_SEND_BANK_AS_USER"
-ENV_LLM_OLLAMA_NUM_CTX = "HINDSIGHT_API_LLM_OLLAMA_NUM_CTX"
 
 # Per-operation sampling temperature. Each internal LLM call uses a temperature
 # tuned for its task (deterministic extraction vs. creative reflection). These
@@ -318,14 +309,6 @@ ENV_REFLECT_LLM_STRATEGY = "HINDSIGHT_API_REFLECT_LLM_STRATEGY"
 ENV_CONSOLIDATION_LLM_STRATEGY = "HINDSIGHT_API_CONSOLIDATION_LLM_STRATEGY"
 ENV_MENTAL_MODEL_REFRESH_LLM_STRATEGY = "HINDSIGHT_API_MENTAL_MODEL_REFRESH_LLM_STRATEGY"
 
-# LiteLLM Router chain — provider-specific config consumed by the "litellmrouter"
-# provider. Each entry is a deployment; the Router tries them in declared order and
-# falls back to the next on transient errors (5xx, rate-limit, timeout).
-# Provider-scoped naming mirrors other provider-specific flags (e.g. llm_groq_*,
-# llm_vertexai_*). Note the single token "LITELLMROUTER" — keeping it one word
-# disambiguates from the embeddings/reranker LITELLM_* settings.
-ENV_LLM_LITELLMROUTER_CONFIG = "HINDSIGHT_API_LLM_LITELLMROUTER_CONFIG"
-
 # Per-operation temperature defaults (preserve historical hardcoded values).
 DEFAULT_LLM_TEMPERATURE_VERIFICATION = 0.0  # connection check
 DEFAULT_LLM_TEMPERATURE_RETAIN = 0.1  # fact extraction
@@ -333,10 +316,7 @@ DEFAULT_LLM_TEMPERATURE_REFLECT = 0.9  # reflect "thinking"
 DEFAULT_LLM_TEMPERATURE_CONSOLIDATION = 0.0  # dedup; mental-model delta/retraction unless overridden
 
 # Defaults for service tiers
-DEFAULT_LLM_GROQ_SERVICE_TIER = "auto"  # "on_demand", "flex", or "auto"
 DEFAULT_LLM_OPENAI_SERVICE_TIER = None  # None (default) or "flex" (50% cheaper)
-DEFAULT_LLM_BEDROCK_SERVICE_TIER = None  # None (default), "flex", "priority", or "reserved"
-DEFAULT_LLM_GEMINI_SERVICE_TIER = None  # None (default) or "flex" (50% cheaper best-effort tier)
 DEFAULT_LLM_EXTRA_BODY = None  # None = no extra body params; JSON dict merged into OpenAI extra_body
 DEFAULT_LLM_DEFAULT_HEADERS = (
     None  # None = no extra headers; JSON dict passed as default_headers to provider SDK clients
@@ -349,18 +329,6 @@ DEFAULT_LLM_DEFAULT_HEADERS = (
 # live xAI backend: 29% of a shared prefix cached without the header vs 99% with it,
 # so defaulting to "none" silently costs most deployments the benefit.
 DEFAULT_LLM_CACHE_AFFINITY = "auto"
-
-
-def parse_gemini_service_tier(value: str | None) -> str | None:
-    """Normalize and validate the Gemini service tier."""
-    tier = value or None
-    valid_tiers = (None, "flex")
-    if tier not in valid_tiers:
-        raise ValueError(
-            f"Invalid HINDSIGHT_API_LLM_GEMINI_SERVICE_TIER: "
-            f"{tier!r}. Must be one of: {', '.join(t for t in valid_tiers if t is not None)}."
-        )
-    return tier
 
 
 # Sentinel strings that, as a temperature value, mean "omit the temperature
@@ -542,21 +510,9 @@ ENV_RETAIN_LLM_MAX_RETRIES = "HINDSIGHT_API_RETAIN_LLM_MAX_RETRIES"
 ENV_RETAIN_LLM_INITIAL_BACKOFF = "HINDSIGHT_API_RETAIN_LLM_INITIAL_BACKOFF"
 ENV_RETAIN_LLM_MAX_BACKOFF = "HINDSIGHT_API_RETAIN_LLM_MAX_BACKOFF"
 ENV_RETAIN_LLM_TIMEOUT = "HINDSIGHT_API_RETAIN_LLM_TIMEOUT"
-ENV_RETAIN_LLM_LITELLMROUTER_CONFIG = "HINDSIGHT_API_RETAIN_LLM_LITELLMROUTER_CONFIG"
 ENV_RETAIN_LLM_REASONING_EFFORT = "HINDSIGHT_API_RETAIN_LLM_REASONING_EFFORT"
 ENV_RETAIN_LLM_EXTRA_BODY = "HINDSIGHT_API_RETAIN_LLM_EXTRA_BODY"
 ENV_RETAIN_LLM_CACHE_AFFINITY = "HINDSIGHT_API_RETAIN_LLM_CACHE_AFFINITY"
-
-# Fireworks AI batch inference. Fireworks' batch API is a proprietary
-# account-scoped dataset/job REST API on a control-plane host, distinct from the
-# OpenAI-compatible inference host. account_id is REQUIRED for batch retain
-# (the control-plane endpoints are /v1/accounts/{account_id}/...). Static,
-# server-level config — it pairs with the Fireworks API key.
-ENV_FIREWORKS_ACCOUNT_ID = "HINDSIGHT_API_FIREWORKS_ACCOUNT_ID"
-ENV_FIREWORKS_BATCH_BASE_URL = "HINDSIGHT_API_FIREWORKS_BATCH_BASE_URL"
-ENV_FIREWORKS_BATCH_MAX_WAIT_SECONDS = "HINDSIGHT_API_FIREWORKS_BATCH_MAX_WAIT_SECONDS"
-DEFAULT_FIREWORKS_BATCH_BASE_URL = "https://api.fireworks.ai"
-DEFAULT_FIREWORKS_BATCH_MAX_WAIT_SECONDS = 86_400  # 24h — Fireworks' max job timeout
 
 ENV_REFLECT_LLM_PROVIDER = "HINDSIGHT_API_REFLECT_LLM_PROVIDER"
 ENV_REFLECT_LLM_API_KEY = "HINDSIGHT_API_REFLECT_LLM_API_KEY"
@@ -567,7 +523,6 @@ ENV_REFLECT_LLM_MAX_RETRIES = "HINDSIGHT_API_REFLECT_LLM_MAX_RETRIES"
 ENV_REFLECT_LLM_INITIAL_BACKOFF = "HINDSIGHT_API_REFLECT_LLM_INITIAL_BACKOFF"
 ENV_REFLECT_LLM_MAX_BACKOFF = "HINDSIGHT_API_REFLECT_LLM_MAX_BACKOFF"
 ENV_REFLECT_LLM_TIMEOUT = "HINDSIGHT_API_REFLECT_LLM_TIMEOUT"
-ENV_REFLECT_LLM_LITELLMROUTER_CONFIG = "HINDSIGHT_API_REFLECT_LLM_LITELLMROUTER_CONFIG"
 ENV_REFLECT_LLM_REASONING_EFFORT = "HINDSIGHT_API_REFLECT_LLM_REASONING_EFFORT"
 ENV_REFLECT_LLM_EXTRA_BODY = "HINDSIGHT_API_REFLECT_LLM_EXTRA_BODY"
 ENV_REFLECT_LLM_CACHE_AFFINITY = "HINDSIGHT_API_REFLECT_LLM_CACHE_AFFINITY"
@@ -581,7 +536,6 @@ ENV_CONSOLIDATION_LLM_MAX_RETRIES = "HINDSIGHT_API_CONSOLIDATION_LLM_MAX_RETRIES
 ENV_CONSOLIDATION_LLM_INITIAL_BACKOFF = "HINDSIGHT_API_CONSOLIDATION_LLM_INITIAL_BACKOFF"
 ENV_CONSOLIDATION_LLM_MAX_BACKOFF = "HINDSIGHT_API_CONSOLIDATION_LLM_MAX_BACKOFF"
 ENV_CONSOLIDATION_LLM_TIMEOUT = "HINDSIGHT_API_CONSOLIDATION_LLM_TIMEOUT"
-ENV_CONSOLIDATION_LLM_LITELLMROUTER_CONFIG = "HINDSIGHT_API_CONSOLIDATION_LLM_LITELLMROUTER_CONFIG"
 ENV_CONSOLIDATION_LLM_REASONING_EFFORT = "HINDSIGHT_API_CONSOLIDATION_LLM_REASONING_EFFORT"
 ENV_CONSOLIDATION_LLM_EXTRA_BODY = "HINDSIGHT_API_CONSOLIDATION_LLM_EXTRA_BODY"
 ENV_CONSOLIDATION_LLM_CACHE_AFFINITY = "HINDSIGHT_API_CONSOLIDATION_LLM_CACHE_AFFINITY"
@@ -601,7 +555,6 @@ ENV_MENTAL_MODEL_REFRESH_LLM_MAX_RETRIES = "HINDSIGHT_API_MENTAL_MODEL_REFRESH_L
 ENV_MENTAL_MODEL_REFRESH_LLM_INITIAL_BACKOFF = "HINDSIGHT_API_MENTAL_MODEL_REFRESH_LLM_INITIAL_BACKOFF"
 ENV_MENTAL_MODEL_REFRESH_LLM_MAX_BACKOFF = "HINDSIGHT_API_MENTAL_MODEL_REFRESH_LLM_MAX_BACKOFF"
 ENV_MENTAL_MODEL_REFRESH_LLM_TIMEOUT = "HINDSIGHT_API_MENTAL_MODEL_REFRESH_LLM_TIMEOUT"
-ENV_MENTAL_MODEL_REFRESH_LLM_LITELLMROUTER_CONFIG = "HINDSIGHT_API_MENTAL_MODEL_REFRESH_LLM_LITELLMROUTER_CONFIG"
 ENV_MENTAL_MODEL_REFRESH_LLM_REASONING_EFFORT = "HINDSIGHT_API_MENTAL_MODEL_REFRESH_LLM_REASONING_EFFORT"
 ENV_MENTAL_MODEL_REFRESH_LLM_EXTRA_BODY = "HINDSIGHT_API_MENTAL_MODEL_REFRESH_LLM_EXTRA_BODY"
 ENV_MENTAL_MODEL_REFRESH_LLM_CACHE_AFFINITY = "HINDSIGHT_API_MENTAL_MODEL_REFRESH_LLM_CACHE_AFFINITY"
@@ -661,11 +614,11 @@ ENV_RERANKER_RETRY_BUDGET = "HINDSIGHT_API_RERANKER_RETRY_BUDGET"
 ENV_EMBEDDINGS_GEMINI_API_KEY = "HINDSIGHT_API_EMBEDDINGS_GEMINI_API_KEY"
 ENV_EMBEDDINGS_GEMINI_MODEL = "HINDSIGHT_API_EMBEDDINGS_GEMINI_MODEL"
 ENV_EMBEDDINGS_GEMINI_OUTPUT_DIMENSIONALITY = "HINDSIGHT_API_EMBEDDINGS_GEMINI_OUTPUT_DIMENSIONALITY"
-ENV_EMBEDDINGS_GEMINI_FORCE_IPV4 = "HINDSIGHT_API_EMBEDDINGS_GEMINI_FORCE_IPV4"
-ENV_EMBEDDINGS_GEMINI_BATCH_SIZE = "HINDSIGHT_API_EMBEDDINGS_GEMINI_BATCH_SIZE"
 ENV_EMBEDDINGS_VERTEXAI_PROJECT_ID = "HINDSIGHT_API_EMBEDDINGS_VERTEXAI_PROJECT_ID"
 ENV_EMBEDDINGS_VERTEXAI_REGION = "HINDSIGHT_API_EMBEDDINGS_VERTEXAI_REGION"
 ENV_EMBEDDINGS_VERTEXAI_SERVICE_ACCOUNT_KEY = "HINDSIGHT_API_EMBEDDINGS_VERTEXAI_SERVICE_ACCOUNT_KEY"
+ENV_EMBEDDINGS_GEMINI_FORCE_IPV4 = "HINDSIGHT_API_EMBEDDINGS_GEMINI_FORCE_IPV4"
+ENV_EMBEDDINGS_GEMINI_BATCH_SIZE = "HINDSIGHT_API_EMBEDDINGS_GEMINI_BATCH_SIZE"
 
 # Cohere configuration (separate for embeddings and reranker)
 ENV_EMBEDDINGS_COHERE_API_KEY = "HINDSIGHT_API_EMBEDDINGS_COHERE_API_KEY"
@@ -916,43 +869,6 @@ ENV_LOOP_WATCHDOG_STALL_THRESHOLD_MS = "HINDSIGHT_API_LOOP_WATCHDOG_STALL_THRESH
 ENV_LOOP_WATCHDOG_POLL_INTERVAL_MS = "HINDSIGHT_API_LOOP_WATCHDOG_POLL_INTERVAL_MS"
 ENV_DB_ACQUIRE_WARN_THRESHOLD_MS = "HINDSIGHT_API_DB_ACQUIRE_WARN_THRESHOLD_MS"
 
-# Codex (ChatGPT OAuth) credentials directory. Overrides the process-wide
-# CODEX_HOME for the primary LLM; indexed members set their own
-# (HINDSIGHT_API_<OP>LLM_<n>_CODEX_HOME) so a chain can span two profiles.
-ENV_LLM_CODEX_HOME = "HINDSIGHT_API_LLM_CODEX_HOME"
-
-# chatgpt provider (Sign in with ChatGPT) credential directory: holds
-# credentials.json and this host's host_id. Server-level only.
-ENV_LLM_CHATGPT_HOME = "HINDSIGHT_API_LLM_CHATGPT_HOME"
-
-# xai-oauth provider. The token store is written by the `login` entrypoint and read on
-# every call; the rest exist so a deployment can point at a different OAuth app.
-ENV_XAI_OAUTH_TOKEN_PATH = "HINDSIGHT_API_XAI_OAUTH_TOKEN_PATH"
-ENV_XAI_OAUTH_CLIENT_ID = "HINDSIGHT_API_XAI_OAUTH_CLIENT_ID"
-ENV_XAI_OAUTH_SCOPE = "HINDSIGHT_API_XAI_OAUTH_SCOPE"
-ENV_XAI_OAUTH_REFRESH_TIMEOUT_SECONDS = "HINDSIGHT_API_XAI_OAUTH_REFRESH_TIMEOUT_SECONDS"
-ENV_XAI_OAUTH_REFRESH_SKEW_SECONDS = "HINDSIGHT_API_XAI_OAUTH_REFRESH_SKEW_SECONDS"
-ENV_XAI_OAUTH_BASE_URL = "HINDSIGHT_API_XAI_OAUTH_BASE_URL"
-ENV_XAI_OAUTH_DEBUG_HEADERS = "HINDSIGHT_API_XAI_OAUTH_DEBUG_HEADERS"
-
-# Vertex AI configuration
-ENV_LLM_VERTEXAI_PROJECT_ID = "HINDSIGHT_API_LLM_VERTEXAI_PROJECT_ID"
-ENV_LLM_VERTEXAI_REGION = "HINDSIGHT_API_LLM_VERTEXAI_REGION"
-ENV_LLM_VERTEXAI_SERVICE_ACCOUNT_KEY = "HINDSIGHT_API_LLM_VERTEXAI_SERVICE_ACCOUNT_KEY"
-
-# Gemini safety settings
-ENV_LLM_GEMINI_SAFETY_SETTINGS = "HINDSIGHT_API_LLM_GEMINI_SAFETY_SETTINGS"
-
-# Gemini prompt caching. When enabled, retain fact-extraction reuses a
-# CachedContent prefix for the static system_instruction + response_schema,
-# cutting per-call input cost on workloads with many small documents.
-# Provider-agnostic prompt-prefix caching. Providers that support it (currently
-# Gemini/Vertex via CachedContent) reuse the large, fixed, bank-agnostic system
-# prefix at the cached-input rate; providers that don't simply ignore it. On by
-# default — the prefix is bank-agnostic so a single cache is shared across all
-# banks, and creation soft-fails to an uncached call, so it never breaks a request.
-ENV_LLM_PROMPT_CACHE_ENABLED = "HINDSIGHT_API_LLM_PROMPT_CACHE_ENABLED"
-
 # Opt-in diagnostic: when truthy, log the exact request behind any LLM 4xx (the
 # serialized request config with message bodies stripped + length-capped per-message
 # previews). Off by default; server-level only. See engine/providers/llm_debug.py.
@@ -1120,7 +1036,7 @@ ENV_WEBHOOK_ALLOWED_HOSTS = "HINDSIGHT_API_WEBHOOK_ALLOWED_HOSTS"
 # an information-exfiltration primitive. The delivery status is always returned.
 ENV_WEBHOOK_EXPOSE_RESPONSE_BODY = "HINDSIGHT_API_WEBHOOK_EXPOSE_RESPONSE_BODY"
 
-# Built-in llama.cpp configuration (for provider=llamacpp)
+# Built-in llama.cpp configuration (for provider=openai with base_url=llamacpp://managed)
 ENV_LLAMACPP_MODEL_PATH = "HINDSIGHT_API_LLAMACPP_MODEL_PATH"
 ENV_LLAMACPP_GPU_LAYERS = "HINDSIGHT_API_LLAMACPP_GPU_LAYERS"
 ENV_LLAMACPP_CONTEXT_SIZE = "HINDSIGHT_API_LLAMACPP_CONTEXT_SIZE"
@@ -1285,6 +1201,7 @@ ENV_RECALL_BUDGET_MAX = "HINDSIGHT_API_RECALL_BUDGET_MAX"
 ENV_BM25_MIN_SCORE = "HINDSIGHT_API_BM25_MIN_SCORE"
 ENV_BM25_MAX_QUERY_TERMS = "HINDSIGHT_API_BM25_MAX_QUERY_TERMS"
 ENV_BM25_SELECTIVE_TERMS = "HINDSIGHT_API_BM25_SELECTIVE_TERMS"
+ENV_TEXT_SEARCH_EXTENSION_NATIVE_MAX_TERM_DOC_FREQ = "HINDSIGHT_API_TEXT_SEARCH_EXTENSION_NATIVE_MAX_TERM_DOC_FREQ"
 ENV_RECALL_MAX_CANDIDATES_PER_SOURCE = "HINDSIGHT_API_RECALL_MAX_CANDIDATES_PER_SOURCE"
 # Per-strategy recall boost. Prioritises specific retrieval arms (semantic,
 # bm25, graph, temporal) on recall via a human priority level — e.g.
@@ -1349,34 +1266,8 @@ PROVIDER_DEFAULT_MODELS = {
     "openai": "gpt-5-nano",
     "openai-responses": "gpt-5.6",
     "anthropic": "claude-haiku-5-5",
-    "gemini": "gemini-3.8-flash",
-    "groq": "openai/gpt-oss-120b",
-    "minimax": "MiniMax-M3",
-    "deepseek": "deepseek-v4-flash",
-    "zai": "glm-5.3-flash",
-    "opencode-go": "deepseek-v4-flash",
-    "atlas": "deepseek-ai/deepseek-v4-pro",
-    "meta": "muse-spark-1.3",
-    "ollama": "gemma3:12b",
-    "ollama-cloud": "gemma3:12b",
-    "llamacpp": "gemma-4-e2b-it",
-    "lmstudio": "local-model",
-    "vertexai": "google/gemini-3.1-flash-lite",
-    "openai-codex": "gpt-5.6-luna",
-    "chatgpt": "gpt-6-luna",
-    "cursor": "auto",
-    "antigravity": "gemini-3.8-flash-low",
-    "github-copilot": "gpt-5.6-terra",
     "mock": "mock-model",
     "none": "none",
-    "litellm": "gpt-5-nano",
-    "bedrock": "us.amazon.nova-2-lite-v1:0",
-    "volcano": "doubao-pro-32k",
-    "openrouter": "qwen/qwen3.5-9b",
-    "requesty": "openai/gpt-5-nano",
-    "fireworks": "accounts/fireworks/models/deepseek-v4-flash",
-    "nous": "deepseek/deepseek-v4-flash",
-    "xai-oauth": "grok-4.5",
 }
 DEFAULT_LLM_MODEL = "gpt-5-nano"  # Fallback if provider not in table
 # Built-in llama.cpp defaults
@@ -1386,9 +1277,8 @@ DEFAULT_LLAMACPP_CHAT_FORMAT = None  # None = auto-detect from GGUF metadata
 DEFAULT_LLAMACPP_NO_GRAMMAR = False  # True = disable JSON grammar enforcement (faster but less reliable)
 DEFAULT_LLAMACPP_EXTRA_ARGS = None  # Space-separated extra CLI args for llama.cpp server
 
-# True = ask schema-capable backends to grammar-enforce structured output via
-# json_schema strict (OpenAI-compatible, LiteLLM; Gemini already enforces its
-# native response_schema). Default False keeps the soft "schema-in-prompt +
+# True = ask Chat Completions endpoints to grammar-enforce structured output via
+# ``json_schema`` strict mode. Default False keeps the soft "schema-in-prompt +
 # json_object" path, which weaker self-hosted instruction-followers can violate
 # (prose preambles, markdown fences, invalid JSON) — wedging retain/consolidation
 # on parse retries.
@@ -1416,7 +1306,6 @@ DEFAULT_LLM_SUPPORTS_STRING_PATTERN = False
 # ap-southeast-2 / au.* rejects it, us-east-1 / us.* accepts it, so this is opt-in
 # rather than keyed off the provider. Default False keeps ``response_format``, which
 # every other LiteLLM backend handles natively.
-DEFAULT_LLM_STRUCTURED_OUTPUT_IN_PROMPT = False
 
 DEFAULT_LLM_MAX_CONCURRENT = 2
 DEFAULT_LLM_MAX_RETRIES = 3  # Max retry attempts for LLM API calls
@@ -1444,30 +1333,16 @@ DEFAULT_LLM_HTTP_LOG_LEVEL = "WARNING"
 # background against a queue and keep the 120s, where the deadline is there to stop runaway
 # generation rather than to keep a request responsive.
 #
-# 30s is chosen against the *retry ladder*, not against a single call: a stalled attempt is
-# retried (see _TIMEOUT_RETRIES in providers/gemini_llm.py), so what has to fit inside a
-# caller's patience is deadline x attempts, and 30x3 = 90s does. A first pass at 60s did not:
-# CI logs showed reflect calls answering in 1-4s but stalling on roughly a quarter of
-# attempts, so two stalls in a row landed right back on 120s. The headroom over a healthy
-# call is still an order of magnitude.
+# 30s is chosen against the retry ladder, not against a single call: a stalled attempt is
+# retried by the active protocol, so what has to fit inside a caller's patience is
+# deadline x attempts, and 30x3 = 90s does. A first pass at 60s did not: CI logs showed
+# reflect calls answering in 1-4s but stalling on roughly a quarter of attempts, so two
+# stalls in a row landed right back on 120s. The headroom over a healthy call is still an
+# order of magnitude.
 DEFAULT_REFLECT_LLM_TIMEOUT = 30.0  # seconds
 DEFAULT_REFLECT_LLM_REASONING_EFFORT = "none"
 DEFAULT_CONSOLIDATION_LLM_REASONING_EFFORT = "medium"
 DEFAULT_LLM_SEND_BANK_AS_USER = False  # Opt-in: tag provider calls with user=<bank_id>
-
-# Codex credentials directory (None = CODEX_HOME, else ~/.codex)
-DEFAULT_LLM_CODEX_HOME = None
-
-# chatgpt credentials directory (None = ~/.hindsight/chatgpt)
-DEFAULT_LLM_CHATGPT_HOME = None
-
-# Vertex AI defaults
-DEFAULT_LLM_VERTEXAI_PROJECT_ID = None  # Required for Vertex AI
-DEFAULT_LLM_VERTEXAI_REGION = "us-central1"
-DEFAULT_LLM_VERTEXAI_SERVICE_ACCOUNT_KEY = None  # Optional, uses ADC if not set
-
-# Gemini safety settings defaults
-DEFAULT_LLM_GEMINI_SAFETY_SETTINGS = None  # None = use Gemini default safety settings
 
 DEFAULT_EMBEDDINGS_PROVIDER = "local"
 DEFAULT_EMBEDDINGS_LOCAL_MODEL = "qwen3-0.6b"
@@ -1570,6 +1445,13 @@ DEFAULT_BM25_MAX_QUERY_TERMS = 16
 # better for recall at no extra cost when stats exist; set False to opt out of
 # the catalog read and cap by position instead. Ignored when the cap is 0.
 DEFAULT_BM25_SELECTIVE_TERMS = True
+# Drop native BM25 query terms whose tenant-wide document frequency (share of
+# rows containing the term, from pg_stats) is above this ceiling, whatever the
+# query length — the cap above only prunes queries longer than the cap, so a
+# short query of common words still matches (and ts_rank_cd-ranks) a large share
+# of the bank and can push PostgreSQL off the GIN index (#6953). The rarest term
+# is always kept so the query never goes empty. 1.0 keeps every term (off).
+DEFAULT_TEXT_SEARCH_EXTENSION_NATIVE_MAX_TERM_DOC_FREQ = 1.0
 # Per-source candidate cap applied to each retrieval arm (semantic, BM25, graph,
 # temporal) before RRF, so a single over-expanding backend cannot fill the
 # reranker's global candidate budget on its own. 0 disables the cap.
@@ -1727,7 +1609,8 @@ DEFAULT_RERANKER_TYPESAFE_BASE_URL = "https://api.typesafe.ai"
 # Hindsight Inference: embeddings (OpenAI-compatible /v1/embeddings), reranking (Cohere-style
 # /v1/rerank) and the decision model (System One). hs-rerank-1 reranks and hs-decide-1-flash decides.
 # Keys come from the provider's own *_HINDSIGHT_API_KEY or `hindsight-admin cloud login`.
-HINDSIGHT_INFERENCE_URL = "https://inference.hindsight.vectorize.io"
+HINDSIGHT_INFERENCE_URL = "https://inference.hindsight.ai"
+_LEGACY_HINDSIGHT_INFERENCE_URL = "https://inference.hindsight.vectorize.io"
 DEFAULT_EMBEDDINGS_HINDSIGHT_MODEL = "hs-embed-1"
 DEFAULT_RERANKER_HINDSIGHT_MODEL = "hs-rerank-1"
 DEFAULT_RERANKER_TYPESAFE_MAX_CONCURRENT = 24
@@ -1880,12 +1763,6 @@ DEFAULT_LOG_LEVEL = "info"
 DEFAULT_LOG_FORMAT = "text"  # Options: "text", "json"
 DEFAULT_WORKERS = 1
 DEFAULT_ACCESS_LOG = False
-DEFAULT_XAI_OAUTH_CLIENT_ID = "b1a00492-073a-47ea-816f-4c329264a828"
-DEFAULT_XAI_OAUTH_SCOPE = "openid profile email offline_access grok-cli:access api:access"
-DEFAULT_XAI_OAUTH_REFRESH_SKEW_SECONDS = 60.0
-DEFAULT_XAI_OAUTH_REFRESH_TIMEOUT_SECONDS = 20.0
-DEFAULT_XAI_OAUTH_BASE_URL = "https://api.x.ai/v1"
-DEFAULT_XAI_OAUTH_DEBUG_HEADERS = False
 # Long enough that a fold has a real chance to drain the backlog — retrying into a
 # still-full store just sheds again and burns the claim — and short enough that a
 # cleared backlog is not left waiting. Deferrals do not count against max_retries.
@@ -2083,7 +1960,6 @@ DEFAULT_RETAIN_ENTITY_RESOLUTION_BATCH_SIZE = 100  # Unique entity names per pg_
 # signal is noise, while the cost is a synchronous SequenceMatcher call per candidate.
 DEFAULT_RETAIN_ENTITY_RESOLUTION_MAX_CANDIDATES = 200
 DEFAULT_RETAIN_BATCH_ENABLED = False  # Use LLM Batch API for fact extraction (only when async=True)
-DEFAULT_LLM_PROMPT_CACHE_ENABLED = True  # Reuse the fixed system prefix via provider prompt caching
 DEFAULT_LLM_DEBUG_DUMP_4XX = False  # Log the exact request behind any LLM 4xx (diagnostic, off by default)
 DEFAULT_RETAIN_BATCH_POLL_INTERVAL_SECONDS = 60  # Batch API polling interval in seconds
 
@@ -2982,24 +2858,6 @@ def _env_default_model(provider_env: str) -> str | None:
     return _get_default_model_for_provider(provider) if provider else None
 
 
-def _parse_llm_router_config(env_var: str) -> dict | None:
-    """
-    Parse a LiteLLM Router configuration from a JSON env var.
-
-    The value is forwarded verbatim to ``litellm.Router(**config)``. We only
-    check that it parses as JSON; LiteLLM Router is authoritative about the
-    shape (``model_list``, ``fallbacks``, ``routing_strategy``, …). See
-    https://docs.litellm.ai/docs/routing.
-    """
-    raw = os.getenv(env_var, "").strip()
-    if not raw:
-        return None
-    try:
-        return json.loads(raw)
-    except json.JSONDecodeError as e:
-        raise ValueError(f"Invalid {env_var}: invalid JSON: {e}") from e
-
-
 @dataclass
 class LLMMemberConfig:
     """One extra LLM in a multi-LLM chain, configured via indexed env vars.
@@ -3022,14 +2880,7 @@ class LLMMemberConfig:
     reasoning_effort: str | None = None
     extra_body: dict | None = None
     default_headers: dict | None = None
-    bedrock_service_tier: str | None = None
-    gemini_service_tier: str | None = None
     cache_affinity: str | None = None
-    codex_home: str | None = None
-    vertexai_project_id: str | None = None
-    vertexai_region: str | None = None
-    vertexai_service_account_key: str | None = None
-    litellmrouter_config: dict | None = None
     timeout: float | None = None
     max_retries: int | None = None
 
@@ -3167,7 +3018,7 @@ def _parse_llm_members(prefix: str) -> list[LLMMemberConfig]:
     ``_TIMEOUT`` and ``_MAX_RETRIES`` are optional per-member overrides of the
     operation's request policy; unset means inherit it.
     """
-    from .provider_auth import requires_api_key
+    from .provider_auth import requires_api_key, validate_llm_provider
 
     members: list[LLMMemberConfig] = []
     index = 1
@@ -3177,13 +3028,13 @@ def _parse_llm_members(prefix: str) -> list[LLMMemberConfig]:
         if not provider:
             break
 
+        provider = validate_llm_provider(provider)
         api_key = os.getenv(base + "API_KEY") or None
-        if not api_key and requires_api_key(provider):
+        if not api_key and requires_api_key(provider, os.getenv(base + "BASE_URL")):
             raise ValueError(
                 f"{base}API_KEY is required for provider '{provider}' (member {index} of the multi-LLM chain)."
             )
 
-        gemini_service_tier = os.getenv(base + "GEMINI_SERVICE_TIER")
         members.append(
             LLMMemberConfig(
                 provider=provider,
@@ -3194,15 +3045,6 @@ def _parse_llm_members(prefix: str) -> list[LLMMemberConfig]:
                 extra_body=json.loads(os.getenv(base + "EXTRA_BODY", "null")),
                 default_headers=json.loads(os.getenv(base + "DEFAULT_HEADERS", "null")),
                 cache_affinity=os.getenv(base + "CACHE_AFFINITY") or None,
-                bedrock_service_tier=os.getenv(base + "BEDROCK_SERVICE_TIER") or None,
-                gemini_service_tier=(
-                    parse_gemini_service_tier(gemini_service_tier) if provider.lower() == "gemini" else None
-                ),
-                codex_home=os.getenv(base + "CODEX_HOME") or None,
-                vertexai_project_id=os.getenv(base + "VERTEXAI_PROJECT_ID") or None,
-                vertexai_region=os.getenv(base + "VERTEXAI_REGION") or None,
-                vertexai_service_account_key=os.getenv(base + "VERTEXAI_SERVICE_ACCOUNT_KEY") or None,
-                litellmrouter_config=_parse_llm_router_config(base + "LITELLMROUTER_CONFIG"),
                 timeout=_member_opt_float(base, "TIMEOUT", None),
                 max_retries=_member_opt_int(base, "MAX_RETRIES", None),
             )
@@ -3631,17 +3473,14 @@ class HindsightConfig:
     # each model runs at its own default effort. A configured value is a statement about
     # the deployment and is sent as given (issue #3449).
     llm_reasoning_effort: str | None
-    llm_groq_service_tier: str  # Groq: "on_demand", "flex", or "auto"
     llm_openai_service_tier: str | None  # OpenAI: None (default) or "flex" (50% cheaper)
-    llm_bedrock_service_tier: str | None  # Bedrock: None (default), "flex", "priority", or "reserved"
-    llm_gemini_service_tier: str | None  # Gemini: None (default) or "flex" (50% cheaper)
     llm_extra_body: (
         dict | None
     )  # Extra body params merged into OpenAI-compatible API calls (e.g. {"chat_template_kwargs": {"enable_thinking": true}})
     llm_default_headers: (
         dict | None
     )  # Custom headers passed as default_headers to provider SDK clients (e.g. {"X-Component-Id": "hindsight"} for proxies / request tracing)
-    # Backend prompt-cache pinning for the OpenAI-compatible providers and Fireworks:
+    # Backend prompt-cache pinning for the Chat Completions protocol:
     # "none" (default),
     # "xai_conv_id", "openai_prompt_cache_key" or "auto". Static (server-level) like the
     # two fields above -- it is a transport detail of the configured endpoint, not a
@@ -3663,24 +3502,18 @@ class HindsightConfig:
         default=DEFAULT_LLM_SUPPORTS_STRING_PATTERN,
         kw_only=True,
     )  # Whether structured-output schemas accept JSON Schema pattern
-    llm_structured_output_in_prompt: bool = field(
-        default=DEFAULT_LLM_STRUCTURED_OUTPUT_IN_PROMPT,
-        kw_only=True,
-    )  # LiteLLM-backed providers: the structured-output schema in the prompt, not response_format
     # Tags outbound OpenAI-compatible LLM + embedding calls with `user=<bank_id>` for
     # per-bank cost attribution. Downstream cost gateways (OpenRouter usage accounting,
     # LiteLLM, Helicone) key attribution on the OpenAI `user` field. Opt-in; never
     # overrides a `user` the caller already set.
     llm_send_bank_as_user: bool
-    # Optional native Ollama context window override. Unset lets Ollama use the
-    # model/server default instead of forcing a Hindsight-wide value.
-    llm_ollama_num_ctx: int | None = field(default=None, kw_only=True)
     # Tri-state override for "can this LLM read images?". None defers to the
     # provider's own answer; True/False overrides it. See ENV_LLM_VISION.
     llm_vision: bool | None = field(default=None, kw_only=True)
-    # Tri-state override for "mark the prompt for the cache?" on LiteLLM. None defers to the
-    # model name. See ENV_LLM_LITELLM_PROMPT_CACHE.
-    llm_litellm_prompt_cache: bool | None = field(default=None, kw_only=True)
+    # Per-model versions of llm_vision: the model that reads retain attachments, and reflect's.
+    # None falls back to llm_vision. See ENV_VLM_VISION.
+    vlm_vision: bool | None = field(default=None, kw_only=True)
+    reflect_llm_vision: bool | None = field(default=None, kw_only=True)
     # Tri-state override for "does the backend honour json_object?". None defers to
     # the provider's default. See ENV_LLM_OPENAI_COMPATIBLE_JSON_MODE.
     llm_openai_compatible_json_mode: bool | None = field(default=None, kw_only=True)
@@ -3698,39 +3531,11 @@ class HindsightConfig:
     llm_temperature_consolidation: float | None
     llm_temperature_mental_model_refresh: float | None
 
-    # LiteLLM Router chain (provider-specific; consumed by the "litellmrouter" provider).
-    # List of deployment dicts evaluated in order with fallback on transient errors.
-    # Each entry: {"provider": str, "model": str, "api_key": str | None, "base_url": str | None}.
-    # Treated as a credential field because entries embed api keys.
-    llm_litellmrouter_config: dict | None
-
-    # Codex credentials directory for the primary LLM. Server-level only (not
-    # bank-configurable): it is a filesystem path to a credential store, so
-    # accepting it over the config API would let a bank point the server at an
-    # arbitrary file.
-    llm_codex_home: str | None
-
-    # chatgpt credential directory (None = ~/.hindsight/chatgpt). Server-level
-    # only, for the same reason as llm_codex_home.
-    llm_chatgpt_home: str | None
-
-    # Vertex AI configuration
-    llm_vertexai_project_id: str | None
-    llm_vertexai_region: str
-    llm_vertexai_service_account_key: str | None
-
-    # Gemini safety settings (None = use Gemini defaults; list of dicts with category/threshold)
-    llm_gemini_safety_settings: list | None
-
-    # Gemini prompt caching toggle. When True, retain extraction reuses a
-    # CachedContent prefix for its system prompt + response schema.
-    llm_prompt_cache_enabled: bool
-
     # Opt-in diagnostic: log the exact request behind any LLM 4xx. Off by default;
     # server-level only (not per-bank overridable). See engine/providers/llm_debug.py.
     llm_debug_dump_4xx: bool
 
-    # Built-in llama.cpp configuration (for provider=llamacpp)
+    # Built-in llama.cpp configuration (for provider=openai with base_url=llamacpp://managed)
     llamacpp_model_path: str | None  # Path to GGUF file (None = auto-download default)
     llamacpp_gpu_layers: int  # -1 = all layers on GPU, 0 = CPU only
     llamacpp_context_size: int  # Context window size
@@ -3763,15 +3568,9 @@ class HindsightConfig:
     retain_llm_initial_backoff: float | None
     retain_llm_max_backoff: float | None
     retain_llm_timeout: float | None
-    retain_llm_litellmrouter_config: dict | None
     retain_llm_reasoning_effort: str | None
     retain_llm_extra_body: dict | None
     retain_llm_cache_affinity: str | None
-
-    # Fireworks AI batch inference (static, server-level)
-    fireworks_account_id: str | None
-    fireworks_batch_base_url: str
-    fireworks_batch_max_wait_seconds: int
 
     reflect_llm_provider: str | None
     reflect_llm_api_key: str | None
@@ -3782,7 +3581,6 @@ class HindsightConfig:
     reflect_llm_initial_backoff: float | None
     reflect_llm_max_backoff: float | None
     reflect_llm_timeout: float | None
-    reflect_llm_litellmrouter_config: dict | None
     reflect_llm_reasoning_effort: str | None
     reflect_llm_extra_body: dict | None
     reflect_llm_cache_affinity: str | None
@@ -3796,7 +3594,6 @@ class HindsightConfig:
     consolidation_llm_initial_backoff: float | None
     consolidation_llm_max_backoff: float | None
     consolidation_llm_timeout: float | None
-    consolidation_llm_litellmrouter_config: dict | None
     consolidation_llm_reasoning_effort: str | None
     consolidation_llm_extra_body: dict | None
     consolidation_llm_cache_affinity: str | None
@@ -3813,7 +3610,6 @@ class HindsightConfig:
     mental_model_refresh_llm_initial_backoff: float | None
     mental_model_refresh_llm_max_backoff: float | None
     mental_model_refresh_llm_timeout: float | None
-    mental_model_refresh_llm_litellmrouter_config: dict | None
     mental_model_refresh_llm_reasoning_effort: str | None
     mental_model_refresh_llm_extra_body: dict | None
     mental_model_refresh_llm_cache_affinity: str | None
@@ -3847,10 +3643,10 @@ class HindsightConfig:
     embeddings_gemini_api_key: str | None
     embeddings_gemini_model: str
     embeddings_gemini_output_dimensionality: int | None
-    embeddings_gemini_force_ipv4: bool
     embeddings_vertexai_project_id: str | None
     embeddings_vertexai_region: str | None
     embeddings_vertexai_service_account_key: str | None
+    embeddings_gemini_force_ipv4: bool
 
     # Reranker
     reranker_provider: str
@@ -3936,15 +3732,8 @@ class HindsightConfig:
     profile: str | None  # Raw JSON; parsed by hindsight_api.profiling
     file_storage_extension: str | None  # "module.path:ClassName"
     backpressure_defer_seconds: int
-    xai_oauth_token_path: str | None  # None = ~/.hindsight/xai_oauth.json
-    xai_oauth_client_id: str
-    xai_oauth_scope: str
-    xai_oauth_refresh_timeout_seconds: float
-    xai_oauth_refresh_skew_seconds: float
     # None when unset: the provider only treats this as a deployment-wide override of the
     # caller's base_url when the operator actually set it.
-    xai_oauth_base_url: str | None
-    xai_oauth_debug_headers: bool
     log_format: str
     log_json_fields: list[str] | None  # None = all fields; explicit list = allowlist
     mcp_enabled: bool
@@ -4302,6 +4091,7 @@ class HindsightConfig:
     reranker_members: list[RerankerMemberConfig] = field(default_factory=list)
     bm25_max_query_terms: int = DEFAULT_BM25_MAX_QUERY_TERMS
     bm25_selective_terms: bool = DEFAULT_BM25_SELECTIVE_TERMS
+    text_search_extension_native_max_term_doc_freq: float = DEFAULT_TEXT_SEARCH_EXTENSION_NATIVE_MAX_TERM_DOC_FREQ
 
     # Webhook SSRF hardening (static, server-level only — deliberately NOT
     # per-bank configurable: a tenant must not be able to re-open the private
@@ -4457,11 +4247,6 @@ class HindsightConfig:
         "consolidation_llm_api_key",
         "mental_model_refresh_llm_api_key",
         # LiteLLM Router chains — entries embed api_keys and base_urls
-        "llm_litellmrouter_config",
-        "retain_llm_litellmrouter_config",
-        "reflect_llm_litellmrouter_config",
-        "consolidation_llm_litellmrouter_config",
-        "mental_model_refresh_llm_litellmrouter_config",
         # Multi-LLM chains — members embed api_keys and base_urls
         "llm_members",
         "retain_llm_members",
@@ -4488,11 +4273,10 @@ class HindsightConfig:
         "reranker_nvidia_base_url",
         "reranker_typesafe_base_url",
         # Service Account Keys
-        "llm_vertexai_service_account_key",
-        "embeddings_vertexai_service_account_key",
         "reranker_google_service_account_key",
         # Embeddings API keys
         "embeddings_gemini_api_key",
+        "embeddings_vertexai_service_account_key",
         "embeddings_openai_api_key",
         "embeddings_zeroentropy_api_key",
         "embeddings_nvidia_api_key",
@@ -4509,11 +4293,6 @@ class HindsightConfig:
         "file_parser_iris_token",
         "file_parser_llama_parse_api_key",
         # Legacy MCP bearer token, checked ahead of the tenant extension's own auth.
-        # xai-oauth: the client id and the token-store path both describe how this
-        # deployment authenticates, and the store path points at a file holding a grant.
-        "xai_oauth_client_id",
-        "xai_oauth_token_path",
-        "xai_oauth_base_url",
         # Decision model keys and endpoints, global and per operation
         "decision_model_api_key",
         "decision_model_base_url",
@@ -4526,8 +4305,6 @@ class HindsightConfig:
         # Knowledge-bank reranker key and endpoint
         "kb_reranker_api_key",
         "kb_reranker_url",
-        # chatgpt: points at a directory holding an OAuth grant.
-        "llm_chatgpt_home",
     }
 
     # CONFIGURABLE_FIELDS: Safe behavioral settings that can be customized per-tenant/bank
@@ -4615,8 +4392,6 @@ class HindsightConfig:
         "disposition_skepticism",
         "disposition_literalism",
         "disposition_empathy",
-        # Gemini safety settings (controls content filtering for Gemini/VertexAI providers)
-        "llm_gemini_safety_settings",
         # Memory Defense policy (validated against DefensePolicy schema on write)
         "memory_defense",
         # Knowledge banks a memory bank reads as authoritative documents
@@ -4767,13 +4542,23 @@ class HindsightConfig:
         # memory operation. Fail at startup so the control plane reports an
         # unconfigured backend instead of presenting a healthy shell that errors
         # on every retain/recall/reflect.
-        from .provider_auth import requires_api_key
+        from .provider_auth import requires_api_key, validate_llm_provider
 
-        if requires_api_key(self.llm_provider) and not (self.llm_api_key or "").strip():
+        for provider in (
+            self.llm_provider,
+            self.retain_llm_provider,
+            self.vlm_provider,
+            self.reflect_llm_provider,
+            self.consolidation_llm_provider,
+            self.mental_model_refresh_llm_provider,
+        ):
+            if provider:
+                validate_llm_provider(provider)
+
+        if requires_api_key(self.llm_provider, self.llm_base_url) and not (self.llm_api_key or "").strip():
             raise ValueError(
                 f"{ENV_LLM_API_KEY} is required for LLM provider '{self.llm_provider}'. "
-                "Configure it in the profile before starting the daemon, or choose a "
-                "provider that authenticates out-of-band (ollama, llamacpp, openai-codex, ...)."
+                "Configure an API key or use a local Chat Completions endpoint."
             )
 
         for operation in DECISION_MODEL_OPERATIONS:
@@ -4858,6 +4643,7 @@ class HindsightConfig:
             "graph_seed_min_similarity",
             "temporal_semantic_min_similarity",
             "semantic_link_min_similarity",
+            "text_search_extension_native_max_term_doc_freq",
         ):
             value = getattr(self, field_name)
             if not 0.0 <= value <= 1.0:
@@ -4867,18 +4653,6 @@ class HindsightConfig:
             raise ValueError(f"Invalid bm25_max_query_terms: {self.bm25_max_query_terms}. Must be >= 0")
 
         # Validate bedrock_service_tier
-        valid_bedrock_tiers = (None, "flex", "priority", "reserved")
-        if self.llm_bedrock_service_tier not in valid_bedrock_tiers:
-            raise ValueError(
-                f"Invalid HINDSIGHT_API_LLM_BEDROCK_SERVICE_TIER: "
-                f"{self.llm_bedrock_service_tier!r}. Must be one of: "
-                f"{', '.join(t for t in valid_bedrock_tiers if t is not None)}. "
-                f"Note: 'standard' is not a valid Bedrock service tier -- use unset for default tier."
-            )
-
-        # Validate gemini_service_tier
-        self.llm_gemini_service_tier = parse_gemini_service_tier(self.llm_gemini_service_tier)
-
         # When LLM provider is "none", force chunks-only mode and disable LLM-dependent features
         if self.llm_provider == "none":
             self.retain_extraction_mode = "chunks"
@@ -5048,14 +4822,7 @@ class HindsightConfig:
             llm_connect_timeout=float(os.getenv(ENV_LLM_CONNECT_TIMEOUT, str(DEFAULT_LLM_CONNECT_TIMEOUT))),
             llm_http_log_level=os.getenv(ENV_LLM_HTTP_LOG_LEVEL, DEFAULT_LLM_HTTP_LOG_LEVEL),
             llm_reasoning_effort=os.getenv(ENV_LLM_REASONING_EFFORT) or None,
-            llm_groq_service_tier=os.getenv(ENV_LLM_GROQ_SERVICE_TIER, DEFAULT_LLM_GROQ_SERVICE_TIER),
             llm_openai_service_tier=os.getenv(ENV_LLM_OPENAI_SERVICE_TIER, DEFAULT_LLM_OPENAI_SERVICE_TIER),
-            llm_bedrock_service_tier=os.getenv(ENV_LLM_BEDROCK_SERVICE_TIER) or None,
-            llm_gemini_service_tier=(
-                parse_gemini_service_tier(os.getenv(ENV_LLM_GEMINI_SERVICE_TIER) or DEFAULT_LLM_GEMINI_SERVICE_TIER)
-                if llm_provider.lower() == "gemini"
-                else None
-            ),
             llm_extra_body=json.loads(os.getenv(ENV_LLM_EXTRA_BODY, "null")),
             llm_default_headers=json.loads(os.getenv(ENV_LLM_DEFAULT_HEADERS, "null")),
             llm_cache_affinity=os.getenv(ENV_LLM_CACHE_AFFINITY, DEFAULT_LLM_CACHE_AFFINITY) or None,
@@ -5069,16 +4836,11 @@ class HindsightConfig:
                 ENV_LLM_SUPPORTS_STRING_PATTERN,
                 DEFAULT_LLM_SUPPORTS_STRING_PATTERN,
             ),
-            llm_structured_output_in_prompt=_parse_boolean_env(
-                ENV_LLM_STRUCTURED_OUTPUT_IN_PROMPT,
-                DEFAULT_LLM_STRUCTURED_OUTPUT_IN_PROMPT,
-            ),
             llm_send_bank_as_user=os.getenv(ENV_LLM_SEND_BANK_AS_USER, str(DEFAULT_LLM_SEND_BANK_AS_USER)).lower()
             in ("true", "1"),
             llm_vision=_parse_tristate_bool(ENV_LLM_VISION, os.getenv(ENV_LLM_VISION)),
-            llm_litellm_prompt_cache=_parse_tristate_bool(
-                ENV_LLM_LITELLM_PROMPT_CACHE, os.getenv(ENV_LLM_LITELLM_PROMPT_CACHE)
-            ),
+            vlm_vision=_parse_tristate_bool(ENV_VLM_VISION, os.getenv(ENV_VLM_VISION)),
+            reflect_llm_vision=_parse_tristate_bool(ENV_REFLECT_LLM_VISION, os.getenv(ENV_REFLECT_LLM_VISION)),
             llm_openai_compatible_json_mode=_parse_tristate_bool(
                 ENV_LLM_OPENAI_COMPATIBLE_JSON_MODE, os.getenv(ENV_LLM_OPENAI_COMPATIBLE_JSON_MODE)
             ),
@@ -5086,10 +4848,6 @@ class HindsightConfig:
             in ("true", "1"),
             retain_llm_openai_compatible_json_mode=_parse_tristate_bool(
                 ENV_RETAIN_LLM_OPENAI_COMPATIBLE_JSON_MODE, os.getenv(ENV_RETAIN_LLM_OPENAI_COMPATIBLE_JSON_MODE)
-            ),
-            llm_ollama_num_ctx=_parse_optional_positive_int(
-                ENV_LLM_OLLAMA_NUM_CTX,
-                os.getenv(ENV_LLM_OLLAMA_NUM_CTX),
             ),
             llm_temperature_verification=_resolve_operation_temperature(
                 ENV_LLM_TEMPERATURE_VERIFICATION, DEFAULT_LLM_TEMPERATURE_VERIFICATION
@@ -5104,21 +4862,6 @@ class HindsightConfig:
             llm_temperature_mental_model_refresh=_resolve_inherited_temperature(
                 ENV_LLM_TEMPERATURE_MENTAL_MODEL_REFRESH, llm_temperature_consolidation
             ),
-            llm_litellmrouter_config=_parse_llm_router_config(ENV_LLM_LITELLMROUTER_CONFIG),
-            # Codex (ChatGPT OAuth) credentials directory
-            llm_codex_home=os.getenv(ENV_LLM_CODEX_HOME) or DEFAULT_LLM_CODEX_HOME,
-            llm_chatgpt_home=os.getenv(ENV_LLM_CHATGPT_HOME, "").strip() or DEFAULT_LLM_CHATGPT_HOME,
-            # Vertex AI
-            llm_vertexai_project_id=os.getenv(ENV_LLM_VERTEXAI_PROJECT_ID) or DEFAULT_LLM_VERTEXAI_PROJECT_ID,
-            llm_vertexai_region=os.getenv(ENV_LLM_VERTEXAI_REGION, DEFAULT_LLM_VERTEXAI_REGION),
-            llm_vertexai_service_account_key=os.getenv(ENV_LLM_VERTEXAI_SERVICE_ACCOUNT_KEY)
-            or DEFAULT_LLM_VERTEXAI_SERVICE_ACCOUNT_KEY,
-            # Gemini safety settings (JSON-encoded list of {category, threshold} dicts)
-            llm_gemini_safety_settings=json.loads(os.getenv(ENV_LLM_GEMINI_SAFETY_SETTINGS, "null")),
-            llm_prompt_cache_enabled=os.getenv(
-                ENV_LLM_PROMPT_CACHE_ENABLED, str(DEFAULT_LLM_PROMPT_CACHE_ENABLED)
-            ).lower()
-            in ("1", "true", "yes", "on"),
             llm_debug_dump_4xx=os.getenv(ENV_LLM_DEBUG_DUMP_4XX, str(DEFAULT_LLM_DEBUG_DUMP_4XX)).lower()
             in ("1", "true", "yes", "on"),
             # Built-in llama.cpp configuration
@@ -5145,17 +4888,11 @@ class HindsightConfig:
             vlm_max_retries=_env_int(ENV_VLM_MAX_RETRIES),
             vlm_initial_backoff=_env_float(ENV_VLM_INITIAL_BACKOFF),
             vlm_max_backoff=_env_float(ENV_VLM_MAX_BACKOFF),
-            fireworks_account_id=os.getenv(ENV_FIREWORKS_ACCOUNT_ID) or None,
-            fireworks_batch_base_url=os.getenv(ENV_FIREWORKS_BATCH_BASE_URL) or DEFAULT_FIREWORKS_BATCH_BASE_URL,
-            fireworks_batch_max_wait_seconds=int(
-                os.getenv(ENV_FIREWORKS_BATCH_MAX_WAIT_SECONDS, str(DEFAULT_FIREWORKS_BATCH_MAX_WAIT_SECONDS))
-            ),
             retain_llm_max_concurrent=_env_int_or(ENV_RETAIN_LLM_MAX_CONCURRENT, DEFAULT_RETAIN_LLM_MAX_CONCURRENT),
             retain_llm_max_retries=_env_int(ENV_RETAIN_LLM_MAX_RETRIES),
             retain_llm_initial_backoff=_env_float(ENV_RETAIN_LLM_INITIAL_BACKOFF),
             retain_llm_max_backoff=_env_float(ENV_RETAIN_LLM_MAX_BACKOFF),
             retain_llm_timeout=_env_float(ENV_RETAIN_LLM_TIMEOUT),
-            retain_llm_litellmrouter_config=_parse_llm_router_config(ENV_RETAIN_LLM_LITELLMROUTER_CONFIG),
             retain_llm_reasoning_effort=os.getenv(ENV_RETAIN_LLM_REASONING_EFFORT) or None,
             retain_llm_extra_body=json.loads(os.getenv(ENV_RETAIN_LLM_EXTRA_BODY, "null")),
             retain_llm_cache_affinity=os.getenv(ENV_RETAIN_LLM_CACHE_AFFINITY) or None,
@@ -5168,7 +4905,6 @@ class HindsightConfig:
             reflect_llm_initial_backoff=_env_float(ENV_REFLECT_LLM_INITIAL_BACKOFF),
             reflect_llm_max_backoff=_env_float(ENV_REFLECT_LLM_MAX_BACKOFF),
             reflect_llm_timeout=_resolve_reflect_llm_timeout(),
-            reflect_llm_litellmrouter_config=_parse_llm_router_config(ENV_REFLECT_LLM_LITELLMROUTER_CONFIG),
             reflect_llm_reasoning_effort=(
                 os.getenv(ENV_REFLECT_LLM_REASONING_EFFORT) or DEFAULT_REFLECT_LLM_REASONING_EFFORT
             ),
@@ -5186,7 +4922,6 @@ class HindsightConfig:
             consolidation_llm_initial_backoff=_env_float(ENV_CONSOLIDATION_LLM_INITIAL_BACKOFF),
             consolidation_llm_max_backoff=_env_float(ENV_CONSOLIDATION_LLM_MAX_BACKOFF),
             consolidation_llm_timeout=_env_float(ENV_CONSOLIDATION_LLM_TIMEOUT),
-            consolidation_llm_litellmrouter_config=_parse_llm_router_config(ENV_CONSOLIDATION_LLM_LITELLMROUTER_CONFIG),
             consolidation_llm_reasoning_effort=(
                 os.getenv(ENV_CONSOLIDATION_LLM_REASONING_EFFORT) or DEFAULT_CONSOLIDATION_LLM_REASONING_EFFORT
             ),
@@ -5202,9 +4937,6 @@ class HindsightConfig:
             mental_model_refresh_llm_initial_backoff=_env_float(ENV_MENTAL_MODEL_REFRESH_LLM_INITIAL_BACKOFF),
             mental_model_refresh_llm_max_backoff=_env_float(ENV_MENTAL_MODEL_REFRESH_LLM_MAX_BACKOFF),
             mental_model_refresh_llm_timeout=_env_float(ENV_MENTAL_MODEL_REFRESH_LLM_TIMEOUT),
-            mental_model_refresh_llm_litellmrouter_config=_parse_llm_router_config(
-                ENV_MENTAL_MODEL_REFRESH_LLM_LITELLMROUTER_CONFIG
-            ),
             mental_model_refresh_llm_reasoning_effort=os.getenv(ENV_MENTAL_MODEL_REFRESH_LLM_REASONING_EFFORT) or None,
             mental_model_refresh_llm_extra_body=json.loads(os.getenv(ENV_MENTAL_MODEL_REFRESH_LLM_EXTRA_BODY, "null")),
             mental_model_refresh_llm_cache_affinity=os.getenv(ENV_MENTAL_MODEL_REFRESH_LLM_CACHE_AFFINITY) or None,
@@ -5386,10 +5118,10 @@ class HindsightConfig:
                 DEFAULT_EMBEDDINGS_GEMINI_BATCH_SIZE,
             ),
             embeddings_vertexai_project_id=getenv(ENV_EMBEDDINGS_VERTEXAI_PROJECT_ID)
-            or getenv(ENV_LLM_VERTEXAI_PROJECT_ID),
-            embeddings_vertexai_region=getenv(ENV_EMBEDDINGS_VERTEXAI_REGION) or getenv(ENV_LLM_VERTEXAI_REGION),
+            or getenv("HINDSIGHT_API_LLM_VERTEXAI_PROJECT_ID"),
+            embeddings_vertexai_region=getenv(ENV_EMBEDDINGS_VERTEXAI_REGION) or getenv("HINDSIGHT_API_LLM_VERTEXAI_REGION"),
             embeddings_vertexai_service_account_key=getenv(ENV_EMBEDDINGS_VERTEXAI_SERVICE_ACCOUNT_KEY)
-            or getenv(ENV_LLM_VERTEXAI_SERVICE_ACCOUNT_KEY),
+            or getenv("HINDSIGHT_API_LLM_VERTEXAI_SERVICE_ACCOUNT_KEY"),
             # Reranker
             reranker_provider=os.getenv(ENV_RERANKER_PROVIDER, DEFAULT_RERANKER_PROVIDER),
             # Generic name, falling back to the deprecated LiteLLM-specific alias.
@@ -5448,6 +5180,11 @@ class HindsightConfig:
                 DEFAULT_BM25_MAX_QUERY_TERMS,
             ),
             bm25_selective_terms=_parse_boolean_env(ENV_BM25_SELECTIVE_TERMS, DEFAULT_BM25_SELECTIVE_TERMS),
+            text_search_extension_native_max_term_doc_freq=_parse_non_negative_float(
+                ENV_TEXT_SEARCH_EXTENSION_NATIVE_MAX_TERM_DOC_FREQ,
+                os.getenv(ENV_TEXT_SEARCH_EXTENSION_NATIVE_MAX_TERM_DOC_FREQ),
+                DEFAULT_TEXT_SEARCH_EXTENSION_NATIVE_MAX_TERM_DOC_FREQ,
+            ),
             recall_max_candidates_per_source=int(
                 os.getenv(ENV_RECALL_MAX_CANDIDATES_PER_SOURCE, str(DEFAULT_RECALL_MAX_CANDIDATES_PER_SOURCE))
             ),
@@ -5547,9 +5284,9 @@ class HindsightConfig:
             # Google Discovery Engine reranker (with fallback to LLM Vertex AI keys)
             reranker_google_model=os.getenv(ENV_RERANKER_GOOGLE_MODEL, DEFAULT_RERANKER_GOOGLE_MODEL),
             reranker_google_project_id=os.getenv(ENV_RERANKER_GOOGLE_PROJECT_ID)
-            or os.getenv(ENV_LLM_VERTEXAI_PROJECT_ID),
+            or os.getenv("HINDSIGHT_API_LLM_VERTEXAI_PROJECT_ID"),
             reranker_google_service_account_key=os.getenv(ENV_RERANKER_GOOGLE_SERVICE_ACCOUNT_KEY)
-            or os.getenv(ENV_LLM_VERTEXAI_SERVICE_ACCOUNT_KEY),
+            or os.getenv("HINDSIGHT_API_LLM_VERTEXAI_SERVICE_ACCOUNT_KEY"),
             reranker_google_timeout=float(os.getenv(ENV_RERANKER_GOOGLE_TIMEOUT, str(DEFAULT_RERANKER_GOOGLE_TIMEOUT))),
             reranker_members=_parse_reranker_members(),
             # Decision model
@@ -5604,18 +5341,6 @@ class HindsightConfig:
             backpressure_defer_seconds=int(
                 os.getenv(ENV_BACKPRESSURE_DEFER_SECONDS, str(DEFAULT_BACKPRESSURE_DEFER_SECONDS))
             ),
-            xai_oauth_token_path=os.getenv(ENV_XAI_OAUTH_TOKEN_PATH, "").strip() or None,
-            xai_oauth_client_id=os.getenv(ENV_XAI_OAUTH_CLIENT_ID, "").strip() or DEFAULT_XAI_OAUTH_CLIENT_ID,
-            xai_oauth_scope=os.getenv(ENV_XAI_OAUTH_SCOPE, "").strip() or DEFAULT_XAI_OAUTH_SCOPE,
-            xai_oauth_refresh_timeout_seconds=_parse_float_env(
-                ENV_XAI_OAUTH_REFRESH_TIMEOUT_SECONDS, DEFAULT_XAI_OAUTH_REFRESH_TIMEOUT_SECONDS
-            ),
-            xai_oauth_refresh_skew_seconds=_parse_float_env(
-                ENV_XAI_OAUTH_REFRESH_SKEW_SECONDS, DEFAULT_XAI_OAUTH_REFRESH_SKEW_SECONDS
-            ),
-            xai_oauth_base_url=(os.getenv(ENV_XAI_OAUTH_BASE_URL, "").strip() or None),
-            xai_oauth_debug_headers=os.getenv(ENV_XAI_OAUTH_DEBUG_HEADERS, str(DEFAULT_XAI_OAUTH_DEBUG_HEADERS)).lower()
-            == "true",
             log_format=os.getenv(ENV_LOG_FORMAT, DEFAULT_LOG_FORMAT).lower(),
             log_json_fields=_parse_str_list(os.getenv(ENV_LOG_JSON_FIELDS, "")) or None,
             mcp_enabled=os.getenv(ENV_MCP_ENABLED, str(DEFAULT_MCP_ENABLED)).lower() == "true",
@@ -6297,21 +6022,8 @@ class HindsightConfig:
         return config
 
     def get_llm_base_url(self) -> str:
-        """Get the LLM base URL, with provider-specific defaults."""
-        if self.llm_base_url:
-            return self.llm_base_url
-
-        provider = self.llm_provider.lower()
-        if provider == "groq":
-            return "https://api.groq.com/openai/v1"
-        elif provider == "ollama":
-            return "http://localhost:11434/v1"
-        elif provider == "ollama-cloud":
-            return "https://ollama.com/v1"
-        elif provider == "lmstudio":
-            return "http://localhost:1234/v1"
-        else:
-            return ""
+        """Return the explicitly configured generation base URL."""
+        return self.llm_base_url or ""
 
     def get_python_log_level(self) -> int:
         """Get the Python logging level from the configured log level string."""
@@ -6399,6 +6111,8 @@ class HindsightConfig:
             return getattr(self, f"decision_model_{name}")
 
         base_url = setting("base_url") or defaults.base_url
+        if provider == "hindsight" and (base_url or "").rstrip("/") == _LEGACY_HINDSIGHT_INFERENCE_URL:
+            base_url = HINDSIGHT_INFERENCE_URL
         if self.decision_model_max_request_tokens:
             max_request_tokens: int | None = self.decision_model_max_request_tokens
         elif defaults.default_url_fits_requests and (base_url or "").rstrip("/") == defaults.base_url:

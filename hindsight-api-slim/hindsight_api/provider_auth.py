@@ -1,53 +1,33 @@
-"""Which LLM providers need an API key.
+"""Generation protocol names and credential requirements."""
 
-A leaf module on purpose. ``config.py`` needs this answer while it builds
-``HindsightConfig``, and ``llm_wrapper`` needs the built config at import time to
-size its process-wide semaphores; keeping the fact here is what stops those two
-from importing each other in a cycle. It sits outside ``engine/`` because importing
-anything under that package first runs ``engine/__init__``, which loads the whole
-engine (and torch, via sentence-transformers) — seconds of work that config parsing,
-and so ``hindsight-api --help``, must not pay.
-"""
+from urllib.parse import urlsplit
 
-from __future__ import annotations
+LLM_PROTOCOLS = ("openai", "openai-responses", "anthropic")
+MANAGED_LLAMA_CPP_URL = "llamacpp://managed"
 
-import os
-
-_PROVIDERS_WITHOUT_API_KEY = frozenset(
-    {
-        "ollama",
-        "lmstudio",
-        "llamacpp",
-        "openai-codex",
-        "chatgpt",
-        "cursor",
-        "antigravity",
-        "github-copilot",
-        "mock",
-        "none",
-        "vertexai",
-        "nous",
-        "xai-oauth",
-    }
-)
+_INTERNAL_LLM_MODES = frozenset({"mock", "none"})
+_SUPPORTED_LLM_PROVIDERS = frozenset(LLM_PROTOCOLS) | _INTERNAL_LLM_MODES
 
 
-def is_custom_llm_provider(provider: str) -> bool:
-    """Whether ``provider`` names an operator's own LLMInterface class (``package.module:ClassName``).
-
-    No built-in provider name contains a colon, so the colon alone tells them apart.
-    """
-    return ":" in provider
-
-
-def requires_api_key(provider: str) -> bool:
-    """Return True if the given provider requires an API key to operate."""
-    # A custom provider decides for itself; it can refuse a missing key in verify_connection.
-    if is_custom_llm_provider(provider):
-        return False
+def validate_llm_provider(provider: str) -> str:
+    """Validate a supported generation protocol or an internal inference mode."""
     provider = provider.lower()
-    # Workload Identity Federation: the Anthropic SDK trades a platform identity token
-    # for short-lived access tokens itself, so no static key is needed (issue #5502).
-    if provider == "anthropic" and os.getenv("ANTHROPIC_FEDERATION_RULE_ID"):
+    if provider not in _SUPPORTED_LLM_PROVIDERS:
+        raise ValueError(
+            f"Unsupported LLM provider {provider!r}. Set the provider to openai (Chat Completions), "
+            "openai-responses, or anthropic, with the corresponding base URL, model and API credentials."
+        )
+    return provider
+
+
+def is_local_openai_endpoint(base_url: str | None) -> bool:
+    url = urlsplit(base_url or "")
+    return url.scheme in ("http", "https") and url.hostname in ("localhost", "127.0.0.1", "::1")
+
+
+def requires_api_key(provider: str, base_url: str | None = None) -> bool:
+    """Local Chat Completions can run without an API key."""
+    provider = provider.lower()
+    if provider == "openai" and (base_url == MANAGED_LLAMA_CPP_URL or is_local_openai_endpoint(base_url)):
         return False
-    return provider not in _PROVIDERS_WITHOUT_API_KEY
+    return provider not in _INTERNAL_LLM_MODES

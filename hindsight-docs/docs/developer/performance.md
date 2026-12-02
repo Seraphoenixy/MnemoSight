@@ -144,10 +144,11 @@ export HINDSIGHT_API_CONSOLIDATION_LLM_BATCH_SIZE=2   # default 8; lower = small
 
 ### Built-in llama.cpp tuning
 
-The bundled `llamacpp` provider runs a llama.cpp server as a managed subprocess — no external server needed. Key knobs for small machines:
+The managed llama.cpp mode runs a llama.cpp server as a subprocess — no external server needed. Key knobs for small machines:
 
 ```bash
-export HINDSIGHT_API_LLM_PROVIDER=llamacpp
+export HINDSIGHT_API_LLM_PROVIDER=openai
+export HINDSIGHT_API_LLM_BASE_URL=llamacpp://managed
 export HINDSIGHT_API_LLM_MAX_CONCURRENT=2        # retain + consolidation without blocking
 export HINDSIGHT_API_LLAMACPP_GPU_LAYERS=-1      # -1 = offload all layers to GPU; 0 = CPU only
 export HINDSIGHT_API_LLAMACPP_CONTEXT_SIZE=8192  # lower to save RAM/VRAM; raise for big batches

@@ -1,8 +1,8 @@
 """
 Abstract interface for LLM providers.
 
-This module defines the interface that all LLM providers must implement,
-enabling support for multiple LLM backends (OpenAI, Anthropic, Gemini, Codex, etc.)
+This module defines the interface that all generation protocols implement:
+OpenAI Chat Completions, OpenAI Responses, and Anthropic Messages.
 """
 
 import hashlib
@@ -16,18 +16,6 @@ from enum import StrEnum
 from typing import Any, Callable, Self
 
 from .response_models import BatchRequest, BatchResult, BatchStatus, BatchSubmission, LLMCallResult
-
-
-def validate_ollama_num_ctx(value: Any) -> int | None:
-    """Validate a native Ollama context-window override."""
-    if value is None:
-        return None
-    if isinstance(value, bool) or not isinstance(value, int):
-        raise ValueError(f"ollama_num_ctx must be a positive integer, got {value!r}")
-    if value < 1:
-        raise ValueError(f"ollama_num_ctx must be >= 1, got {value}")
-    return value
-
 
 logger = logging.getLogger(__name__)
 

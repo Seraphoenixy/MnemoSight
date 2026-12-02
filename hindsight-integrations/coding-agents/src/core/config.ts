@@ -66,7 +66,7 @@ export interface RawConfig {
    * Omitted, this distribution defaults to "daemon". Select "cloud" or "self-hosted"
    * explicitly to use an external API URL. */
   serverMode?: "cloud" | "self-hosted" | "daemon";
-  apiUrl?: string; // Hindsight API base URL (default https://api.hindsight.vectorize.io — Cloud; set to http://localhost:8888 for a local server)
+  apiUrl?: string; // Hindsight API base URL (default https://api.hindsight.ai — Cloud; set to http://localhost:8888 for a local server)
   apiToken?: string; // bearer token (optional)
   /** The name the installer registers the MCP server under in every agent (`install --mcp-name`,
    *  default "hindsight"), so it can sit beside a server of the user's own called "hindsight".
@@ -663,7 +663,13 @@ function resolveAutoInject(raw: RawConfig): AutoInject {
   return raw.autoReflect === false ? "none" : "recall";
 }
 
-export const CLOUD_URL = "https://api.hindsight.vectorize.io";
+export const CLOUD_URL = "https://api.hindsight.ai";
+const LEGACY_CLOUD_URL = "https://api.hindsight.vectorize.io";
+
+export function isCloudUrl(url: string): boolean {
+  const normalized = url.replace(/\/+$/, "");
+  return normalized === CLOUD_URL || normalized === LEGACY_CLOUD_URL;
+}
 
 export function resolveConfig(raw: RawConfig = {}): Config {
   const shared = raw.bankMode === "shared";
@@ -1092,7 +1098,7 @@ export function applyBankConfig(
   // Cloud refuses every request without a key, so a keyless Cloud config (for example, an incomplete
   // manual Cloud setup) would ship each session only to be thrown
   // away. Checked AFTER the overrides: a `paths`/`banks` entry may be what supplies the key.
-  if (!out.cfg.disabled && !out.cfg.apiToken && out.cfg.apiUrl.replace(/\/+$/, "") === CLOUD_URL) {
+  if (!out.cfg.disabled && !out.cfg.apiToken && isCloudUrl(out.cfg.apiUrl)) {
     log.warn(
       "config",
       "Hindsight Cloud needs an API key and none is set — memory is off. Set apiToken in " +

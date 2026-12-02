@@ -1,6 +1,10 @@
 # MnemoSight for Magpie
 
-Build both plugins with `npm run build` in `../coding-agents`, then register this directory with `magpie plugin add <repo-root>/hindsight-integrations/magpie`.
+Build Magpie with `npm run build` in `../coding-agents`. The root release build
+puts this plugin at `package/magpie/` inside the combined
+`mnemosight-coding-agents-<version>.tgz` artifact, so it ships with the MCP
+server, hooks and companion skills. For source-checkout testing, register this
+directory with `magpie plugin add <repo-root>/hindsight-integrations/magpie`.
 
 Magpie's Hindsight page reports the API's `/health` status and opens its bundled management UI at `/ui/`. The UI and memory API share one process and one port. The plugin can start a local `hindsight-api --daemon`; for a remote or separately managed API it only checks health. Install `mnemosight-api` so `hindsight-api` is on PATH, or set `HINDSIGHT_API_COMMAND` to its executable path. The default port is 8888; keep the Magpie `port` option aligned with `apiPort` in the Coding Agents config when changing it.
 

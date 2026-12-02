@@ -182,7 +182,7 @@ class TestConfiguredEffortReachesTheEndpoint:
 
         from hindsight_api.engine.llm_wrapper import LLMProvider
 
-        config = SimpleNamespace(llm_gemini_safety_settings=None)
+        config = SimpleNamespace()
         provider = LLMProvider(
             provider="openai",
             api_key="test",

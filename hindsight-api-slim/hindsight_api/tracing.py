@@ -135,18 +135,8 @@ class GenAIAttributes:
 # Provider name mapping (Hindsight internal -> GenAI semantic convention)
 PROVIDER_NAME_MAPPING = {
     "openai": "openai",
+    "openai-responses": "openai",
     "anthropic": "anthropic",
-    "gemini": "google",
-    "vertexai": "google",
-    "groq": "groq",
-    "ollama": "ollama",
-    "ollama-cloud": "ollama",
-    "lmstudio": "lmstudio",
-    "openai-codex": "openai",
-    "chatgpt": "openai",
-    "cursor": "cursor",
-    "antigravity": "google",
-    "github-copilot": "github",
     "mock": "mock",
 }
 

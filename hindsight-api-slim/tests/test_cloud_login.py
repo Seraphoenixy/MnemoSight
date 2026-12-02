@@ -37,7 +37,7 @@ def test_provider_defaults_with_saved_login(home, monkeypatch):
         provider="hindsight",
         api_key="hsk_saved_1234",
         model="hs-decide-1-flash",
-        base_url="https://inference.hindsight.vectorize.io",
+        base_url="https://inference.hindsight.ai",
         timeout=60.0,
         max_concurrent=24,
         max_request_tokens=None,
@@ -69,8 +69,11 @@ def test_a_custom_url_is_split_by_tokens(home, monkeypatch, base_url):
         .max_request_tokens
         == 54_000
     )
-    explicit_default = {**env, "HINDSIGHT_API_DECISION_MODEL_BASE_URL": "https://inference.hindsight.vectorize.io/"}
-    assert _config(monkeypatch, explicit_default).decision_model_config("reflect").max_request_tokens is None
+    for hosted_url in ("https://inference.hindsight.ai/", "https://inference.hindsight.vectorize.io/"):
+        explicit_default = {**env, "HINDSIGHT_API_DECISION_MODEL_BASE_URL": hosted_url}
+        decision = _config(monkeypatch, explicit_default).decision_model_config("reflect")
+        assert decision.max_request_tokens is None
+        assert decision.base_url.rstrip("/") == "https://inference.hindsight.ai"
 
 
 def test_explicit_request_ceiling_wins_over_provider_default(home, monkeypatch):
@@ -124,13 +127,13 @@ def test_embeddings_and_reranker_use_hindsight_inference_with_the_saved_login(ho
     assert (embeddings.api_key, embeddings.model, embeddings.base_url) == (
         "hsk_saved_1234",
         "hs-embed-1",
-        "https://inference.hindsight.vectorize.io/v1",
+        "https://inference.hindsight.ai/v1",
     )
     rerank = _reranker(monkeypatch, {})._http_client
     assert (rerank.api_key, rerank.model, rerank.rerank_url) == (
         "hsk_saved_1234",
         "hs-rerank-1",
-        "https://inference.hindsight.vectorize.io/v1/rerank",
+        "https://inference.hindsight.ai/v1/rerank",
     )
 
 
@@ -172,7 +175,9 @@ async def test_login_saves_the_key_privately(home):
     assert statuses == [400, 200]  # a wrong state is refused and does not end the login
     assert credential.api_key == "hsk_new_key_abcd" and credential.org_name == "Acme"
     path = home / cloud_auth.CREDENTIAL_FILE
-    assert stat.S_IMODE(os.stat(path).st_mode) == 0o600
+    # On Windows os.stat reports synthetic mode bits, independent of the file's ACL.
+    if os.name == "posix":
+        assert stat.S_IMODE(os.stat(path).st_mode) == 0o600
     assert cloud_auth.saved_api_key(home) == "hsk_new_key_abcd"
     status = "\n".join(cloud_auth.status_lines(home))
     assert "hsk_…abcd" in status

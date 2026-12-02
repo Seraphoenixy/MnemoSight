@@ -46,7 +46,7 @@ class LlamaCppLLM(OpenAICompatibleLLM):
             )
         )
         super().__init__(
-            provider="llamacpp",
+            provider="openai",
             api_key=api_key or "llama-server",
             base_url=self._managed_base_url or "http://127.0.0.1:8901/v1",
             model=model,
@@ -54,6 +54,7 @@ class LlamaCppLLM(OpenAICompatibleLLM):
             extra_body=extra_body,
             timeout=timeout,
         )
+        self.managed = True
         self.chat_format = chat_format
         self.no_grammar = no_grammar
 

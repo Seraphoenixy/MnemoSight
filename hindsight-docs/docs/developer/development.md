@@ -11,7 +11,7 @@ Guide to setting up a local development environment for contributing to Hindsigh
 - Python 3.11+
 - [uv](https://docs.astral.sh/uv/) - Fast Python package manager
 - Docker and Docker Compose
-- An LLM provider credential, or a local/subscription-backed provider such as Ollama or GitHub Copilot
+- An API credential for one of the supported generation protocols, or a local OpenAI-compatible Chat Completions endpoint
 
 ## Local Development Setup
 
@@ -48,10 +48,10 @@ Edit `.env` with your LLM API key:
 # Database (connects to Docker postgres)
 HINDSIGHT_API_DATABASE_URL=postgresql://hindsight:hindsight_dev@localhost:5432/hindsight
 
-# LLM Provider (choose one)
-HINDSIGHT_API_LLM_PROVIDER=groq
-HINDSIGHT_API_LLM_API_KEY=gsk_xxxxxxxxxxxx
-HINDSIGHT_API_LLM_MODEL=llama-3.1-70b-versatile
+# Generation protocol and endpoint
+HINDSIGHT_API_LLM_PROVIDER=openai
+HINDSIGHT_API_LLM_API_KEY=sk-xxxxxxxxxxxx
+HINDSIGHT_API_LLM_MODEL=gpt-5-nano
 ```
 
 ### 5. Start the API Server

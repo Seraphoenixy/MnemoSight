@@ -10,11 +10,9 @@ cache, and providers expose different mechanisms for that:
 - OpenAI accepts a ``prompt_cache_key`` request field that improves its own
   cache routing.
 
-Hindsight already does provider-specific cache work for its first-class
-providers (``anthropic_llm`` sets ``cache_control`` breakpoints; ``gemini_llm``
-runs an explicit ``CachedContent`` manager). This module is the equivalent for
-the OpenAI-compatible family — ``OpenAICompatibleLLM`` and its ``fireworks``
-and ``nous`` subclasses — which sent no affinity hint at all.
+Hindsight already does provider-specific cache work for Anthropic, which sets
+``cache_control`` breakpoints. This module adds affinity hints to the
+OpenAI-compatible Chat Completions and Responses protocols.
 
 Default ``auto`` per member (``cache_affinity``). ``auto`` is an allowlist, not a
 best-effort probe: it emits a hint only for hosts documented to accept one and

@@ -117,11 +117,16 @@ export function SettingsPage() {
 
   const handleLlmProviderChange = (provider: string) => {
     const defaultModel = data?.provider_default_models?.[provider] || "";
-    setForm((prev) => ({
-      ...prev,
-      HINDSIGHT_API_LLM_PROVIDER: provider,
-      HINDSIGHT_API_LLM_MODEL: defaultModel || prev.HINDSIGHT_API_LLM_MODEL || "",
-    }));
+    setForm((prev) => {
+      const clearManagedBaseUrl =
+        provider !== "openai" && prev.HINDSIGHT_API_LLM_BASE_URL === "llamacpp://managed";
+      return {
+        ...prev,
+        HINDSIGHT_API_LLM_PROVIDER: provider,
+        HINDSIGHT_API_LLM_MODEL: defaultModel || prev.HINDSIGHT_API_LLM_MODEL || "",
+        ...(clearManagedBaseUrl ? { HINDSIGHT_API_LLM_BASE_URL: "" } : {}),
+      };
+    });
   };
 
   const handleSave = async (e: React.FormEvent) => {
@@ -347,10 +352,11 @@ export function SettingsPage() {
     if (m.mode === "llm") {
       setForm((prev) => ({
         ...prev,
-        HINDSIGHT_API_LLM_PROVIDER: "llamacpp",
+        HINDSIGHT_API_LLM_PROVIDER: "openai",
+        HINDSIGHT_API_LLM_BASE_URL: "llamacpp://managed",
         HINDSIGHT_API_LLM_MODEL: m.name,
       }));
-      toast.info(`已选中 LLM 预设：llamacpp / ${m.name}（请点击保存配置）`);
+      toast.info(`已选中 LLM 预设：托管 llama.cpp / ${m.name}（请点击保存配置）`);
     } else if (m.mode === "embedding") {
       setForm((prev) => ({
         ...prev,
@@ -481,16 +487,22 @@ export function SettingsPage() {
                 )}
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   <div className="space-y-1.5">
-                    <Label htmlFor="llm-provider">Provider</Label>
+                    <Label htmlFor="llm-provider">生成协议</Label>
                     <select
                       id="llm-provider"
                       className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm shadow-xs"
                       value={form.HINDSIGHT_API_LLM_PROVIDER || ""}
                       onChange={(e) => handleLlmProviderChange(e.target.value)}
                     >
+                      {form.HINDSIGHT_API_LLM_PROVIDER &&
+                        !data.llm_providers.includes(form.HINDSIGHT_API_LLM_PROVIDER) && (
+                          <option value={form.HINDSIGHT_API_LLM_PROVIDER} disabled>
+                            当前配置：{form.HINDSIGHT_API_LLM_PROVIDER}
+                          </option>
+                        )}
                       {data.llm_providers.map((p) => (
                         <option key={p} value={p}>
-                          {p}
+                          {p === "openai" ? "OpenAI Chat Completions" : p === "openai-responses" ? "OpenAI Responses" : "Anthropic Messages"}
                         </option>
                       ))}
                     </select>
@@ -547,7 +559,7 @@ export function SettingsPage() {
                   </div>
                 </div>
 
-                {form.HINDSIGHT_API_LLM_PROVIDER === "llamacpp" && (
+                {form.HINDSIGHT_API_LLM_BASE_URL === "llamacpp://managed" && (
                   <div className="border-t border-border pt-4 grid grid-cols-1 md:grid-cols-2 gap-4">
                     <div className="space-y-1.5 md:col-span-2">
                       <Label htmlFor="llamacpp-path">

@@ -210,51 +210,12 @@ def test_entity_intrabatch_merge_similarity_rejects_out_of_range(monkeypatch):
             HindsightConfig.from_env()
 
 
-def test_llm_ollama_num_ctx_defaults_to_none(monkeypatch):
-    """Unset Ollama num_ctx override lets Ollama use its model/server default."""
-    from hindsight_api.config import ENV_LLM_OLLAMA_NUM_CTX, HindsightConfig
-
-    monkeypatch.delenv(ENV_LLM_OLLAMA_NUM_CTX, raising=False)
-    monkeypatch.setenv("HINDSIGHT_API_LLM_PROVIDER", "mock")
-
-    config = HindsightConfig.from_env()
-
-    assert config.llm_ollama_num_ctx is None
 
 
-def test_llm_ollama_num_ctx_keeps_direct_construction_default():
-    """Direct HindsightConfig construction should not require the new field."""
-    from dataclasses import fields
-
-    from hindsight_api.config import HindsightConfig
-
-    config_field = next(item for item in fields(HindsightConfig) if item.name == "llm_ollama_num_ctx")
-
-    assert config_field.default is None
-    assert config_field.kw_only
 
 
-def test_llm_ollama_num_ctx_reads_positive_int(monkeypatch):
-    """The native Ollama context override is parsed as a positive integer."""
-    from hindsight_api.config import ENV_LLM_OLLAMA_NUM_CTX, HindsightConfig
-
-    monkeypatch.setenv(ENV_LLM_OLLAMA_NUM_CTX, "65536")
-    monkeypatch.setenv("HINDSIGHT_API_LLM_PROVIDER", "mock")
-
-    config = HindsightConfig.from_env()
-
-    assert config.llm_ollama_num_ctx == 65536
 
 
-def test_llm_ollama_num_ctx_rejects_non_positive_values(monkeypatch):
-    """Zero would be accepted by neither Ollama nor downstream range logic."""
-    from hindsight_api.config import ENV_LLM_OLLAMA_NUM_CTX, HindsightConfig
-
-    monkeypatch.setenv(ENV_LLM_OLLAMA_NUM_CTX, "0")
-    monkeypatch.setenv("HINDSIGHT_API_LLM_PROVIDER", "mock")
-
-    with pytest.raises(ValueError, match=ENV_LLM_OLLAMA_NUM_CTX):
-        HindsightConfig.from_env()
 
 
 def test_retain_structured_chunk_size_can_be_less_than_chunk_size():
@@ -360,6 +321,22 @@ def test_embedding_similarity_thresholds_must_be_between_zero_and_one(
 
     with pytest.raises(ValueError, match=field_name):
         HindsightConfig.from_env()
+
+
+def test_text_search_extension_native_max_term_doc_freq_defaults_off_reads_env_and_rejects_out_of_range(monkeypatch):
+    """The #6953 document-frequency ceiling is off (1.0) unless set, and must stay within 0..1."""
+    from hindsight_api.config import ENV_TEXT_SEARCH_EXTENSION_NATIVE_MAX_TERM_DOC_FREQ, HindsightConfig
+
+    monkeypatch.delenv(ENV_TEXT_SEARCH_EXTENSION_NATIVE_MAX_TERM_DOC_FREQ, raising=False)
+    assert HindsightConfig.from_env().text_search_extension_native_max_term_doc_freq == 1.0
+
+    monkeypatch.setenv(ENV_TEXT_SEARCH_EXTENSION_NATIVE_MAX_TERM_DOC_FREQ, "0.05")
+    assert HindsightConfig.from_env().text_search_extension_native_max_term_doc_freq == 0.05
+
+    for invalid_value in ("1.5", "-0.1"):
+        monkeypatch.setenv(ENV_TEXT_SEARCH_EXTENSION_NATIVE_MAX_TERM_DOC_FREQ, invalid_value)
+        with pytest.raises(ValueError):
+            HindsightConfig.from_env()
 
 
 def test_consolidation_max_completion_tokens_defaults_to_unset():
@@ -807,149 +784,6 @@ def test_recall_max_candidates_per_source_loaded_from_env(monkeypatch):
     assert config.recall_max_candidates_per_source == 150
 
 
-# ---------------------------------------------------------------------------
-# Bedrock service tier (HINDSIGHT_API_LLM_BEDROCK_SERVICE_TIER)
-# ---------------------------------------------------------------------------
-
-
-def test_bedrock_service_tier_defaults_to_none(monkeypatch):
-    """Bedrock service tier defaults to None (standard tier) when unset."""
-    from hindsight_api.config import HindsightConfig
-
-    monkeypatch.delenv("HINDSIGHT_API_LLM_BEDROCK_SERVICE_TIER", raising=False)
-    monkeypatch.setenv("HINDSIGHT_API_LLM_PROVIDER", "mock")
-
-    config = HindsightConfig.from_env()
-    assert config.llm_bedrock_service_tier is None
-
-
-def test_bedrock_service_tier_flex(monkeypatch):
-    """Flex tier (50% cost savings) is accepted."""
-    from hindsight_api.config import HindsightConfig
-
-    monkeypatch.setenv("HINDSIGHT_API_LLM_BEDROCK_SERVICE_TIER", "flex")
-    monkeypatch.setenv("HINDSIGHT_API_LLM_PROVIDER", "mock")
-
-    config = HindsightConfig.from_env()
-    assert config.llm_bedrock_service_tier == "flex"
-
-
-def test_bedrock_service_tier_priority(monkeypatch):
-    """Priority tier (guaranteed throughput) is accepted."""
-    from hindsight_api.config import HindsightConfig
-
-    monkeypatch.setenv("HINDSIGHT_API_LLM_BEDROCK_SERVICE_TIER", "priority")
-    monkeypatch.setenv("HINDSIGHT_API_LLM_PROVIDER", "mock")
-
-    config = HindsightConfig.from_env()
-    assert config.llm_bedrock_service_tier == "priority"
-
-
-def test_bedrock_service_tier_reserved(monkeypatch):
-    """Reserved tier (provisioned capacity) is accepted."""
-    from hindsight_api.config import HindsightConfig
-
-    monkeypatch.setenv("HINDSIGHT_API_LLM_BEDROCK_SERVICE_TIER", "reserved")
-    monkeypatch.setenv("HINDSIGHT_API_LLM_PROVIDER", "mock")
-
-    config = HindsightConfig.from_env()
-    assert config.llm_bedrock_service_tier == "reserved"
-
-
-def test_bedrock_service_tier_rejects_invalid_value(monkeypatch):
-    """ "standard" is not a valid Bedrock service tier and must be rejected."""
-    from hindsight_api.config import HindsightConfig
-
-    monkeypatch.setenv("HINDSIGHT_API_LLM_BEDROCK_SERVICE_TIER", "standard")
-    monkeypatch.setenv("HINDSIGHT_API_LLM_PROVIDER", "mock")
-
-    with pytest.raises(ValueError) as exc_info:
-        HindsightConfig.from_env()
-
-    error_message = str(exc_info.value)
-    assert "HINDSIGHT_API_LLM_BEDROCK_SERVICE_TIER" in error_message
-    assert "standard" in error_message
-    assert "'standard' is not a valid Bedrock service tier" in error_message
-
-
-# ---------------------------------------------------------------------------
-# Gemini service tier (HINDSIGHT_API_LLM_GEMINI_SERVICE_TIER)
-# ---------------------------------------------------------------------------
-
-
-def test_gemini_service_tier_defaults_to_none(monkeypatch):
-    """Gemini service tier defaults to None (standard tier) when unset."""
-    from hindsight_api.config import HindsightConfig
-
-    monkeypatch.delenv("HINDSIGHT_API_LLM_GEMINI_SERVICE_TIER", raising=False)
-    monkeypatch.setenv("HINDSIGHT_API_LLM_PROVIDER", "mock")
-
-    config = HindsightConfig.from_env()
-    assert config.llm_gemini_service_tier is None
-
-
-def test_gemini_service_tier_flex(monkeypatch):
-    """Flex tier is accepted for Gemini."""
-    from hindsight_api.config import HindsightConfig
-
-    monkeypatch.setenv("HINDSIGHT_API_LLM_GEMINI_SERVICE_TIER", "flex")
-    monkeypatch.setenv("HINDSIGHT_API_LLM_PROVIDER", "gemini")
-    monkeypatch.setenv("HINDSIGHT_API_LLM_API_KEY", "fake-key")
-
-    config = HindsightConfig.from_env()
-    assert config.llm_gemini_service_tier == "flex"
-
-
-def test_gemini_service_tier_accepts_mixed_case_provider(monkeypatch):
-    """Gemini tier parsing follows provider's case-insensitive handling."""
-    from hindsight_api.config import HindsightConfig
-
-    monkeypatch.setenv("HINDSIGHT_API_LLM_GEMINI_SERVICE_TIER", "flex")
-    monkeypatch.setenv("HINDSIGHT_API_LLM_PROVIDER", "Gemini")
-    monkeypatch.setenv("HINDSIGHT_API_LLM_API_KEY", "fake-key")
-
-    config = HindsightConfig.from_env()
-    assert config.llm_gemini_service_tier == "flex"
-
-
-def test_gemini_service_tier_rejects_invalid_value(monkeypatch):
-    """Unknown Gemini service tiers are rejected early."""
-    from hindsight_api.config import HindsightConfig
-
-    monkeypatch.setenv("HINDSIGHT_API_LLM_GEMINI_SERVICE_TIER", "standard")
-    monkeypatch.setenv("HINDSIGHT_API_LLM_PROVIDER", "gemini")
-    monkeypatch.setenv("HINDSIGHT_API_LLM_API_KEY", "fake-key")
-
-    with pytest.raises(ValueError) as exc_info:
-        HindsightConfig.from_env()
-
-    error_message = str(exc_info.value)
-    assert "HINDSIGHT_API_LLM_GEMINI_SERVICE_TIER" in error_message
-    assert "standard" in error_message
-
-
-def test_gemini_service_tier_ignored_for_non_gemini_provider(monkeypatch):
-    """Invalid Gemini-only tiers do not break unrelated providers."""
-    from hindsight_api.config import HindsightConfig
-
-    monkeypatch.setenv("HINDSIGHT_API_LLM_PROVIDER", "mock")
-    monkeypatch.setenv("HINDSIGHT_API_LLM_GEMINI_SERVICE_TIER", "standard")
-
-    config = HindsightConfig.from_env()
-    assert config.llm_gemini_service_tier is None
-
-
-def test_gemini_service_tier_empty_env_is_unset(monkeypatch):
-    """Empty env values are treated as unset for templated deployments."""
-    from hindsight_api.config import HindsightConfig
-
-    monkeypatch.setenv("HINDSIGHT_API_LLM_GEMINI_SERVICE_TIER", "")
-    monkeypatch.setenv("HINDSIGHT_API_LLM_PROVIDER", "mock")
-
-    config = HindsightConfig.from_env()
-    assert config.llm_gemini_service_tier is None
-
-
 def test_operation_retention_defaults(monkeypatch):
     from hindsight_api.config import (
         ENV_OPERATION_CLEANUP_BATCH_SIZE,
@@ -1063,11 +897,12 @@ def test_missing_api_key_fails_startup_for_keyed_provider(monkeypatch):
         HindsightConfig.from_env()
 
 
-def test_keyless_provider_starts_without_api_key(monkeypatch):
-    """Providers that authenticate out-of-band still start with no key."""
+def test_loopback_openai_starts_without_api_key(monkeypatch):
+    """A local Chat Completions endpoint can run without authentication."""
     from hindsight_api.config import HindsightConfig
 
-    monkeypatch.setenv("HINDSIGHT_API_LLM_PROVIDER", "ollama")
+    monkeypatch.setenv("HINDSIGHT_API_LLM_PROVIDER", "openai")
+    monkeypatch.setenv("HINDSIGHT_API_LLM_BASE_URL", "http://127.0.0.1:8080/v1")
     monkeypatch.delenv("HINDSIGHT_API_LLM_API_KEY", raising=False)
 
     config = HindsightConfig.from_env()

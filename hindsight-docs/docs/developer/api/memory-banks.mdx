@@ -352,19 +352,6 @@ Instructions sent to MCP clients in the `initialize` response when they connect 
 "Read the document house-rules before anything else. Save new facts with the tag inbox."
 ```
 
-### llm_gemini_safety_settings
-
-Controls content filtering thresholds for Gemini and VertexAI providers. Accepts a list of safety setting objects in the [Google AI safety settings format](https://ai.google.dev/api/generate-content#v1beta.SafetySetting). When `null` (default), Gemini's built-in safety defaults are used.
-
-```json
-[
-  {"category": "HARM_CATEGORY_HARASSMENT", "threshold": "BLOCK_NONE"},
-  {"category": "HARM_CATEGORY_HATE_SPEECH", "threshold": "BLOCK_NONE"}
-]
-```
-
-Only applies when `HINDSIGHT_API_LLM_PROVIDER` is `gemini` or `vertexai`.
-
 ### recall_budget_function {#recall-budget-configuration}
 
 Selects how the [`recall` request's `budget` parameter](./recall) (`low` / `mid` / `high`) maps to the internal `thinking_budget` integer used by every retrieval method (semantic, BM25, graph, temporal). Two functions are supported:

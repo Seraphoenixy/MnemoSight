@@ -43,69 +43,9 @@ def _spy_provider_call(monkeypatch, llm: LLMConfig) -> dict:
 
 
 def test_openai_compatible_provider_impl_receives_timeout():
-    """The OpenAI-compatible path (openai/groq/ollama/...) carries the timeout too."""
+    """The OpenAI Chat Completions path carries the timeout too."""
     llm = LLMConfig(provider="openai", api_key="k", base_url="", model="gpt-4o-mini", timeout=250.0)
     assert llm._provider_impl.timeout == 250.0
-
-
-@pytest.mark.parametrize(
-    "provider,extra",
-    [
-        ("openai-codex", {}),
-        ("anthropic", {}),
-        ("gemini", {}),
-        ("github-copilot", {}),
-        ("cursor", {}),
-        ("antigravity", {}),
-        ("llamacpp", {}),
-    ],
-)
-async def test_every_network_provider_receives_the_resolved_timeout(provider, extra, monkeypatch):
-    """Every provider carries the resolved timeout, whether or not it uses it (#3898).
-
-    Codex had no ``timeout`` at all — the factory never passed one and the class
-    never read one — so a runaway response was read until the backend gave up.
-    Gemini hardcoded its deadline at the call site and Anthropic fell back to its
-    own 300 s default, both ignoring what the operator configured. Parametrized so
-    a provider added later cannot quietly drop the value again.
-    """
-    from unittest.mock import patch
-
-    from hindsight_api.engine.providers.codex_llm import CodexLLM
-
-    with (
-        patch.object(CodexLLM, "_load_codex_auth", return_value=("token", "account")),
-        patch.object(CodexLLM, "_load_codex_refresh_token", return_value=None),
-        # The cursor provider resolves its CLI at construction; CI has no cursor-agent.
-        patch("hindsight_api.engine.providers.cursor_llm.shutil.which", return_value="/usr/bin/cursor-agent"),
-        patch("hindsight_api.engine.providers.antigravity_llm.shutil.which", return_value="/usr/bin/agy"),
-    ):
-        llm = LLMConfig(provider=provider, api_key="k", base_url="", model="m", timeout=222.0, **extra)
-    try:
-        assert llm._provider_impl.timeout == 222.0
-    finally:
-        # github-copilot registers a process-wide shared runtime; an unreleased one is
-        # reused by every later copilot provider and skips its sign-in check (#6114).
-        await llm.cleanup()
-
-
-def test_gemini_uses_the_resolved_timeout_at_the_call_site():
-    """Gemini's ``asyncio.wait_for`` deadline comes from config, not a literal.
-
-    The 90 s literal used to be written at both call sites, so a configured
-    timeout was carried and then ignored — the attribute check above would have
-    passed anyway.
-    """
-    llm = LLMConfig(provider="gemini", api_key="k", base_url="", model="m", timeout=45.0)
-    assert llm._provider_impl._request_timeout == 45.0
-
-
-def test_gemini_deadline_falls_back_when_unconfigured():
-    from hindsight_api.engine.providers.gemini_llm import _DEFAULT_GEMINI_TIMEOUT
-
-    llm = LLMConfig(provider="gemini", api_key="k", base_url="", model="m")
-    assert llm._provider_impl._request_timeout == _DEFAULT_GEMINI_TIMEOUT
-
 
 def test_anthropic_passes_the_resolved_timeout_to_its_sdk_client():
     """Anthropic silently used its own 300 s default because none was threaded."""
@@ -122,18 +62,6 @@ def test_anthropic_timeout_falls_back_when_unconfigured():
     assert llm._provider_impl._client.timeout.read == _DEFAULT_ANTHROPIC_TIMEOUT
 
 
-def test_codex_deadline_falls_back_when_unconfigured():
-    """An unconfigured Codex provider keeps its historical 120 s bound."""
-    from unittest.mock import patch
-
-    from hindsight_api.engine.providers.codex_llm import _DEFAULT_CODEX_TIMEOUT, CodexLLM
-
-    with (
-        patch.object(CodexLLM, "_load_codex_auth", return_value=("token", "account")),
-        patch.object(CodexLLM, "_load_codex_refresh_token", return_value=None),
-    ):
-        llm = LLMConfig(provider="openai-codex", api_key="k", base_url="", model="m")
-    assert llm._provider_impl._request_timeout == _DEFAULT_CODEX_TIMEOUT
 
 
 def test_timeout_none_falls_back_to_provider_default(monkeypatch):
