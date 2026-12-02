@@ -4,7 +4,7 @@ import * as React from "react";
 import { Suspense } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useLocale, useTranslations } from "next-intl";
+import { useTranslations } from "next-intl";
 import { useBank } from "@/lib/bank-context";
 import { bankRoute } from "@/lib/bank-url";
 import { hoistCurrentBank } from "@/lib/bank-order";
@@ -75,7 +75,6 @@ import {
   Copy,
   Globe,
   MoreHorizontal,
-  RefreshCw,
   ScrollText,
   ServerCog,
 } from "lucide-react";
@@ -83,7 +82,7 @@ import { Spinner } from "@/components/ui/spinner";
 import { toast } from "sonner";
 import { useTheme } from "@/lib/theme-context";
 import { useFeatures } from "@/lib/features-context";
-import Image from "next/image";
+import Image from "@/shims/next-image";
 import { Textarea } from "@/components/ui/textarea";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -139,7 +138,6 @@ function BankSelectorInner({ kind = "memory", knowledgeBankId }: BankSelectorPro
   const tNavBank = useTranslations("nav.bank");
   const tLocal = useTranslations("local");
   const tWorkingRules = useTranslations("workingRules");
-  const syncLabel = useLocale().startsWith("zh") ? "多端同步" : "Sync";
   const tKb = useTranslations("knowledgeBanks.selector");
   const tCommon = useTranslations("common");
   const tAddDocument = useTranslations("addDocument");

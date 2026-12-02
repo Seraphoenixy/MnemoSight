@@ -9,6 +9,8 @@ from typing import TYPE_CHECKING, Literal
 from hindsight_api.extensions.base import Extension
 
 if TYPE_CHECKING:
+    from hindsight_api.engine.mental_model_refresh import RefreshMode
+    from hindsight_api.engine.reflect.structured_doc import StructuredDocument
     from hindsight_api.engine.response_models import Budget, ReflectResult
     from hindsight_api.engine.response_models import RecallResult as RecallResultModel
     from hindsight_api.engine.search.tags import TagGroup, TagsMatch

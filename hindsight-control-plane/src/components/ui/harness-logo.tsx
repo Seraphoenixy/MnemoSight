@@ -1,4 +1,4 @@
-import Image from "next/image";
+import Image from "@/shims/next-image";
 import { withBasePath } from "@/lib/base-path";
 import { cn } from "@/lib/utils";
 import { resolveHarnessLogo } from "@/lib/harness-logo";

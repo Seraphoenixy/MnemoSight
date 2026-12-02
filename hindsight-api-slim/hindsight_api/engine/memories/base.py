@@ -56,8 +56,9 @@ from ..search.types import RetrievalResult
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from ..consolidation.consolidator import _TemporalBounds
+    from ..dream.models import DreamNeighborhood, DreamScanCursor
     from ..embeddings import Embeddings
-    from ..response_models import MemoryFact
+    from ..response_models import MemoryFact, RecallResult
     from ..retain.types import CausalRelation, EmbeddingLike, EntityResolutionResult, ProcessedFact
     from ..search.retrieval import GraphRetriever
     from ..transfer.export import _LoadedExport, _UnitLocation
@@ -2199,6 +2200,33 @@ class MemoriesExtension(Extension, ABC):
         """
         return []
 
+    async def find_observations_by_state_key(
+        self,
+        *,
+        conn,
+        fq_table,
+        bank_id: str,
+        state_key: str,
+        scope_tags: list[str] | None = None,
+        limit: int = 5,
+    ) -> list[StoredMemory]:
+        """Observations grounded by at least one live source fact sharing ``state_key``."""
+        return []
+
+    async def find_superseded_state_facts(
+        self,
+        *,
+        conn,
+        fq_table,
+        bank_id: str,
+        state_key: str,
+        exclude_ids: list[str],
+        older_than: datetime | None,
+        scope_tags: list[str] | None = None,
+    ) -> list[str]:
+        """Ids of older live source facts sharing ``state_key`` in the same tag scope."""
+        return []
+
     @abstractmethod
     async def mark_consolidated(
         self,
@@ -3549,6 +3577,36 @@ class MemoriesExtension(Extension, ABC):
         its DELETEs report."""
         await self.delete_facts(bank_id, unit_ids)
         return len(unit_ids)
+
+    async def load_dream_neighborhood(
+        self,
+        *,
+        conn,
+        bank_id: str,
+        project_id: str | None,
+        cursor: DreamScanCursor | None,
+        limit: int,
+        fact_type: str | None = None,
+    ) -> DreamNeighborhood:
+        raise NotImplementedError("This memories store does not support Dream neighborhoods")
+
+    async def load_dream_units(self, *, conn, bank_id: str, **kwargs: Any) -> list[dict[str, Any]]:
+        raise NotImplementedError("This memories store does not support Dream scans")
+
+    async def lock_dream_sources(self, *, conn, bank_id: str, unit_ids: list[str]) -> list[Any]:
+        raise NotImplementedError("This memories store does not support Dream review")
+
+    async def rewrite_dream_unit_text(
+        self,
+        *,
+        conn,
+        bank_id: str,
+        unit_id: str,
+        new_text: str,
+        embedding: list[float] | None = None,
+        absorbed_ids: list[str] | None = None,
+    ) -> None:
+        raise NotImplementedError("This memories store does not support Dream review")
 
     async def bank_memories_of_type(self, *, conn, fq_table, bank_id: str, fact_type: str) -> TypedMemoryScope:
         """A bank's memories of one fact_type, for a typed clear: their ids (only for the source

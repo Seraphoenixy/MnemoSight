@@ -13,6 +13,7 @@ rather than in someone's production database months later.
 from __future__ import annotations
 
 import ast
+import importlib
 import re
 from pathlib import Path
 
@@ -44,7 +45,8 @@ _TOUCHES = re.compile(
 
 def _unguarded_calls(path: Path) -> list[str]:
     """Names installed via a bare ``op.execute`` in this migration."""
-    tree = ast.parse(path.read_text())
+    source = path.read_text(encoding="utf-8")
+    tree = ast.parse(source)
     bad: list[str] = []
     for node in ast.walk(tree):
         if not isinstance(node, ast.Call):
@@ -63,7 +65,7 @@ def _unguarded_calls(path: Path) -> list[str]:
         if sql is None:
             # An f-string or a name: fall back to the raw segment so a formatted
             # CREATE OR REPLACE cannot slip through by not being a literal.
-            sql = ast.get_source_segment(path.read_text(), arg) or ""
+            sql = ast.get_source_segment(source, arg) or ""
         m = _TOUCHES.search(sql)
         if m:
             bad.append(m.group(2))
@@ -88,13 +90,24 @@ def test_every_migration_that_installs_an_ownable_routine_uses_the_guard():
     )
 
 
-def test_the_guard_is_actually_applied_somewhere():
-    """Guards against the above passing because the regex stopped matching."""
-    guarded = sum(p.read_text().count("execute_unless_owned(") for p in _migration_files())
-    assert guarded >= len(OWNABLE), (
-        f"expected at least {len(OWNABLE)} guarded call sites, found {guarded} — "
-        "if the routines were renamed, update OWNABLE"
-    )
+@pytest.mark.parametrize("owned", OWNABLE)
+def test_baseline_respects_routine_ownership(monkeypatch, owned):
+    baseline = importlib.import_module("hindsight_api.alembic.versions.n1a2b3c4d5e6_baseline_schema")
+    installed = []
+
+    def capture(statement):
+        if match := _TOUCHES.match(statement):
+            installed.append(match.group(2))
+
+    monkeypatch.setattr(baseline.op, "execute", capture)
+    monkeypatch.delenv(ENV_EXTERNALLY_OWNED_ROUTINES, raising=False)
+    baseline._pg_upgrade()
+    assert set(installed) == set(OWNABLE)
+
+    installed.clear()
+    monkeypatch.setenv(ENV_EXTERNALLY_OWNED_ROUTINES, owned)
+    baseline._pg_upgrade()
+    assert set(installed) == set(OWNABLE) - {owned}
 
 
 class TestOwnership:

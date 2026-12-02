@@ -176,20 +176,20 @@ describe("shared bank", () => {
     }).seedPages();
     const folders = nodes.filter((node) => node.kind === "folder");
     const rootPages = nodes.filter((node) => node.kind === "page");
-    expect(folders.map((node) => node.children?.length)).toEqual([3, 3]);
+    expect(folders.map((node) => node.children?.length)).toEqual([2, 2]);
     expect(folders.map((node) => node.name)).toEqual(["left-repo", "right-repo"]);
     expect(rootPages.map((node) => node.name)).toEqual(["Shared engineering playbooks"]);
     expect(
       bodies
-        .slice(0, 3)
+        .slice(0, 2)
         .every(
           (body) => body.tags[0] === "project:left" && body.trigger.tags_match === "all_strict"
         )
     ).toBe(true);
-    expect(bodies[3].tags).toEqual(["scope:shared"]);
-    expect(bodies.slice(4, 7).every((body) => body.tags[0] === "project:right")).toBe(true);
-    expect(await left.searchPages("map")).toHaveLength(3);
-    expect(await left.searchPages("map", { allProjects: true })).toHaveLength(6);
+    expect(bodies[2].tags).toEqual(["scope:shared"]);
+    expect(bodies.slice(3, 5).every((body) => body.tags[0] === "project:right")).toBe(true);
+    expect(await left.searchPages("map")).toHaveLength(2);
+    expect(await left.searchPages("map", { allProjects: true })).toHaveLength(4);
     await expect(left.getPage("folder-2-0")).rejects.toThrow("not found in this project");
   });
 });

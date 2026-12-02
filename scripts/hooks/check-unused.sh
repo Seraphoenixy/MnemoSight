@@ -10,10 +10,7 @@
 #
 # This script is ADVISORY (always exits 0): vulture's function/argument
 # heuristics produce false positives against FastAPI / SQLAlchemy / Pydantic /
-# ABC patterns, so its output is a review aid, not a gate. The CI job
-# (check-unused-code) additionally runs `knip --include files,dependencies` as a
-# separate BLOCKING step — orphaned files and dead package.json deps are
-# unambiguous and fail the build.
+# ABC patterns, so its output requires manual review.
 #
 # Usage: ./scripts/hooks/check-unused.sh
 

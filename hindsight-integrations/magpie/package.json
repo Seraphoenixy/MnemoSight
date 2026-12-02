@@ -9,6 +9,7 @@
     "README.md"
   ],
   "magpie": {
+    "name": "MnemoSight",
     "page": {
       "title": "MnemoSight",
       "file": "page/index.html"

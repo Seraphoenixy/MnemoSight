@@ -3,12 +3,13 @@
  * PATCH body under their API names, or a partial tag change silently does nothing.
  */
 
+import type { MockedFunction } from "vitest";
 import { HindsightClient } from "../src";
 import * as sdk from "../generated/sdk.gen";
 
-jest.mock("../generated/sdk.gen");
+vi.mock("../generated/sdk.gen");
 
-const mockedUpdate = sdk.updateDocument as jest.MockedFunction<typeof sdk.updateDocument>;
+const mockedUpdate = sdk.updateDocument as MockedFunction<typeof sdk.updateDocument>;
 
 describe("updateDocument mapping", () => {
   let client: HindsightClient;

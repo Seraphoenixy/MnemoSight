@@ -66,6 +66,12 @@ async def list_dream_proposals(
     dp = fq_table("dream_proposals")
     backend = await memory._get_backend()
     async with backend.acquire() as conn:
+        counts = await conn.fetch(
+            f"""SELECT action_type, count(*) AS count FROM {dp}
+                WHERE bank_id = $1 AND status = $2 GROUP BY action_type""",
+            bank_id,
+            status,
+        )
         rows = await conn.fetch(
             f"""
             SELECT id::text AS id, bank_id, run_id::text AS run_id, action_type, status,
@@ -101,4 +107,13 @@ async def list_dream_proposals(
         }
         for r in rows
     ]
-    return {"bank_id": bank_id, "proposals": proposals}
+    action_counts = {row["action_type"]: int(row["count"]) for row in counts}
+    total = action_counts.get(action_type, 0) if action_type else sum(action_counts.values())
+    return {
+        "bank_id": bank_id,
+        "proposals": proposals,
+        "action_counts": action_counts,
+        "total": total,
+        "limit": limit,
+        "offset": offset,
+    }

@@ -18,18 +18,22 @@ export default defineConfig({
   },
   resolve: {
     alias: {
-      "@/i18n/navigation": path.resolve(__dirname, "src/shims/next-nav.tsx"),
-      "@/i18n/routing": path.resolve(__dirname, "src/shims/next-intl.tsx"),
       "next-intl": path.resolve(__dirname, "src/shims/next-intl.tsx"),
       "next/navigation": path.resolve(__dirname, "src/shims/next-nav.tsx"),
       "next/link": path.resolve(__dirname, "src/shims/next-nav.tsx"),
-      "next/image": path.resolve(__dirname, "src/shims/next-nav.tsx"),
       "@": path.resolve(__dirname, "src"),
     },
   },
   build: {
     outDir: "dist",
     emptyOutDir: true,
+    rolldownOptions: {
+      output: { strictExecutionOrder: true },
+      onLog(level, log, handler) {
+        if (log.code === "MODULE_LEVEL_DIRECTIVE" && log.message.includes('"use client"')) return;
+        handler(level, log);
+      },
+    },
   },
   server: {
     host: "127.0.0.1",

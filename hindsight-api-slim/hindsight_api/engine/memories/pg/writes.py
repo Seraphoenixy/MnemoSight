@@ -24,6 +24,8 @@ from ...document_history import note_observations_removed
 from ..base import StoredMemory
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
+    from datetime import datetime
+
     from ...retain.types import ProcessedFact
 
 logger = logging.getLogger(__name__)

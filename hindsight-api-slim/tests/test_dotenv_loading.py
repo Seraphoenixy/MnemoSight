@@ -97,6 +97,7 @@ def test_server_entrypoint_loads_dotenv_before_engine_semaphores(tmp_path: Path)
     )
 
     env = os.environ.copy()
+    env.pop("HINDSIGHT_API_ENV_FILE", None)
     env.pop("HINDSIGHT_API_LLM_MAX_CONCURRENT", None)
     env.pop("HINDSIGHT_API_RETAIN_LLM_MAX_CONCURRENT", None)
     env["PYTHONPATH"] = os.pathsep.join(filter(None, (API_SOURCE, env.get("PYTHONPATH"))))

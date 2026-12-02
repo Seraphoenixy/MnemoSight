@@ -1085,7 +1085,7 @@ export const ORIGIN_FILE = ".install-origin.json";
  * that does not exist. It is also skipped when already running from the staged copy, which is what
  * makes re-running `install` cheap.
  */
-function stageRuntime(c: InstallCtx): InstallCtx {
+function stageRuntime(c: InstallCtx): InstallCtx | null {
   const target = runtimeDir(c.home);
   // Compared through realpath: re-running the STAGED installer must not reach the copy below, which
   // deletes the very dist it is executing from. A symlinked or differently-spelled path to the same
@@ -1134,9 +1134,8 @@ function stageRuntime(c: InstallCtx): InstallCtx {
     c.log?.(`runtime staged at ${target}`);
     return { ...c, pkgRoot: target, dist: join(target, "dist") };
   } catch (error) {
-    // A failed copy must not wire hooks at a half-written directory.
     c.log?.(`could not stage the runtime at ${target}: ${String(error)}`);
-    return c;
+    return null;
   }
 }
 
@@ -2826,7 +2825,11 @@ export function run(argv: string[], ctxIn: InstallCtx): number {
   // why installing from a cache used to be refused outright. Copying the runtime somewhere stable
   // first removes the problem instead of pushing it onto the user: `npx` now works, and nobody has
   // to keep a global install of a tool whose only job is to set other tools up.
-  if (command === "install" || command === "update") ctx = stageRuntime(ctx);
+  if (command === "install" || command === "update") {
+    const staged = stageRuntime(ctx);
+    if (!staged) return 1;
+    ctx = staged;
+  }
   // `update` is `install`'s staging half and nothing else: it replaces the runtime every wired
   // agent already points at (~/.hindsight/coding-agents/dist, a path that is stable across
   // versions) and writes to NO host config. That separation is what makes it safe to run

@@ -98,6 +98,9 @@
             <button id="injectionDisable" class="btn-danger btn-sm" type="button" disabled>
               暂停总开关
             </button>
+            <button id="injectionUpdate" class="btn-sm" type="button" disabled>
+              更新共享运行时
+            </button>
             <label class="filter-label">
               <input id="showAllHosts" type="checkbox" />
               显示全部宿主
@@ -106,8 +109,13 @@
         </div>
         <div class="config-strip">
           <span>配置文件：<code id="injectionConfigPath">—</code></span>
-          <span class="note-inline">修改后下一轮对话自动生效，无需重启宿主</span>
+          <span>已部署版本：<code id="injectionInstalledVersion">—</code></span>
+          <span>已部署校验码：<code id="injectionInstalledBuildId">—</code></span>
+          <span>目标版本：<code id="injectionTargetVersion">—</code></span>
+          <span>目标校验码：<code id="injectionTargetBuildId">—</code></span>
+          <strong id="injectionVersionStatus" class="badge">等待版本状态</strong>
         </div>
+        <p class="note">注入运行时由已接入的宿主共享。已启动的插件进程将在下次加载时使用更新后的版本。</p>
         <div id="hostList" class="host-list">
           <p class="note">正在读取宿主状态…</p>
         </div>

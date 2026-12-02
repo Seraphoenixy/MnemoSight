@@ -6,12 +6,13 @@
  * the bank's defaults decide.
  */
 
+import type { MockedFunction } from "vitest";
 import { HindsightClient } from "../src";
 import * as sdk from "../generated/sdk.gen";
 
-jest.mock("../generated/sdk.gen");
+vi.mock("../generated/sdk.gen");
 
-const mockedRecall = sdk.recallMemories as jest.MockedFunction<typeof sdk.recallMemories>;
+const mockedRecall = sdk.recallMemories as MockedFunction<typeof sdk.recallMemories>;
 
 describe("recall rerank mapping", () => {
   let client: HindsightClient;

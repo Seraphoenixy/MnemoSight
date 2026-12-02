@@ -129,8 +129,6 @@ async def test_openai_compatible_tool_turn_reads_a_native_call() -> None:
             )
 
 
-
-
 def _compatible_tool_use_failed() -> openai.BadRequestError:
     """An OpenAI-compatible 400 when the model makes a native call outside a tool turn (#6832).
 

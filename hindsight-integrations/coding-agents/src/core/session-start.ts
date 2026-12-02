@@ -597,7 +597,7 @@ export async function runSessionStartHook(
       ? sessionCacheFile(harness, sessionId, cfg.projectScope?.id)
       : undefined;
     const cached = cacheFile ? readSessionCache(cacheFile) : undefined;
-    const [out] = await Promise.all([
+    const [out, skillSync] = await Promise.all([
       buildSessionStartContext({
         cwd,
         sessionRoot,
@@ -618,6 +618,9 @@ export async function runSessionStartHook(
         apiHeaders: cfg.apiHeaders,
       }),
     ]);
+    if (skillSync.conflicts?.length) {
+      diag(harness, "dream_skill_sync_conflict", { bank: bankId, slugs: skillSync.conflicts });
+    }
     // The registration's banner hint (e.g. TraeCode's workspace-MCP gate) rides the same
     // user-facing message as the legacy-plugin warning — the banner is the only visible channel.
     if (mcpHint)

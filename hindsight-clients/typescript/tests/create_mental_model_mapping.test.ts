@@ -8,12 +8,13 @@
  * so a caller could not set tags_match.
  */
 
+import type { MockedFunction } from "vitest";
 import { HindsightClient } from "../src";
 import * as sdk from "../generated/sdk.gen";
 
-jest.mock("../generated/sdk.gen");
+vi.mock("../generated/sdk.gen");
 
-const mockedCreate = sdk.createMentalModel as jest.MockedFunction<typeof sdk.createMentalModel>;
+const mockedCreate = sdk.createMentalModel as MockedFunction<typeof sdk.createMentalModel>;
 
 function lastBody(): any {
   return mockedCreate.mock.calls[0][0].body;

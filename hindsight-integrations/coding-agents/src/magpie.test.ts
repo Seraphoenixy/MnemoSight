@@ -74,6 +74,12 @@ it("renders and toggles host injection on the standalone injection page", async 
     "injectionEnable",
     "injectionDisable",
     "hostList",
+    "injectionInstalledVersion",
+    "injectionInstalledBuildId",
+    "injectionTargetVersion",
+    "injectionTargetBuildId",
+    "injectionVersionStatus",
+    "injectionUpdate",
     "showAllHosts",
   ]) {
     elements.set(id, {
@@ -100,6 +106,13 @@ it("renders and toggles host injection on the standalone injection page", async 
       injection: {
         enabled: true,
         configPath: "C:\\Users\\test\\.hindsight\\coding-agent.json",
+        versions: {
+          installed: "0.9.1",
+          installedBuildId: "a".repeat(64),
+          target: "0.9.1",
+          targetBuildId: "b".repeat(64),
+          matches: false,
+        },
         hosts: [
           {
             name: "antigravity-cli",
@@ -145,9 +158,24 @@ it("renders and toggles host injection on the standalone injection page", async 
   );
   expect(elements.get("injectionEnable")?.disabled).toBe(true);
   expect(elements.get("injectionDisable")?.disabled).toBe(false);
+  expect(elements.get("injectionInstalledVersion")?.textContent).toBe("0.9.1");
+  expect(elements.get("injectionInstalledBuildId")?.textContent).toBe("aaaaaaaaaaaa");
+  expect(elements.get("injectionTargetVersion")?.textContent).toBe("0.9.1");
+  expect(elements.get("injectionTargetBuildId")?.textContent).toBe("bbbbbbbbbbbb");
+  expect(elements.get("injectionVersionStatus")?.textContent).toBe("版本或校验码不一致");
+  expect(elements.get("injectionUpdate")?.disabled).toBe(false);
   expect(elements.get("hostList")?.innerHTML).toContain("Antigravity (agy)");
   expect(elements.get("hostList")?.innerHTML).toContain('data-host-action="host-uninstall"');
   expect(elements.get("hostList")?.innerHTML).toContain('data-host-action="host-install"');
+  expect(elements.get("hostList")?.innerHTML).not.toContain(">更新</button>");
+  await handlers.get("injectionUpdate")!();
+  expect(setOptions).toHaveBeenCalledWith({
+    port: 19100,
+    processRequest: {
+      action: "injection-update",
+      id: expect.stringMatching(/^\d{13}-[a-z0-9]{10}$/),
+    },
+  });
   await handlers.get("injectionDisable")!();
   expect(setOptions).toHaveBeenCalledWith({
     port: 19100,

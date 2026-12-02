@@ -119,3 +119,47 @@ async def test_managed_llama_server_idle_shutdown_and_restart(monkeypatch):
         assert srv.is_running()
 
     srv.stop()
+
+
+def test_managed_llama_server_logs_to_file_and_tails(tmp_path, monkeypatch):
+    from hindsight_api.engine import llama_server
+
+    monkeypatch.setattr(llama_server, "get_llama_root", lambda: tmp_path)
+    log_path = llama_server.get_llama_log_path("embedding")
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    log_path.write_text("line1\nline2\nline3\n", encoding="utf-8")
+
+    srv = ManagedLlamaServer(mode="embedding", model="jina-v5-text-small-retrieval")
+    assert srv.tail_log(2) == "line2\nline3"
+
+
+@pytest.mark.asyncio
+async def test_local_embeddings_restarts_server_on_timeout(monkeypatch):
+    from contextlib import asynccontextmanager
+
+    from hindsight_api.engine.embeddings import LlamaCppEmbeddings, OpenAIEmbeddings
+
+    stopped = 0
+
+    class _FakeServer:
+        @asynccontextmanager
+        async def use_async(self):
+            yield "http://127.0.0.1:8905"
+
+        def tail_log(self, max_lines: int = 40) -> str:
+            return "slot 0 stuck"
+
+        def stop(self) -> None:
+            nonlocal stopped
+            stopped += 1
+
+    emb = LlamaCppEmbeddings(model="jina-v5-text-small-retrieval")
+    emb._server = _FakeServer()  # type: ignore[assignment]
+
+    async def _timeout_encode(self, texts):
+        raise TimeoutError("timed out")
+
+    monkeypatch.setattr(OpenAIEmbeddings, "encode", _timeout_encode)
+    with pytest.raises(TimeoutError):
+        await emb.encode(["hello"])
+    assert stopped == 1

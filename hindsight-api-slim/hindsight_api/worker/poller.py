@@ -16,6 +16,7 @@ import os
 import random
 import signal
 import time
+import uuid
 from collections import Counter
 from collections.abc import Awaitable, Callable, Iterable
 from contextlib import nullcontext
@@ -462,6 +463,7 @@ class WorkerPoller:
         self._in_flight_lock = asyncio.Lock()
         # A perf_counter reading; -inf so the first call logs whatever that clock's origin is.
         self._last_progress_log = float("-inf")
+        self._last_heartbeat_flush = float("-inf")
         self._tasks_completed_since_log = 0
         # Monotonic stamp of the last completed claim cycle. Reported by the
         # liveness probe so operators can alert on a poller that stopped making
@@ -1344,6 +1346,7 @@ class WorkerPoller:
             bind_holder(holder)
             holder.stage = f"executor.{task_type}"
             holder.updated_at = time.monotonic()
+            holder.wall_updated_at = datetime.now(timezone.utc)
 
         try:
             schema_info = f", schema={task.schema}" if task.schema else ""
@@ -2050,7 +2053,8 @@ class WorkerPoller:
                     for w in waiters:
                         w.cancel()
 
-                # Log progress stats periodically
+                # Log progress stats periodically and flush live task stage heartbeats
+                await self._flush_runtime_heartbeats_if_due()
                 await self._log_progress_if_due()
 
             except asyncio.CancelledError:
@@ -2143,6 +2147,46 @@ class WorkerPoller:
         released = await self.release_own_tasks()
         if released:
             logger.warning(f"Worker {self._worker_id} returned {released} in-flight operations to 'pending'")
+
+    async def _flush_runtime_heartbeats_if_due(self) -> None:
+        """Persist active tasks' current stage and heartbeat timestamp to ``async_operations``."""
+        now = time.perf_counter()
+        if now - self._last_heartbeat_flush < 10.0:
+            return
+        self._last_heartbeat_flush = now
+
+        async with self._in_flight_lock:
+            active_tasks = dict(self._active_tasks)
+        if not active_tasks:
+            return
+
+        try:
+            async with self._backend.acquire() as conn:
+                for op_id, info in active_tasks.items():
+                    holder = info.stage_holder
+                    runtime_patch = json.dumps(
+                        {
+                            "runtime": {
+                                "stage": holder.stage,
+                                "stage_started_at": holder.wall_updated_at.isoformat(),
+                                "worker_id": self._worker_id,
+                            }
+                        }
+                    )
+                    table = fq_table("async_operations", info.schema)
+                    await conn.execute(
+                        f"""
+                        UPDATE {table}
+                        SET updated_at = now(),
+                            result_metadata = COALESCE(result_metadata, '{{}}'::jsonb) || $2::jsonb
+                        WHERE operation_id = $1
+                          AND status = 'processing'
+                        """,
+                        uuid.UUID(op_id),
+                        runtime_patch,
+                    )
+        except Exception as e:
+            logger.debug(f"Worker {self._worker_id} runtime heartbeat flush skipped: {e}")
 
     async def _log_progress_if_due(self):
         """Log progress stats every PROGRESS_LOG_INTERVAL seconds.

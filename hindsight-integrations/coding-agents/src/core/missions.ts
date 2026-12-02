@@ -103,8 +103,25 @@ const TRANSIENT_OPERATIONS_FILTER_RULE =
   "constraint, or verified troubleshooting lesson. If an exchange only performs routine operations " +
   "without new durable knowledge, return [].";
 
-export const CONVERSATION_MISSION =
+const PRE_ADMISSION_CONVERSATION_MISSION =
   PRE_TRANSIENT_OPS_CONVERSATION_MISSION + TRANSIENT_OPERATIONS_FILTER_RULE;
+
+const ENGINEERING_ADMISSION_RULE =
+  " Apply the retention criteria before splitting an event into an event and a state. Keep a fact only " +
+  "if it could change a future engineering decision, action, or diagnosis. A one-off artifact name, test " +
+  "count, routine validation receipt, or point-in-time metric without an explicit comparison purpose stays " +
+  "in the source transcript. When a receipt also contains reusable knowledge, extract the reusable part " +
+  "and retain only supporting details necessary to reproduce or delimit it. A diagnosed cause requires " +
+  "confirming evidence from logs, source, a reproduction, or a verified fix. Keep an unresolved cause in the " +
+  "source transcript unless the user explicitly established an open decision to track. Describe an admitted " +
+  "open decision as unresolved, without asserting its hypotheses. A verified current configuration that " +
+  "affects future actions can be retained with a stable state_key for the subject and attribute. " +
+  "Identify the repository whose implementation, policy, or interface the conclusion describes. If a " +
+  "maintenance workspace deploys or inspects another repository, route product-specific conclusions to " +
+  'the product with "[project:<id>] "; retain the host scope for conclusions about the maintenance workflow. ' +
+  "If ownership cannot be established, omit the scoped fact from active memory and preserve the transcript.";
+
+export const CONVERSATION_MISSION = PRE_ADMISSION_CONVERSATION_MISSION + ENGINEERING_ADMISSION_RULE;
 
 const PRE_REUSABLE_EXPERIENCE_INSTRUCTION_RULE =
   "Never emit both a world fact and an assistant fact for the same " +
@@ -168,8 +185,11 @@ const PRE_SHARED_SCOPE_V2_CONVERSATION_INSTRUCTIONS =
 const PRE_TRANSIENT_OPS_CONVERSATION_INSTRUCTIONS =
   PRE_SHARED_SCOPE_V2_CONVERSATION_INSTRUCTIONS + SHARED_SCOPE_CLARIFICATION_RULE;
 
-export const CONVERSATION_INSTRUCTIONS =
+const PRE_ADMISSION_CONVERSATION_INSTRUCTIONS =
   PRE_TRANSIENT_OPS_CONVERSATION_INSTRUCTIONS + TRANSIENT_OPERATIONS_FILTER_RULE;
+
+export const CONVERSATION_INSTRUCTIONS =
+  PRE_ADMISSION_CONVERSATION_INSTRUCTIONS + ENGINEERING_ADMISSION_RULE;
 
 export const REFLECT_MISSION =
   "You are a debugging assistant with the project's past decisions in memory (git rationale and " +
@@ -210,13 +230,22 @@ const PREVIOUS_ENGINEERING_OBSERVATIONS_MISSION =
   " Never create an observation for a one-off git commit, amend, push, hash rewrite, clean-tree check, " +
   "or routine deployment/test log unless it establishes a lasting constraint or reusable lesson.";
 
-const ENGINEERING_OBSERVATIONS_MISSION =
+const PRE_ADMISSION_ENGINEERING_OBSERVATIONS_MISSION =
   PREVIOUS_ENGINEERING_OBSERVATIONS_MISSION +
   " When evidence spans multiple projects or contexts (such as OS, shell, packaging, proxy, or database " +
   "constraints), generalize the shared underlying rule rather than keeping isolated per-fact repeats. " +
   "Every claim must stay strictly grounded in the input facts — never fabricate details, extrapolate " +
   "unstated causes, or invent a broad rule without direct evidence; better to omit an ungrounded " +
   "fragment than to invent a conclusion.";
+
+const ENGINEERING_OBSERVATIONS_MISSION =
+  PRE_ADMISSION_ENGINEERING_OBSERVATIONS_MISSION +
+  " Leave a source fact on its own when a new observation would only paraphrase it. Create or update an " +
+  "observation when it integrates independent evidence, clarifies applicability, or records an evidenced " +
+  "change to a durable conclusion. Skip routine receipts and unverified causes. When a later source " +
+  "explicitly corrects a cause or replaces a state, update the existing observation with the verified " +
+  "conclusion and keep the older interpretation only as dated context when needed. Use the project " +
+  "the conclusion describes and preserve the source references.";
 
 export const OBSERVATIONS_MISSION =
   "Synthesize durable engineering knowledge — recurring patterns, conventions, module responsibilities, " +
@@ -479,10 +508,12 @@ export const SHARED_PLAYBOOKS_PAGE: PageSpec = {
 const ENGINEERING_PAGE_QUERIES: Record<string, string> = {
   "Component map":
     "Which architecture boundaries and runtime behaviors have been verified for this project? " +
-    "Include affected versions or environments.",
+    "Include affected versions or environments, plus a dedicated section listing any unresolved " +
+    "questions, pending confirmations, or unverified assumptions that still require follow-up.",
   "Key decisions and rationale":
     "Which decisions and constraints govern future changes to this project? Include the rationale, " +
-    "applicability and reason. Distinguish desired behavior from any verified deviations.",
+    "applicability and reason. Distinguish desired behavior from any verified deviations, and " +
+    "list any open decisions or pending constraints awaiting confirmation.",
 };
 
 /** The seeded pages' names, in taxonomy order — the keys `RawConfig.pages` accepts. */
@@ -545,8 +576,7 @@ export function pagesFor(
     if (override === false) continue;
     const engineeringQuery = ENGINEERING_PAGE_QUERIES[page.name];
     const experience = page.name === "Troubleshooting and playbooks";
-    if (override === undefined && (isEngineering ? !engineeringQuery && !experience : experience))
-      continue;
+    if (override === undefined && (isEngineering ? !engineeringQuery : experience)) continue;
     out.push({
       ...page,
       source_query:
@@ -602,15 +632,14 @@ const PAGE_TAGS_MATCH = "all" as const;
 export const PAGE_FACT_TYPES = ["world", "experience", "observation"];
 
 /**
- * The default schedule: once an hour, each page on its own hashed minute (see `H` below).
+ * The default schedule: once a day at 03:MM, each page on its own hashed minute (see `H` below).
  *
- * Hourly rather than daily because a page a coding agent reads at the start of a session
- * is worth little if it lags a day behind the repo; hourly rather than per-consolidation because a
- * refresh costs one LLM synthesis per page, and a repo under active work consolidates far more
- * often than once an hour. The server skips a tick that has nothing new to fold in, so an idle
- * repo pays nothing for the schedule.
+ * Daily low-peak rather than hourly because pages are human-facing project digests and
+ * open-item trackers, while agents rely on live `recall` / `observation` for up-to-the-minute
+ * facts. The server skips a tick that has nothing new to fold in, so an idle repo pays
+ * nothing for the schedule.
  */
-export const DEFAULT_PAGE_TRIGGER_CRON = "H * * * *";
+export const DEFAULT_PAGE_TRIGGER_CRON = "H 3 * * *";
 export const DEFAULT_PAGE_FULL_REFRESH_CRON = "H 3 * * 0";
 
 /** The config fields that shape the trigger (a subset of Config — see core/config.ts). */
@@ -979,7 +1008,8 @@ export function codingBankManifest(
     engineering &&
     (current.observations_mission === LEGACY_ENGINEERING_OBSERVATIONS_MISSION ||
       current.observations_mission === PRE_TRANSIENT_OPS_ENGINEERING_OBSERVATIONS_MISSION ||
-      current.observations_mission === PREVIOUS_ENGINEERING_OBSERVATIONS_MISSION)
+      current.observations_mission === PREVIOUS_ENGINEERING_OBSERVATIONS_MISSION ||
+      current.observations_mission === PRE_ADMISSION_ENGINEERING_OBSERVATIONS_MISSION)
   ) {
     // Upgrade only the exact mission this plugin previously seeded. A bank owner who rewrote it
     // keeps their wording, following the same additive rule as the rest of the manifest.
@@ -1014,7 +1044,8 @@ export function codingBankManifest(
         have.retain_mission === PRE_SHARED_SCOPE_CONVERSATION_MISSION ||
         have.retain_mission === PRE_SELF_CONTAINED_CONVERSATION_MISSION ||
         have.retain_mission === PRE_SHARED_SCOPE_V2_CONVERSATION_MISSION ||
-        have.retain_mission === PRE_TRANSIENT_OPS_CONVERSATION_MISSION) &&
+        have.retain_mission === PRE_TRANSIENT_OPS_CONVERSATION_MISSION ||
+        have.retain_mission === PRE_ADMISSION_CONVERSATION_MISSION) &&
       have.retain_extraction_mode === def.retain_extraction_mode &&
       have.retain_chunk_size === def.retain_chunk_size &&
       (have.retain_custom_instructions === LEGACY_CONVERSATION_INSTRUCTIONS ||
@@ -1023,7 +1054,8 @@ export function codingBankManifest(
         have.retain_custom_instructions === PRE_SHARED_SCOPE_CONVERSATION_INSTRUCTIONS ||
         have.retain_custom_instructions === PRE_SELF_CONTAINED_CONVERSATION_INSTRUCTIONS ||
         have.retain_custom_instructions === PRE_SHARED_SCOPE_V2_CONVERSATION_INSTRUCTIONS ||
-        have.retain_custom_instructions === PRE_TRANSIENT_OPS_CONVERSATION_INSTRUCTIONS)
+        have.retain_custom_instructions === PRE_TRANSIENT_OPS_CONVERSATION_INSTRUCTIONS ||
+        have.retain_custom_instructions === PRE_ADMISSION_CONVERSATION_INSTRUCTIONS)
     ) {
       // Upgrade only exact prompts previously emitted by this plugin. An owner-edited mission,
       // mode, chunk size or instruction set remains unchanged.

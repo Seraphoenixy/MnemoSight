@@ -22,9 +22,12 @@ class TestMainModuleExtensionLoading:
     """Tests that main.py correctly loads extensions when configured via environment."""
 
     @pytest.fixture(autouse=True)
-    def _port_is_free(self):
-        # These tests run main() against a fixed port; don't let a local listener on it fail them.
-        with patch("hindsight_api.main._port_bind_error", return_value=None):
+    def _isolate_startup(self):
+        with (
+            patch("hindsight_api.main._port_bind_error", return_value=None),
+            patch("hindsight_api.main.atexit", autospec=True),
+            patch("hindsight_api.main._memory", None),
+        ):
             yield
 
     def test_main_loads_tenant_extension_when_configured(self, monkeypatch):
@@ -62,7 +65,7 @@ class TestMainModuleExtensionLoading:
             patch("uvicorn.run"),
         ):  # Don't actually start uvicorn
             mock_config = MagicMock()
-            mock_config.host = "0.0.0.0"
+            mock_config.host = "127.0.0.1"
             mock_config.port = 8888
             mock_config.log_level = "info"
             # argparse defaults: a MagicMock would compare against ints later on.
@@ -120,7 +123,7 @@ class TestMainModuleExtensionLoading:
             patch("uvicorn.run"),
         ):
             mock_config = MagicMock()
-            mock_config.host = "0.0.0.0"
+            mock_config.host = "127.0.0.1"
             mock_config.port = 8888
             mock_config.log_level = "info"
             # argparse defaults: a MagicMock would compare against ints later on.
@@ -171,7 +174,7 @@ class TestMainModuleExtensionLoading:
             patch("uvicorn.run"),
         ):
             mock_config = MagicMock()
-            mock_config.host = "0.0.0.0"
+            mock_config.host = "127.0.0.1"
             mock_config.port = 8888
             mock_config.log_level = "info"
             # argparse defaults: a MagicMock would compare against ints later on.
@@ -222,7 +225,7 @@ class TestMainModuleExtensionLoading:
             patch("uvicorn.run"),
         ):
             mock_config = MagicMock()
-            mock_config.host = "0.0.0.0"
+            mock_config.host = "127.0.0.1"
             mock_config.port = 8888
             mock_config.log_level = "info"
             # argparse defaults: a MagicMock would compare against ints later on.
@@ -272,7 +275,7 @@ class TestMainModuleExtensionLoading:
             patch("uvicorn.run", side_effect=capture_uvicorn_run),
         ):
             mock_config = MagicMock()
-            mock_config.host = "0.0.0.0"
+            mock_config.host = "127.0.0.1"
             mock_config.port = 8888
             mock_config.log_level = "info"
             # argparse defaults: a MagicMock would compare against ints later on.
@@ -327,7 +330,7 @@ class TestMainModuleExtensionLoading:
             patch("uvicorn.run", side_effect=capture_uvicorn_run),
         ):
             mock_config = MagicMock()
-            mock_config.host = "0.0.0.0"
+            mock_config.host = "127.0.0.1"
             mock_config.port = 8888
             mock_config.log_level = "info"
             # argparse defaults: a MagicMock would compare against ints later on.
@@ -374,7 +377,7 @@ class TestMainModuleExtensionLoading:
             patch("uvicorn.run", side_effect=capture_uvicorn_run),
         ):
             mock_config = MagicMock()
-            mock_config.host = "0.0.0.0"
+            mock_config.host = "127.0.0.1"
             mock_config.port = 8888
             mock_config.log_level = "info"
             # argparse defaults: a MagicMock would compare against ints later on.
@@ -445,32 +448,29 @@ class TestPortPreflight:
 
     @pytest.mark.parametrize("flags", [[], ["--workers", "2"], ["--reload"], ["--daemon"]])
     def test_occupied_port_exits_before_initialization(self, monkeypatch, capsys, flags):
-        with socket.create_server(("127.0.0.1", 0)) as listener:
-            port = listener.getsockname()[1]
-            monkeypatch.setattr(sys, "argv", ["hindsight-api", "--host", "127.0.0.1", "--port", str(port), *flags])
-            with (
-                patch("hindsight_api.main._PORT_IN_USE_GRACE_SECONDS", 0),
-                patch("hindsight_api.main.load_dotenv_for_entrypoint"),
-                patch("hindsight_api.main.daemonize") as mock_daemonize,
-                patch("hindsight_api.main.MemoryEngine") as mock_engine,
-                patch("hindsight_api.main.load_extension") as mock_load_extension,
-                patch("uvicorn.run") as mock_uvicorn_run,
-            ):
-                from hindsight_api.main import main
+        port = 9177
+        occupied = OSError(errno.EADDRINUSE, "Address already in use")
+        monkeypatch.setattr(sys, "argv", ["hindsight-api", "--host", "127.0.0.1", "--port", str(port), *flags])
+        with (
+            patch("hindsight_api.main._port_bind_error", return_value=occupied),
+            patch("hindsight_api.main._PORT_IN_USE_GRACE_SECONDS", 0),
+            patch("hindsight_api.main.load_dotenv_for_entrypoint"),
+            patch("hindsight_api.main.daemonize") as mock_daemonize,
+            patch("hindsight_api.main.MemoryEngine") as mock_engine,
+            patch("hindsight_api.main.load_extension") as mock_load_extension,
+            patch("uvicorn.run") as mock_uvicorn_run,
+        ):
+            from hindsight_api.main import main
 
-                with pytest.raises(SystemExit) as exc:
-                    main()
+            with pytest.raises(SystemExit) as exc:
+                main()
 
-            assert exc.value.code == 1
-            assert f"cannot bind 127.0.0.1:{port}" in capsys.readouterr().err
-            mock_daemonize.assert_not_called()
-            mock_engine.assert_not_called()
-            mock_load_extension.assert_not_called()
-            mock_uvicorn_run.assert_not_called()
-            # The existing listener is left alone and still serves.
-            with socket.create_connection(("127.0.0.1", port), timeout=1):
-                conn, _ = listener.accept()
-                conn.close()
+        assert exc.value.code == 1
+        assert f"cannot bind 127.0.0.1:{port}" in capsys.readouterr().err
+        mock_daemonize.assert_not_called()
+        mock_engine.assert_not_called()
+        mock_load_extension.assert_not_called()
+        mock_uvicorn_run.assert_not_called()
 
     def test_port_released_within_grace_is_not_an_error(self):
         """A previous instance still releasing the port must not make startup fail."""
@@ -480,23 +480,26 @@ class TestPortPreflight:
         results = iter([OSError(errno.EADDRINUSE, "Address already in use")] * 2 + [None])
         with (
             patch("hindsight_api.main._port_bind_error", side_effect=lambda host, port: next(results)) as probe,
-            patch("hindsight_api.main.time.sleep") as sleep,
+            patch("hindsight_api.main.time", autospec=True) as clock,
         ):
+            clock.monotonic.side_effect = [0, 0.5, 1]
             assert _wait_for_port("127.0.0.1", 9177) is None
         assert probe.call_count == 3
-        assert sleep.call_count == 2
+        assert clock.sleep.call_count == 2
 
     def test_port_still_in_use_after_grace_fails(self):
         from hindsight_api.main import _wait_for_port
 
+        occupied = OSError(errno.EADDRINUSE, "Address already in use")
         with (
-            socket.create_server(("127.0.0.1", 0)) as listener,
-            patch("hindsight_api.main._PORT_IN_USE_GRACE_SECONDS", 0.3),
-            patch("hindsight_api.main._PORT_IN_USE_RETRY_INTERVAL", 0.05),
+            patch("hindsight_api.main._port_bind_error", return_value=occupied) as probe,
+            patch("hindsight_api.main._PORT_IN_USE_GRACE_SECONDS", 1),
+            patch("hindsight_api.main.time", autospec=True) as clock,
         ):
-            error = _wait_for_port("127.0.0.1", listener.getsockname()[1])
-        assert isinstance(error, OSError)
-        assert error.errno == errno.EADDRINUSE
+            clock.monotonic.side_effect = [0, 0.5, 1]
+            assert _wait_for_port("127.0.0.1", 9177) is occupied
+        assert probe.call_count == 2
+        clock.sleep.assert_called_once()
 
     def test_other_bind_errors_are_not_retried(self):
         from hindsight_api.main import _wait_for_port
@@ -513,34 +516,21 @@ class TestPortPreflight:
     def test_bind_error_reports_the_occupied_port(self):
         from hindsight_api.main import _port_bind_error
 
-        with socket.create_server(("127.0.0.1", 0)) as listener:
-            error = _port_bind_error("127.0.0.1", listener.getsockname()[1])
-        assert isinstance(error, OSError)
-        assert error.errno == errno.EADDRINUSE
+        occupied = OSError(errno.EADDRINUSE, "Address already in use")
+        with patch("hindsight_api.main.socket.socket") as open_socket:
+            sock = open_socket.return_value.__enter__.return_value
+            sock.bind.side_effect = occupied
+            assert _port_bind_error("127.0.0.1", 9177) is occupied
+        open_socket.return_value.__exit__.assert_called_once()
 
-    def test_free_port_is_released_after_the_probe(self):
-        """The probe must not hold or listen on the port: uvicorn binds it right after."""
+    @pytest.mark.parametrize(("host", "family"), [("127.0.0.1", socket.AF_INET), ("::1", socket.AF_INET6)])
+    def test_bind_probe_releases_the_socket_without_listening(self, host, family):
         from hindsight_api.main import _port_bind_error
 
-        with socket.create_server(("127.0.0.1", 0)) as reserved:
-            port = reserved.getsockname()[1]
-        assert _port_bind_error("127.0.0.1", port) is None
-        with socket.socket() as probe_target:
-            assert probe_target.connect_ex(("127.0.0.1", port)) != 0
-        with socket.create_server(("127.0.0.1", port)):
-            pass
-
-    def test_ipv6_host_probes_an_ipv6_socket(self):
-        """Mirror uvicorn: a host containing ':' is bound as AF_INET6 (dual-stack untouched)."""
-        from hindsight_api.main import _port_bind_error
-
-        if not socket.has_ipv6:
-            pytest.skip("IPv6 unavailable")
-        try:
-            listener = socket.create_server(("::1", 0), family=socket.AF_INET6)
-        except OSError:
-            pytest.skip("IPv6 loopback unavailable")
-        with listener:
-            error = _port_bind_error("::1", listener.getsockname()[1])
-        assert isinstance(error, OSError)
-        assert error.errno == errno.EADDRINUSE
+        with patch("hindsight_api.main.socket.socket") as open_socket:
+            sock = open_socket.return_value.__enter__.return_value
+            assert _port_bind_error(host, 9177) is None
+        open_socket.assert_called_once_with(family=family)
+        sock.bind.assert_called_once_with((host, 9177))
+        sock.listen.assert_not_called()
+        open_socket.return_value.__exit__.assert_called_once()

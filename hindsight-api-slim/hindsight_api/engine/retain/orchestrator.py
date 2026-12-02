@@ -61,6 +61,7 @@ if TYPE_CHECKING:
     from ...config import HindsightConfig
     from ...extensions.operation_validator import OperationValidatorExtension
     from ...models import RequestContext
+    from ..llm_wrapper import LLMConfig
     from ..memories.base import EntityResolverHandle
     from .attachment_store import RetainAttachmentLoader
 

@@ -97,7 +97,7 @@ import type {
 } from "../generated/types.gen";
 
 // __CLIENT_VERSION__ is replaced by tsup's `define` with package.json's version
-// at build time. The typeof guard keeps raw-source loads (jest, deno test:deno)
+// at build time. The typeof guard keeps raw-source loads (Vitest, deno test:deno)
 // from throwing ReferenceError; they get a sentinel that makes drift obvious.
 declare const __CLIENT_VERSION__: string | undefined;
 export const CLIENT_VERSION: string =

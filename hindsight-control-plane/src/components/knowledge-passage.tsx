@@ -27,7 +27,6 @@ import {
   formatWindow,
   isInFlight,
   knowledgeBankRoute,
-  proxiedMediaUrl,
   type MediaType,
   type DocumentStatus,
   type KnowledgePassage,
@@ -115,7 +114,7 @@ export function PassageMedia({
   compact?: boolean;
   alt: string;
 }) {
-  const src = passage.passage_url ? proxiedMediaUrl(passage.passage_url) : null;
+  const src = passage.passage_url ? passage.passage_url : null;
   if (src && isPicturePassage(passage)) {
     return (
       // eslint-disable-next-line @next/next/no-img-element -- The proxy requires the browser session and the full preview uses the source dimensions.

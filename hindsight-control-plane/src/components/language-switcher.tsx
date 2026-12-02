@@ -1,9 +1,7 @@
 "use client";
 
-import { useLocale } from "next-intl";
-import { useRouter, usePathname } from "@/i18n/navigation";
-import { locales, localeNames, type Locale } from "@/i18n/config";
-import { useTranslations } from "next-intl";
+import { useLocale, useSetLocale, useTranslations } from "@/shims/next-intl";
+import { locales, localeNames } from "@/i18n/config";
 import { Globe } from "lucide-react";
 import {
   DropdownMenu,
@@ -16,9 +14,7 @@ import { Button } from "@/components/ui/button";
 /** The current locale and a function that switches the app to another one. */
 export function useSwitchLocale() {
   const locale = useLocale();
-  const router = useRouter();
-  const pathname = usePathname();
-  const switchLocale = (newLocale: Locale) => router.replace(pathname, { locale: newLocale });
+  const switchLocale = useSetLocale();
   return { locale, switchLocale };
 }
 

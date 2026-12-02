@@ -2941,6 +2941,19 @@ describe("runtime staging", () => {
   });
 
   // Re-running the STAGED installer must not delete the dist it is executing from.
+  it.each([["update"], ["install", "codex"]])("fails when staging is blocked (%s)", (...args) => {
+    const ctx = makeCtx();
+    const pkgRoot = join(ctx.home, "release");
+    const dist = join(pkgRoot, "dist");
+    mkdirSync(dist, { recursive: true });
+    writeFileSync(join(dist, "installer.js"), "");
+    writeFileSync(join(ctx.home, ".hindsight"), "");
+    const log = vi.fn();
+    expect(run(args, { ...ctx, pkgRoot, dist, log })).toBe(1);
+    expect(log).toHaveBeenCalledWith(expect.stringContaining("could not stage the runtime"));
+    expect(existsSync(join(ctx.home, ".codex", "hooks.json"))).toBe(false);
+  });
+
   it("is a no-op when run from the staged copy itself", () => {
     const ctx = makeCtx();
     const src = mkdtempSync(join(tmpdir(), "pkg-"));

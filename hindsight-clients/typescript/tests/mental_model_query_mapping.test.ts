@@ -5,14 +5,15 @@
  * `detail=full` default or drop list pagination and tag-match controls.
  */
 
+import type { MockedFunction } from "vitest";
 import { HindsightClient } from "../src";
 import * as sdk from "../generated/sdk.gen";
 
-jest.mock("../generated/sdk.gen");
+vi.mock("../generated/sdk.gen");
 
-const mockedList = sdk.listMentalModels as jest.MockedFunction<typeof sdk.listMentalModels>;
-const mockedGet = sdk.getMentalModel as jest.MockedFunction<typeof sdk.getMentalModel>;
-const mockedRefresh = sdk.refreshMentalModel as jest.MockedFunction<typeof sdk.refreshMentalModel>;
+const mockedList = sdk.listMentalModels as MockedFunction<typeof sdk.listMentalModels>;
+const mockedGet = sdk.getMentalModel as MockedFunction<typeof sdk.getMentalModel>;
+const mockedRefresh = sdk.refreshMentalModel as MockedFunction<typeof sdk.refreshMentalModel>;
 
 describe("mental-model query mapping", () => {
   let client: HindsightClient;

@@ -9,15 +9,16 @@
  * "move to the root").
  */
 
+import type { MockedFunction } from "vitest";
 import { HindsightClient } from "../src";
 import * as sdk from "../generated/sdk.gen";
 
-jest.mock("../generated/sdk.gen");
+vi.mock("../generated/sdk.gen");
 
-const mockedCreatePage = sdk.createPage as jest.MockedFunction<typeof sdk.createPage>;
-const mockedUpdateNode = sdk.updatePageNode as jest.MockedFunction<typeof sdk.updatePageNode>;
-const mockedSearch = sdk.searchPages as jest.MockedFunction<typeof sdk.searchPages>;
-const mockedTree = sdk.getPageTree as jest.MockedFunction<typeof sdk.getPageTree>;
+const mockedCreatePage = sdk.createPage as MockedFunction<typeof sdk.createPage>;
+const mockedUpdateNode = sdk.updatePageNode as MockedFunction<typeof sdk.updatePageNode>;
+const mockedSearch = sdk.searchPages as MockedFunction<typeof sdk.searchPages>;
+const mockedTree = sdk.getPageTree as MockedFunction<typeof sdk.getPageTree>;
 
 describe("createPage mapping", () => {
   let client: HindsightClient;

@@ -1,6 +1,3 @@
-/* Inter and JetBrains Mono are loaded via next/font/local in
-   src/app/[locale]/layout.tsx. The CSS variables --font-sans and
-   --font-mono are set on <html> and consumed below in :root. */
 @import "tailwindcss";
 /* Tailwind v4 does not auto-load tailwind.config.ts. Register typography here
    so rendered Markdown gets the paragraph, heading and list styles of prose. */

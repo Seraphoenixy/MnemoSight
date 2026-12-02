@@ -5,7 +5,7 @@
 // page images in a grid (with a viewer), an image, one player per audio or video
 // window, or text passages.
 
-import Image from "next/image";
+import Image from "@/shims/next-image";
 import * as React from "react";
 import { useTranslations } from "next-intl";
 import {
@@ -30,7 +30,6 @@ import {
   formatBytes,
   isInFlight,
   isPicturePassage,
-  proxiedMediaUrl,
   type KnowledgeDocumentDetail,
   type KnowledgePassage,
 } from "@/lib/knowledge-banks";
@@ -181,7 +180,7 @@ function Passages({
             >
               <div className="relative aspect-[3/4] w-full bg-white">
                 <Image
-                  src={proxiedMediaUrl(p.passage_url!)}
+                  src={p.passage_url!}
                   alt={`${label} — ${p.page ?? p.index + 1}`}
                   fill
                   unoptimized
@@ -235,7 +234,7 @@ const FRAMEABLE_NAME = /\.(pdf|html?)$/i;
 /** The original upload, shown the way the browser can: a frame, an image, a player or text. */
 function OriginalPreview({ doc }: { doc: KnowledgeDocumentDetail }) {
   const t = useTranslations("knowledgeBanks.detail");
-  const url = proxiedMediaUrl(doc.document_url);
+  const url = doc.document_url;
   const [text, setText] = React.useState<string | null>(null);
   const isText = doc.media_type === "text";
 
@@ -420,10 +419,7 @@ export function KnowledgeDocumentDialog({
                   </DropdownMenuTrigger>
                   <DropdownMenuContent align="end">
                     <DropdownMenuItem asChild>
-                      <a
-                        href={proxiedMediaUrl(doc.document_url)}
-                        download={doc.filename ?? undefined}
-                      >
+                      <a href={doc.document_url} download={doc.filename ?? undefined}>
                         <Download className="h-4 w-4 mr-2" />
                         {t("download")}
                       </a>

@@ -1,4 +1,4 @@
-import Image from "next/image";
+import Image from "@/shims/next-image";
 import { cn } from "@/lib/utils";
 import { withBasePath } from "@/lib/base-path";
 

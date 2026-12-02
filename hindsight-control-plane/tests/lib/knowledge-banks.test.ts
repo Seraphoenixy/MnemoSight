@@ -1,6 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { resolveDataplanePath } from "@/lib/dataplane-route";
 
-import { parseByteRange } from "@/lib/byte-range";
 import {
   buildUploadForm,
   errorMessage,
@@ -13,7 +13,7 @@ import {
   knowledgeApi,
   packUploads,
   parseTags,
-  proxiedMediaUrl,
+  uploadKnowledgeFiles,
 } from "@/lib/knowledge-banks";
 
 describe("formatting", () => {
@@ -59,11 +59,49 @@ describe("urls", () => {
       "/api/knowledge-banks/a%2Fb/documents/x%20y"
     );
   });
+});
 
-  it("maps an API media path onto the proxy", () => {
-    expect(proxiedMediaUrl("/v1/default/knowledge-banks/docs/documents/d/passages/3/media")).toBe(
-      "/api/knowledge-banks/docs/documents/d/passages/3/media"
+describe("dataplane requests", () => {
+  it("keeps the cutoff when routing an operations clear request", () => {
+    const query = "?before=2026-12-01T01%3A00%3A00Z";
+    expect(resolveDataplanePath("/api/operations/bank%20a" + query)).toBe(
+      "/v1/default/banks/bank%20a/operations" + query
     );
+  });
+
+  it("rejects an unknown legacy route", () => {
+    expect(() => resolveDataplanePath("/api/banks-typo")).toThrow("Unsupported dataplane route");
+  });
+
+  it("sends multipart uploads to FastAPI and reports upload progress", async () => {
+    const progress = vi.fn();
+    const open = vi.fn();
+    class UploadRequest {
+      open = open;
+      upload: {
+        onprogress?: (event: { lengthComputable: boolean; loaded: number; total: number }) => void;
+      } = {};
+      status = 200;
+      responseText = '{"documents":[]}';
+      onload?: () => void;
+
+      send(form: FormData) {
+        expect(form.get("files")).toBeInstanceOf(File);
+        this.upload.onprogress?.({ lengthComputable: true, loaded: 1, total: 2 });
+        this.onload?.();
+      }
+    }
+    vi.stubGlobal("XMLHttpRequest", UploadRequest);
+    try {
+      await uploadKnowledgeFiles("bank a", [new File(["text"], "sample.txt")], [], progress);
+      expect(open).toHaveBeenCalledWith(
+        "POST",
+        "/v1/default/knowledge-banks/bank%20a/files/ingest"
+      );
+      expect(progress).toHaveBeenCalledWith(0.5);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
 
@@ -83,7 +121,10 @@ describe("buildUploadForm", () => {
 describe("packUploads", () => {
   it("packs in order up to the cap, and sends an oversized item alone", () => {
     const id = (n: number) => n;
-    expect(packUploads([10, 20, 30, 50, 5], id, 60)).toEqual([[10, 20, 30], [50, 5]]);
+    expect(packUploads([10, 20, 30, 50, 5], id, 60)).toEqual([
+      [10, 20, 30],
+      [50, 5],
+    ]);
     expect(packUploads([100, 1, 1], id, 60)).toEqual([[100], [1, 1]]);
     expect(packUploads([], id, 60)).toEqual([]);
   });
@@ -94,29 +135,6 @@ describe("firstPassageUrl", () => {
     expect(
       firstPassageUrl({ document_url: "/v1/default/knowledge-banks/docs/documents/d/file" })
     ).toBe("/v1/default/knowledge-banks/docs/documents/d/passages/0/media");
-  });
-});
-
-describe("parseByteRange", () => {
-  it("parses the three range forms", () => {
-    expect(parseByteRange("bytes=0-99", 1000)).toEqual({ start: 0, end: 99 });
-    expect(parseByteRange("bytes=900-", 1000)).toEqual({ start: 900, end: 999 });
-    expect(parseByteRange("bytes=-100", 1000)).toEqual({ start: 900, end: 999 });
-  });
-
-  it("clamps an end past the body", () => {
-    expect(parseByteRange("bytes=0-5000", 1000)).toEqual({ start: 0, end: 999 });
-  });
-
-  it("refuses a start past the body", () => {
-    expect(parseByteRange("bytes=1000-", 1000)).toBe("unsatisfiable");
-  });
-
-  it("serves the whole body for absent, malformed or multi-range headers", () => {
-    expect(parseByteRange(null, 1000)).toBeNull();
-    expect(parseByteRange("items=0-1", 1000)).toBeNull();
-    expect(parseByteRange("bytes=0-1,5-9", 1000)).toBeNull();
-    expect(parseByteRange("bytes=9-1", 1000)).toBeNull();
   });
 });
 
@@ -161,4 +179,3 @@ describe("isPicturePassage", () => {
     expect(isPicturePassage({ media_type: "video", passage_url: "/p" })).toBe(false);
   });
 });
-

@@ -313,16 +313,6 @@ async def test_a_changed_response_still_earns_a_fresh_generation():
     assert create.await_count == 3
 
 
-
-
-
-
-
-
-
-
-
-
 @pytest.mark.asyncio
 async def test_a_malformed_body_that_is_not_truncated_still_gets_repaired():
     """The guard reads finish_reason, not the shape of the failure.
@@ -422,10 +412,6 @@ async def test_an_unknown_finish_reason_does_not_earn_a_repair():
                 max_retries=0,
                 initial_backoff=0,
             )
-
-
-
-
 
 
 @pytest.mark.parametrize(

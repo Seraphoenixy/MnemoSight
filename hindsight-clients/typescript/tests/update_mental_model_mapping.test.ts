@@ -12,12 +12,13 @@
  * the generated model's own defaults did ride along on every request.
  */
 
+import type { MockedFunction } from "vitest";
 import { HindsightClient } from "../src";
 import * as sdk from "../generated/sdk.gen";
 
-jest.mock("../generated/sdk.gen");
+vi.mock("../generated/sdk.gen");
 
-const mockedUpdate = sdk.updateMentalModel as jest.MockedFunction<typeof sdk.updateMentalModel>;
+const mockedUpdate = sdk.updateMentalModel as MockedFunction<typeof sdk.updateMentalModel>;
 
 function lastBody(): any {
   return mockedUpdate.mock.calls[0][0].body;

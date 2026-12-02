@@ -11,13 +11,14 @@
  * tests/test_bank_config_update_payload.py; the two must stay in step.
  */
 
+import type { MockedFunction } from "vitest";
 import { HindsightClient } from "../src";
 import * as sdk from "../generated/sdk.gen";
 
-jest.mock("../generated/sdk.gen");
+vi.mock("../generated/sdk.gen");
 
-const mockedUpdateConfig = sdk.updateBankConfig as jest.MockedFunction<typeof sdk.updateBankConfig>;
-const mockedReflect = sdk.reflect as jest.MockedFunction<typeof sdk.reflect>;
+const mockedUpdateConfig = sdk.updateBankConfig as MockedFunction<typeof sdk.updateBankConfig>;
+const mockedReflect = sdk.reflect as MockedFunction<typeof sdk.reflect>;
 
 describe("full bank config surface mapping", () => {
   let client: HindsightClient;

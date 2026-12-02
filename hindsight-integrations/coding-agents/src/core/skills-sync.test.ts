@@ -21,6 +21,8 @@ describe("syncBankSkillsForHarness", () => {
     const cwd = path.join(tmp, "repo");
     fs.mkdirSync(home, { recursive: true });
     fs.mkdirSync(cwd, { recursive: true });
+    let globalContent = "---\nname: global-diag\n---\n# Global\n";
+    let repoContent = "---\nname: repo-flow\n---\n# Repo\n";
 
     const fakeFetch = (async (url: string) => {
       if (url.endsWith("/skills?project_id=repo")) {
@@ -57,7 +59,7 @@ describe("syncBankSkillsForHarness", () => {
         return new Response(
           JSON.stringify({
             slug: "global-diag",
-            content_markdown: "---\nname: global-diag\n---\n# Global\n",
+            content_markdown: globalContent,
           }),
           { status: 200 }
         );
@@ -67,7 +69,7 @@ describe("syncBankSkillsForHarness", () => {
           JSON.stringify({
             slug: "repo-flow",
             project_id: "repo",
-            content_markdown: "---\nname: repo-flow\n---\n# Repo\n",
+            content_markdown: repoContent,
           }),
           { status: 200 }
         );
@@ -75,7 +77,7 @@ describe("syncBankSkillsForHarness", () => {
       return new Response("not found", { status: 404 });
     }) as unknown as typeof fetch;
 
-    const first = await syncBankSkillsForHarness({
+    const options = {
       apiUrl: "http://127.0.0.1:8888",
       bankId: "my-bank",
       harness: "antigravity-cli",
@@ -83,7 +85,8 @@ describe("syncBankSkillsForHarness", () => {
       cwd,
       home,
       fetchImpl: fakeFetch,
-    });
+    };
+    const first = await syncBankSkillsForHarness(options);
     expect(first.synced).toEqual(["global-diag", "repo-flow"]);
     expect(first.skipped).toEqual(["another-workspace"]);
     expect(
@@ -97,17 +100,26 @@ describe("syncBankSkillsForHarness", () => {
     ).toContain("# Repo");
 
     // Second run with identical content should skip both
-    const second = await syncBankSkillsForHarness({
-      apiUrl: "http://127.0.0.1:8888",
-      bankId: "my-bank",
-      harness: "antigravity-cli",
-      projectId: "repo",
-      cwd,
-      home,
-      fetchImpl: fakeFetch,
-    });
+    const second = await syncBankSkillsForHarness(options);
     expect(second.synced).toEqual([]);
     expect(second.skipped).toEqual(["global-diag", "repo-flow", "another-workspace"]);
+
+    const repoFile = path.join(cwd, ".agents", "skills", "repo-flow", "SKILL.md");
+    const globalFile = path.join(home, ".gemini", "config", "skills", "global-diag", "SKILL.md");
+    fs.writeFileSync(repoFile, "# Locally edited\n");
+    globalContent += "## Version two\n";
+    repoContent += "## Version two\n";
+    const third = await syncBankSkillsForHarness(options);
+    expect(third.synced).toEqual(["global-diag"]);
+    expect(third.conflicts).toEqual(["repo-flow"]);
+    expect(fs.readFileSync(globalFile, "utf-8")).toBe(globalContent);
+    expect(fs.readFileSync(repoFile, "utf-8")).toBe("# Locally edited\n");
+
+    fs.rmSync(path.join(path.dirname(globalFile), ".mnemosight-skill.json"));
+    globalContent += "## Version three\n";
+    const fourth = await syncBankSkillsForHarness(options);
+    expect(fourth.conflicts).toEqual(["global-diag", "repo-flow"]);
+    expect(fs.readFileSync(globalFile, "utf-8")).toContain("## Version two");
   });
 
   it("never throws when API is unreachable", async () => {

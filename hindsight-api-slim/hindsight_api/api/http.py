@@ -3939,6 +3939,16 @@ class OperationProgress(BaseModel):
     )
 
 
+class OperationRuntimeState(BaseModel):
+    """Live worker execution stage for an in-flight async operation."""
+
+    stage: str = Field(description="Current or last reported worker stage (e.g. 'embedding.local').")
+    stage_started_at: str | None = Field(
+        default=None, description="ISO timestamp when the operation entered `stage`."
+    )
+    worker_id: str | None = Field(default=None, description="Identifier of the worker executing this operation.")
+
+
 class OperationResponse(BaseModel):
     """Response model for a single async operation."""
 
@@ -4028,6 +4038,10 @@ class OperationResponse(BaseModel):
     progress: OperationProgress | None = Field(
         default=None,
         description="Last-known progress snapshot for a running operation; null if none was recorded.",
+    )
+    runtime: OperationRuntimeState | None = Field(
+        default=None,
+        description="Live worker stage and heartbeat metadata for an in-flight operation.",
     )
 
 
@@ -4204,6 +4218,10 @@ class OperationStatusResponse(BaseModel):
     progress: OperationProgress | None = Field(
         default=None,
         description="Last-known progress snapshot for a running operation; null if none was recorded.",
+    )
+    runtime: OperationRuntimeState | None = Field(
+        default=None,
+        description="Live worker stage and heartbeat metadata for an in-flight operation.",
     )
     result_metadata: dict[str, Any] | None = Field(
         default=None,

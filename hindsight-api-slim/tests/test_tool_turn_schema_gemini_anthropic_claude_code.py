@@ -47,8 +47,6 @@ async def _call(provider: Any) -> Any:
     ).content
 
 
-
-
 @pytest.mark.asyncio
 async def test_anthropic_sends_the_schema_as_its_structured_output():
     with patch("anthropic.AsyncAnthropic") as client_cls:

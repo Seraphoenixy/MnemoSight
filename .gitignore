@@ -5,6 +5,7 @@ __pycache__/
 *.so
 build/
 dist/
+/hindsight-integrations/coding-agents/magpie/
 wheels/
 *.egg-info
 /hindsight-api-slim/hindsight_api/engine/dream/_pairwise_c.c

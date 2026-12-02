@@ -20,7 +20,7 @@ import socket
 import sys
 import time
 import warnings
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import uvicorn
 
@@ -42,6 +42,9 @@ from .daemon import (
     daemonize,
 )
 from .utils import configure_stdio
+
+if TYPE_CHECKING:
+    from .engine.memory_engine import MemoryEngine
 
 # `create_app`, `MemoryEngine` and the extension machinery are NOT imported at module level, and
 # that is load-bearing rather than tidiness. uvicorn's multiprocess supervisor uses spawn, so every

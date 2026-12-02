@@ -38,13 +38,13 @@ export function resolveDataplanePath(path: string, options?: RequestInit): strin
   if (rawPathname === "/api/version") return `/version${qs()}`;
   if (rawPathname === "/api/health" || rawPathname === "/api/liveness") return `/health${qs()}`;
 
-  if (rawPathname.startsWith("/api/banks")) {
+  if (rawPathname === "/api/banks" || rawPathname.startsWith("/api/banks/")) {
     return `/v1/default/banks${rawPathname.slice("/api/banks".length)}${qs()}`;
   }
-  if (rawPathname.startsWith("/api/knowledge-banks")) {
+  if (rawPathname === "/api/knowledge-banks" || rawPathname.startsWith("/api/knowledge-banks/")) {
     return `/v1/default/knowledge-banks${rawPathname.slice("/api/knowledge-banks".length)}${qs()}`;
   }
-  if (rawPathname.startsWith("/api/working-rules")) {
+  if (rawPathname === "/api/working-rules" || rawPathname.startsWith("/api/working-rules/")) {
     return `/v1/default/working-rules${rawPathname.slice("/api/working-rules".length)}${qs()}`;
   }
   if (rawPathname.startsWith("/api/operations/")) {
@@ -124,10 +124,6 @@ export function resolveDataplanePath(path: string, options?: RequestInit): strin
     }
     return `/v1/default/documents${sub}${qs()}`;
   }
-  if (rawPathname === "/api/files/download") {
-    const filePath = params.get("path") || "";
-    if (filePath.startsWith("/v1/")) return filePath;
-  }
   if (rawPathname === "/api/files/retain") {
     let bankId = popBankIdFromQuery();
     if (!bankId && options?.body instanceof FormData) {
@@ -143,5 +139,5 @@ export function resolveDataplanePath(path: string, options?: RequestInit): strin
     return `/v1/default/banks/${encodeURIComponent(bankId)}/files/retain${qs()}`;
   }
 
-  return `/v1/default${rawPathname.slice("/api".length)}${qs()}`;
+  throw new Error("Unsupported dataplane route: " + rawPathname);
 }

@@ -8,6 +8,7 @@
   const injectionActions = {
     injectionEnable: "injection-enable",
     injectionDisable: "injection-disable",
+    injectionUpdate: "injection-update",
   };
   let options;
   let port;
@@ -35,6 +36,30 @@
     const target = element(id);
     if (target) target.disabled = value;
   };
+  function renderVersions(versions) {
+    setText("injectionInstalledVersion", versions?.installed || "未检测到");
+    setText("injectionTargetVersion", versions?.target || "未找到安装包");
+    for (const [id, buildId] of [
+      ["injectionInstalledBuildId", versions?.installedBuildId],
+      ["injectionTargetBuildId", versions?.targetBuildId],
+    ]) {
+      const code = element(id);
+      if (code) {
+        code.textContent = buildId?.slice(0, 12) || "未读取到";
+        code.title = buildId || "";
+      }
+    }
+    setText(
+      "injectionVersionStatus",
+      versions?.matches === true
+        ? "版本与校验码一致"
+        : versions?.matches === false
+          ? "版本或校验码不一致"
+          : "无法确认一致性"
+    );
+    const badge = element("injectionVersionStatus");
+    if (badge) badge.dataset.state = versions?.matches === true ? "on" : "off";
+  }
   const escapeHtml = (value) =>
     String(value).replace(
       /[&<>"']/g,
@@ -68,6 +93,7 @@
     }
     const globalEnabled = state.injection?.enabled !== false;
     const lockButtons = !fresh || busy;
+    const lockInstall = lockButtons || !state.injection.versions?.targetBuildId;
     container.innerHTML = visible
       .map((host) => {
         const installBadge = host.installed
@@ -96,14 +122,11 @@
             `<button type="button" data-host-action="host-disable" data-host="${hostName}" ${
               lockButtons || host.harnessDisabled ? "disabled" : ""
             }>暂停</button>` +
-            `<button type="button" data-host-action="host-install" data-host="${hostName}" ${
-              lockButtons ? "disabled" : ""
-            }>更新</button>` +
             `<button type="button" data-host-action="host-uninstall" data-host="${hostName}" ${
               lockButtons ? "disabled" : ""
             }>卸载</button>`
           : `<button type="button" data-host-action="host-install" data-host="${hostName}" ${
-              lockButtons ? "disabled" : ""
+              lockInstall ? "disabled" : ""
             }>安装</button>`;
         return `<div class="host-item">
           <div class="host-meta">
@@ -125,6 +148,7 @@
       setText("running", "状态未更新");
       setText("daemonStatus", "状态未更新");
       setText("injectionStatus", "状态未更新");
+      renderVersions(null);
       status.textContent = "等待插件宿主更新状态。可点击“刷新状态”重新读取。";
       renderHosts(state, false, true);
       return;
@@ -158,6 +182,7 @@
       if (injection) injectionStatusEl.dataset.enabled = String(injectionEnabled);
     }
     setText("injectionConfigPath", injection?.configPath || "—");
+    renderVersions(injection?.versions);
     const operation = state.operation;
     if (
       pending &&
@@ -191,6 +216,10 @@
     setDisabled("agentAuth", !hasConfiguredUrl);
     setDisabled("injectionEnable", !injection || injectionEnabled);
     setDisabled("injectionDisable", !injection || !injectionEnabled);
+    setDisabled(
+      "injectionUpdate",
+      !injection?.versions?.targetBuildId || injection.versions.matches === true
+    );
     status.textContent = timedOut
       ? "操作未收到结果，请刷新状态后重试。"
       : operation?.message || "状态每 3 秒更新。";

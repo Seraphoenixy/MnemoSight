@@ -46,11 +46,11 @@ describe("InlineAttachmentText", () => {
     );
 
     const img = screen.getByRole("img");
-    expect(img.getAttribute("src")).toBe(`/api/banks/bank-a/attachments/${IMAGE_ID}`);
+    expect(img.getAttribute("src")).toBe(`/v1/default/banks/bank-a/attachments/${IMAGE_ID}`);
     // Clickable: the inline preview is scaled down, so it must also be the way
     // to open the full image.
     expect(screen.getByRole("link").getAttribute("href")).toBe(
-      `/api/banks/bank-a/attachments/${IMAGE_ID}`
+      `/v1/default/banks/bank-a/attachments/${IMAGE_ID}`
     );
     expect(screen.getByText(/before/)).toBeTruthy();
     expect(screen.getByText(/after/)).toBeTruthy();
@@ -67,7 +67,7 @@ describe("InlineAttachmentText", () => {
 
     expect(screen.queryByRole("img")).toBeNull();
     const link = screen.getByRole("link");
-    expect(link.getAttribute("href")).toBe(`/api/banks/bank-a/attachments/${FILE_ID}`);
+    expect(link.getAttribute("href")).toBe(`/v1/default/banks/bank-a/attachments/${FILE_ID}`);
     expect(screen.getByText("escalation.pdf")).toBeTruthy();
     expect(screen.getByText(/application\/pdf/)).toBeTruthy();
   });
@@ -86,7 +86,7 @@ describe("InlineAttachmentText", () => {
     expect(screen.getAllByRole("link")).toHaveLength(2);
   });
 
-  it("always fetches through the proxy, never the dataplane url", () => {
+  it("loads the attachment from the current bank API", () => {
     render(
       <InlineAttachmentText
         bankId="bank-a"
@@ -95,9 +95,8 @@ describe("InlineAttachmentText", () => {
       />
     );
 
-    // The dataplane path would 401 from a browser: it has no credentials.
     expect(screen.getByRole("img").getAttribute("src")).toBe(
-      `/api/banks/bank-a/attachments/${IMAGE_ID}`
+      `/v1/default/banks/bank-a/attachments/${IMAGE_ID}`
     );
   });
 

@@ -41,7 +41,7 @@ cd hindsight-api-slim && uv run ruff format .
 cd hindsight-api-slim && uv run ty check hindsight_api/
 ```
 
-### Control Plane (Next.js)
+### Control Plane (Vite)
 ```bash
 ./scripts/dev/start-control-plane.sh
 # Or manually:
@@ -76,13 +76,11 @@ uv run python -m benchmarks.obs.obs_benchmark
 
 ### Monorepo Structure
 - **hindsight-api-slim/**: Core FastAPI server with memory engine (Python, uv)
-- **hindsight-control-plane/**: Memory, Working Rules and local operations UI (Next.js, npm)
+- **hindsight-control-plane/**: Memory, Working Rules and server settings UI (Vite, npm)
 - **hindsight-clients/typescript/**: Retained generated TypeScript SDK
 - **hindsight-docs/docs/** and **hindsight-docs/docs-private/**: Upstream Markdown and private maintenance documentation; this branch ships no Docusaurus build
 - **hindsight-integrations/coding-agents/** and **hindsight-integrations/magpie/**: Coding-agent memory integration and its Magpie management UI
-- **hindsight-embed/**: Embedded Python CLI and local daemon manager (connects to local API or falls back to uvx hindsight-api). Its `ops` subcommand is the machine-readable management surface (`hindsight-embed ops <command>`, one JSON document per invocation); the control plane's `/local` page calls it for profile/`.env`/daemon operations. The embed's own control center (port 7878) was removed — see [ADR-006](hindsight-docs/docs-private/architecture/decisions/006-local-ops-control-plane.md).
 - **hindsight-dev/**: Development tools and benchmarks
-- **hindsight-sync-server/**: v3 object-sync relay for independent local memory replicas
 
 ### Core Engine (hindsight-api-slim/hindsight_api/engine/)
 - `memory_engine.py`: Main orchestrator for retain/recall/reflect operations
@@ -237,6 +235,13 @@ Run both locally with:
 
 ### Testing
 
+The Python test harness uses mock LLM settings by default. For PostgreSQL
+integration tests, set HINDSIGHT_TEST_POSTGRES_URL to a dedicated PostgreSQL
+service with pgvector and permission to create databases. Each test worker
+creates and drops a disposable database. Private CI supplies this service.
+Live-model checks require HINDSIGHT_TEST_REAL_MODELS=1 and explicit provider
+environment variables.
+
 Most tests are deterministic (MockLLM, pure functions) — assert directly.
 
 The blackbox `hindsight-system-tests/`, `hindsight-system-evals/` and
@@ -277,42 +282,10 @@ Rules of thumb:
 
 ### Control Plane API Routes
 
-When adding or modifying parameters in the dataplane API (hindsight-api), you must also update the control plane routes that proxy to it:
-
-1. **API Routes** (`hindsight-control-plane/src/app/api/`):
-   - `recall/route.ts` - proxies to `/v1/default/banks/{bank_id}/memories/recall`
-   - `reflect/route.ts` - proxies to `/v1/default/banks/{bank_id}/reflect`
-   - `memories/retain/route.ts` - proxies to `/v1/default/banks/{bank_id}/memories/retain`
-   - Other routes follow the same pattern
-
-2. **Client types** (`hindsight-control-plane/src/lib/api.ts`):
-   - Update the TypeScript type definitions for `recall()`, `reflect()`, `retain()` etc.
-
-3. **Checklist when adding new API parameters**:
-   - Add parameter extraction in the route handler (destructure from `body`)
-   - Pass the parameter to the SDK call
-   - Update the client type definition in `lib/api.ts`
-   - Update any UI components that need to use the new parameter
-
-### Local Management Routes (`/api/local/*`)
-
-These are a different surface from the dataplane proxies above: they write the
-profile `.env` (which holds the LLM API key) and start or kill local processes.
-They are gated twice in `src/lib/local-access.ts` — the request must come from a
-loopback `Host` **and** carry the ops token from `~/.hindsight/ops.token` — and
-refusals answer 404 so an unprivileged caller learns nothing about the surface.
-
-They are NOT dataplane proxies: the implementation is `hindsight-embed ops`
-(`hindsight-embed/hindsight_embed/ops/cli.py`), run as a subprocess through
-`src/lib/ops.ts`. Keep it that way. `daemon_embed_manager.py` carries platform
-behaviour with no Node equivalent (Windows kernel queries for the owning PID of a
-port, the detached-process flag combination, the cross-profile file lock) and its
-regressions only reproduce on real hosts, so a TypeScript reimplementation would
-reintroduce bugs CI cannot catch. A new local operation means a new `ops`
-subcommand plus a route that calls it — not new lifecycle logic in the route.
-
-The token is read server-side (`src/lib/ops-token.ts`) and passed to the `/local`
-page as a prop; never expose it through a fetchable GET response.
+Vite builds the control plane SPA. FastAPI serves it under /ui/ and the SPA
+uses same-origin dataplane requests. When changing API parameters, update the
+generated SDK, the caller in src/lib/api.ts, and the affected UI tests.
+src/lib/dataplane-route.ts maps the existing client path aliases to FastAPI routes.
 
 ### Harness Attribution (which coding agent wrote a document)
 
@@ -410,15 +383,7 @@ Fields must be categorized as either **hierarchical** (can be overridden per-ten
    - Add to appropriate section table with Variable, Description, Default
    - Mark if it's hierarchical (can be overridden per-bank)
 
-6. **Env template** (`.env.example`):
-   - Add the variable to the appropriate section, commented if optional, with a
-     short inline comment describing it (mirror the documentation entry).
-   - This file is the single source of truth for the env template:
-     `scripts/dev/setup.sh` copies it to `.env`, and `hindsight-embed` ships a
-     bundled copy (`hindsight-embed/hindsight_embed/env.example`) that seeds
-     embed/profile configs. After editing `.env.example`, re-copy it to the
-     embed package (`cp .env.example hindsight-embed/hindsight_embed/env.example`)
-     or the `test_bundled_template_matches_repo_root` sync test will fail.
+6. **Env template** (.env.example). Add the variable with its default and a short description matching the configuration reference.
 
 #### Hierarchical vs Static Guidelines
 
@@ -454,7 +419,7 @@ npm install
 
 Common server settings:
 - `HINDSIGHT_API_PORT`: API server port (default: `8888`)
-- `HINDSIGHT_CP_PORT`: Control Plane dev script port (default: `9999`, Next.js app reads `PORT`)
+- `HINDSIGHT_CP_PORT`: Control Plane Vite development port (default 9999, passed to Vite as PORT)
 - `HINDSIGHT_CP_DATAPLANE_API_URL`: Control Plane backend URL (default: `http://localhost:8888`)
 
 LLM settings:

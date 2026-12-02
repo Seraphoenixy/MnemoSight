@@ -248,7 +248,7 @@ describeLive("TestBankProfile", () => {
       reflectMission: "I am a helpful assistant for testing.",
     });
 
-    // Plain try/catch rather than `.rejects`: this file runs under both jest and
+    // Plain try/catch rather than `.rejects`: this file runs under both Vitest and
     // Deno's @std/expect shim, and only the matchers used elsewhere here are known
     // to behave identically in both.
     let caught: unknown;
@@ -497,14 +497,14 @@ describeLive("TestMission", () => {
   });
 });
 
-// Skip under Deno: jest.spyOn cannot patch ES-module namespace objects whose
-// properties are frozen. These unit tests are covered by the Jest suite.
+// Skip under Deno: vi.spyOn cannot patch ES-module namespace objects whose
+// properties are frozen. These unit tests are covered by the Vitest suite.
 const canSpyOnModules = typeof (globalThis as any).Deno === "undefined";
 
 (canSpyOnModules ? describe : describe.skip)("TestRetainRequestOptions", () => {
   test("retain threads operationId into the request body", async () => {
     const operationId = "123e4567-e89b-12d3-a456-426614174000";
-    const spy = jest.spyOn(sdk, "retainMemories").mockResolvedValue({
+    const spy = vi.spyOn(sdk, "retainMemories").mockResolvedValue({
       data: { success: true, items_count: 1 },
     } as any);
 
@@ -520,7 +520,7 @@ const canSpyOnModules = typeof (globalThis as any).Deno === "undefined";
 
   test("retainBatch threads operationId into the request body", async () => {
     const operationId = "123e4567-e89b-12d3-a456-426614174001";
-    const spy = jest.spyOn(sdk, "retainMemories").mockResolvedValue({
+    const spy = vi.spyOn(sdk, "retainMemories").mockResolvedValue({
       data: { success: true, items_count: 1 },
     } as any);
 
@@ -538,7 +538,7 @@ const canSpyOnModules = typeof (globalThis as any).Deno === "undefined";
   });
 
   test("retainBatch omits operation_id by default", async () => {
-    const spy = jest.spyOn(sdk, "retainMemories").mockResolvedValue({
+    const spy = vi.spyOn(sdk, "retainMemories").mockResolvedValue({
       data: { success: true, items_count: 1 },
     } as any);
 
@@ -550,7 +550,7 @@ const canSpyOnModules = typeof (globalThis as any).Deno === "undefined";
   });
 
   test("retainBatch omits operation_id for sync and nullish requests", async () => {
-    const spy = jest.spyOn(sdk, "retainMemories").mockResolvedValue({
+    const spy = vi.spyOn(sdk, "retainMemories").mockResolvedValue({
       data: { success: true, items_count: 1 },
     } as any);
 
@@ -569,7 +569,7 @@ const canSpyOnModules = typeof (globalThis as any).Deno === "undefined";
   });
 
   test("retain omits operationId from default, sync, and nullish delegation", async () => {
-    const spy = jest.spyOn(client, "retainBatch").mockResolvedValue({
+    const spy = vi.spyOn(client, "retainBatch").mockResolvedValue({
       success: true,
       items_count: 1,
     } as any);
@@ -590,10 +590,10 @@ const canSpyOnModules = typeof (globalThis as any).Deno === "undefined";
   });
 
   test("retain warns exactly once when operationId is dropped on a sync request", async () => {
-    const sdkSpy = jest.spyOn(sdk, "retainMemories").mockResolvedValue({
+    const sdkSpy = vi.spyOn(sdk, "retainMemories").mockResolvedValue({
       data: { success: true, items_count: 1 },
     } as any);
-    const warnSpy = jest.spyOn(console, "warn").mockImplementation(() => {});
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
 
     await client.retain(randomBankId(), "test", {
       operationId: "123e4567-e89b-12d3-a456-426614174004",
@@ -606,10 +606,10 @@ const canSpyOnModules = typeof (globalThis as any).Deno === "undefined";
   });
 
   test("retainBatch warns when operationId is dropped on a sync request", async () => {
-    const sdkSpy = jest.spyOn(sdk, "retainMemories").mockResolvedValue({
+    const sdkSpy = vi.spyOn(sdk, "retainMemories").mockResolvedValue({
       data: { success: true, items_count: 1 },
     } as any);
-    const warnSpy = jest.spyOn(console, "warn").mockImplementation(() => {});
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
 
     await client.retainBatch(randomBankId(), [{ content: "test" }], {
       operationId: "123e4567-e89b-12d3-a456-426614174005",
@@ -621,10 +621,10 @@ const canSpyOnModules = typeof (globalThis as any).Deno === "undefined";
   });
 
   test("retain does not warn for async operationId or default calls", async () => {
-    const sdkSpy = jest.spyOn(sdk, "retainMemories").mockResolvedValue({
+    const sdkSpy = vi.spyOn(sdk, "retainMemories").mockResolvedValue({
       data: { success: true, items_count: 1 },
     } as any);
-    const warnSpy = jest.spyOn(console, "warn").mockImplementation(() => {});
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
 
     await client.retain(randomBankId(), "async", {
       async: true,
@@ -642,7 +642,7 @@ const canSpyOnModules = typeof (globalThis as any).Deno === "undefined";
   test("retain passes abort signal to SDK", async () => {
     const bankId = randomBankId();
     const controller = new AbortController();
-    const spy = jest.spyOn(sdk, "retainMemories").mockResolvedValue({
+    const spy = vi.spyOn(sdk, "retainMemories").mockResolvedValue({
       data: { success: true, items_count: 1 },
     } as any);
 
@@ -655,7 +655,7 @@ const canSpyOnModules = typeof (globalThis as any).Deno === "undefined";
   test("recall passes abort signal to SDK", async () => {
     const bankId = randomBankId();
     const controller = new AbortController();
-    const spy = jest.spyOn(sdk, "recallMemories").mockResolvedValue({
+    const spy = vi.spyOn(sdk, "recallMemories").mockResolvedValue({
       data: { results: [] },
     } as any);
 
@@ -667,7 +667,7 @@ const canSpyOnModules = typeof (globalThis as any).Deno === "undefined";
 
   test("recall threads preferObservations into request body", async () => {
     const bankId = randomBankId();
-    const spy = jest.spyOn(sdk, "recallMemories").mockResolvedValue({
+    const spy = vi.spyOn(sdk, "recallMemories").mockResolvedValue({
       data: { results: [] },
     } as any);
 
@@ -686,7 +686,7 @@ const canSpyOnModules = typeof (globalThis as any).Deno === "undefined";
 
   test("recall threads minScores into request body", async () => {
     const bankId = randomBankId();
-    const spy = jest.spyOn(sdk, "recallMemories").mockResolvedValue({
+    const spy = vi.spyOn(sdk, "recallMemories").mockResolvedValue({
       data: { results: [] },
     } as any);
 
@@ -704,7 +704,7 @@ const canSpyOnModules = typeof (globalThis as any).Deno === "undefined";
 
   test("recall omits min_scores when not provided", async () => {
     const bankId = randomBankId();
-    const spy = jest.spyOn(sdk, "recallMemories").mockResolvedValue({
+    const spy = vi.spyOn(sdk, "recallMemories").mockResolvedValue({
       data: { results: [] },
     } as any);
 
@@ -720,7 +720,7 @@ const canSpyOnModules = typeof (globalThis as any).Deno === "undefined";
 
   test("recall threads temporalWindow into request body", async () => {
     const bankId = randomBankId();
-    const spy = jest.spyOn(sdk, "recallMemories").mockResolvedValue({
+    const spy = vi.spyOn(sdk, "recallMemories").mockResolvedValue({
       data: { results: [] },
     } as any);
 
@@ -740,7 +740,7 @@ const canSpyOnModules = typeof (globalThis as any).Deno === "undefined";
 
   test("recall omits temporal_window when not provided", async () => {
     const bankId = randomBankId();
-    const spy = jest.spyOn(sdk, "recallMemories").mockResolvedValue({
+    const spy = vi.spyOn(sdk, "recallMemories").mockResolvedValue({
       data: { results: [] },
     } as any);
 
@@ -757,7 +757,7 @@ const canSpyOnModules = typeof (globalThis as any).Deno === "undefined";
   test("getBankProfile passes abort signal to SDK", async () => {
     const bankId = randomBankId();
     const controller = new AbortController();
-    const spy = jest.spyOn(sdk, "getBankProfile").mockResolvedValue({
+    const spy = vi.spyOn(sdk, "getBankProfile").mockResolvedValue({
       data: { bank_id: bankId, name: "Test" },
     } as any);
 

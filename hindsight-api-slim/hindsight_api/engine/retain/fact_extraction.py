@@ -190,6 +190,27 @@ def _coerce_entity_strings(v: Any) -> Any:
     return coerced
 
 
+def _normalize_state_key(raw: Any) -> str | None:
+    """Normalize an LLM-emitted mutable state slot key into ``<domain>:<subject>:<attr>``."""
+    if not isinstance(raw, str):
+        return None
+    cleaned = (_sanitize_text(raw) or "").strip().lower()
+    if not cleaned or cleaned in {"n/a", "na", "none", "null"}:
+        return None
+    normalized = re.sub(r"[^a-z0-9:._-]+", "_", cleaned).strip("_:")
+    if not normalized:
+        return None
+    return normalized[:120]
+
+
+def _merged_fact_metadata(base_metadata: dict[str, str] | None, fact_from_llm: "Fact") -> dict[str, str]:
+    """Return a per-fact metadata copy enriched with ``state_key`` when present."""
+    merged = dict(base_metadata) if base_metadata else {}
+    if fact_from_llm.state_key:
+        merged["state_key"] = fact_from_llm.state_key
+    return merged
+
+
 class Fact(BaseModel):
     """
     Final fact model for storage - built from lenient parsing of LLM response.
@@ -213,6 +234,7 @@ class Fact(BaseModel):
 
     # Optional structured data
     entities: list[str] | None = None
+    state_key: str | None = None
     causal_relations: list["CausalRelation"] | None = None
     # 1-based indices into the chunk's attachments, exactly as the extractor
     # attributed them. Only meaningful against the chunk they came from, so they
@@ -313,6 +335,14 @@ class ExtractedFact(BaseModel):
     entities: list[str] = Field(
         default_factory=list,
         description='Up to five stable identifiers as plain strings, most specific first (e.g. ["Alice", "Kubernetes"]).',
+    )
+    state_key: str | None = Field(
+        default=None,
+        description=(
+            "Optional canonical lowercase key '<domain>:<subject>:<attribute>' ONLY when the fact states a "
+            "mutable current status (e.g. 'repo:mnemosight:workspace_status', 'deploy:mnemosight:cn_version'). "
+            "Leave null for immutable historical events, general knowledge, or permanent rules."
+        ),
     )
     causal_relations: list[FactCausalRelation] | None = Field(
         default=None, description="Links to previous facts (target_index < this fact's index)"
@@ -469,6 +499,13 @@ class ExtractedFactVerbose(BaseModel):
         default_factory=list,
         description="Up to five stable identifiers as plain strings, most specific first. Prefer named people, organizations, components, protocols, symbols, and error codes.",
     )
+    state_key: str | None = Field(
+        default=None,
+        description=(
+            "Optional canonical lowercase key '<domain>:<subject>:<attribute>' ONLY when the fact states a "
+            "mutable current status. Leave null for immutable events or permanent rules."
+        ),
+    )
 
     causal_relations: list[FactCausalRelation] | None = Field(
         default=None,
@@ -525,6 +562,13 @@ class ExtractedFactNoCausal(BaseModel):
         default_factory=list,
         description='Up to five stable identifiers as plain strings, most specific first (e.g. ["Alice", "Kubernetes"]).',
     )
+    state_key: str | None = Field(
+        default=None,
+        description=(
+            "Optional canonical lowercase key '<domain>:<subject>:<attribute>' ONLY when the fact states a "
+            "mutable current status. Leave null for immutable events or permanent rules."
+        ),
+    )
 
     @field_validator("entities", mode="before")
     @classmethod
@@ -573,6 +617,13 @@ class VerbatimExtractedFact(BaseModel):
     entities: list[str] = Field(
         default_factory=list,
         description='Up to five stable identifiers as plain strings, most specific first (e.g. ["Alice", "Kubernetes"]).',
+    )
+    state_key: str | None = Field(
+        default=None,
+        description=(
+            "Optional canonical lowercase key '<domain>:<subject>:<attribute>' ONLY when the fact states a "
+            "mutable current status. Leave null for immutable events or permanent rules."
+        ),
     )
 
     @field_validator("entities", mode="before")
@@ -1261,6 +1312,12 @@ CLASSIFICATION
 fact_kind:
 - "event": Specific datable occurrence (set occurred_start/end)
 - "conversation": Ongoing state, preference, trait (no dates)
+
+STATE VS EVENT SPLITTING & state_key:
+- When a sentence or summary mixes an immutable historical event (e.g., a deployment or verification completed on a date) with a mutable current status (e.g., uncommitted local changes, active build hash, temporary environment state), split them into separate facts:
+  1. The historical event fact (`fact_kind="event"`, `state_key=null`).
+  2. The mutable current state fact (`fact_kind="conversation"`, `state_key="<domain>:<subject>:<attribute>"`).
+- Set `state_key` ONLY for mutable current states using lowercase `<domain>:<subject>:<attribute>` (e.g., `repo:mnemosight:workspace_status`, `deploy:mnemosight:cn_build`). Leave `state_key` null for historical events and permanent rules.
 
 fact_type:
 - "world": Objective/external facts, including the user's preferences, rules, corrections, constraints, plans, traits, or context. These stay "world" even when the user states them during an assistant interaction (e.g., "User prefers browser_navigate over web_search", "User corrected the project deadline").
@@ -2676,6 +2733,9 @@ async def _extract_facts_from_chunk(
                 # Set mentioned_at to the event_date (when the conversation/document occurred),
                 # or None when the caller opted into no timestamp.
                 fact_data["mentioned_at"] = event_date.isoformat() if event_date is not None else None
+                state_key = _normalize_state_key(get_value("state_key"))
+                if state_key:
+                    fact_data["state_key"] = state_key
                 attributed = get_value("from_attachments")
                 if attributed:
                     fact_data["from_attachments"] = [n for n in attributed if isinstance(n, int)]
@@ -3677,6 +3737,9 @@ async def extract_facts_from_contents_batch_api(
             # Set mentioned_at to the event_date (when the conversation/document occurred),
             # or None when the caller opted into no timestamp.
             fact_data["mentioned_at"] = event_date.isoformat() if event_date is not None else None
+            state_key = _normalize_state_key(get_value("state_key"))
+            if state_key:
+                fact_data["state_key"] = state_key
             attributed = get_value("from_attachments")
             if attributed:
                 fact_data["from_attachments"] = [n for n in attributed if isinstance(n, int)]
@@ -3740,7 +3803,7 @@ async def extract_facts_from_contents_batch_api(
                 attachment_ids=_attachment_ids_for(fact_from_llm, chunk_meta.chunk_text),
                 context=content.context,
                 mentioned_at=content.event_date,
-                metadata=content.metadata,
+                metadata=_merged_fact_metadata(content.metadata, fact_from_llm),
                 tags=content.tags,
                 observation_scopes=content.observation_scopes,
             )
@@ -3963,7 +4026,7 @@ async def extract_facts_from_contents(
                     context=content.context,
                     # mentioned_at: always the event_date (when the conversation/document occurred)
                     mentioned_at=content.event_date,
-                    metadata=content.metadata,
+                    metadata=_merged_fact_metadata(content.metadata, fact_from_llm),
                     tags=content.tags,
                     observation_scopes=content.observation_scopes,
                 )

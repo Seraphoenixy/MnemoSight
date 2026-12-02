@@ -35,11 +35,14 @@ import tempfile
 import threading
 import time
 from collections.abc import Iterable
-from typing import IO, cast
+from typing import IO, TYPE_CHECKING, cast
 
 from prometheus_client import REGISTRY, CollectorRegistry, generate_latest
 from prometheus_client.metrics_core import Metric
 from prometheus_client.parser import text_string_to_metric_families
+
+if TYPE_CHECKING:
+    from prometheus_client.registry import Collector
 
 logger = logging.getLogger(__name__)
 

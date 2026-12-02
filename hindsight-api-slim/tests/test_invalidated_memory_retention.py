@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 import uuid
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
@@ -19,7 +18,6 @@ from hindsight_api.config import (
 from hindsight_api.engine.maintenance import MaintenanceLoop
 from hindsight_api.engine.memories import get_memories
 from hindsight_api.engine.memories.postgres import fq_store_table
-from hindsight_api.migrations import run_migrations
 
 
 def test_invalidated_memory_retention_config(monkeypatch):
@@ -57,18 +55,7 @@ async def test_maintenance_run_retention_invokes_invalidated_memory_cleanup():
 
 
 @pytest.mark.asyncio
-async def test_prune_expired_invalidated_memories_postgres():
-    db_url = os.getenv("HINDSIGHT_API_DATABASE_URL")
-    if not db_url:
-        pytest.skip("HINDSIGHT_API_DATABASE_URL not set")
-
-    if db_url.startswith("pg0://"):
-        from hindsight_api.pg0 import resolve_database_url
-
-        db_url = await resolve_database_url(db_url)
-
-    run_migrations(db_url)
-
+async def test_prune_expired_invalidated_memories_postgres(pg0_db_url):
     bank_id = f"inv_prune_test_{uuid.uuid4().hex[:8]}"
     old_id = uuid.uuid4()
     new_id = uuid.uuid4()
@@ -77,7 +64,7 @@ async def test_prune_expired_invalidated_memories_postgres():
     new_ts = now - timedelta(days=5)
     cutoff = now - timedelta(days=30)
 
-    conn = await asyncpg.connect(db_url)
+    conn = await asyncpg.connect(pg0_db_url)
     store = get_memories()
     try:
         await conn.execute(

@@ -6,22 +6,23 @@
  * wrapper's test_knowledge_banks_mapping so the two clients stay at parity.
  */
 
+import type { MockedFunction } from "vitest";
 import { HindsightClient, HindsightError } from "../src";
 import * as sdk from "../generated/sdk.gen";
 
-jest.mock("../generated/sdk.gen");
+vi.mock("../generated/sdk.gen");
 
-const mockedSearch = sdk.searchKnowledgeBank as jest.MockedFunction<typeof sdk.searchKnowledgeBank>;
-const mockedTexts = sdk.ingestKnowledgeTexts as jest.MockedFunction<
+const mockedSearch = sdk.searchKnowledgeBank as MockedFunction<typeof sdk.searchKnowledgeBank>;
+const mockedTexts = sdk.ingestKnowledgeTexts as MockedFunction<
   typeof sdk.ingestKnowledgeTexts
 >;
-const mockedFiles = sdk.ingestKnowledgeFiles as jest.MockedFunction<
+const mockedFiles = sdk.ingestKnowledgeFiles as MockedFunction<
   typeof sdk.ingestKnowledgeFiles
 >;
-const mockedDocs = sdk.listKnowledgeDocuments as jest.MockedFunction<
+const mockedDocs = sdk.listKnowledgeDocuments as MockedFunction<
   typeof sdk.listKnowledgeDocuments
 >;
-const mockedConfig = sdk.updateKnowledgeBankConfig as jest.MockedFunction<
+const mockedConfig = sdk.updateKnowledgeBankConfig as MockedFunction<
   typeof sdk.updateKnowledgeBankConfig
 >;
 
@@ -30,7 +31,7 @@ let client: HindsightClient;
 
 beforeEach(() => {
   client = new HindsightClient({ baseUrl: "http://localhost:8888" });
-  jest.resetAllMocks();
+  vi.resetAllMocks();
 });
 
 test("searchKnowledgeBank maps every option", async () => {

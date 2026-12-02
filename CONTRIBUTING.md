@@ -106,20 +106,21 @@ uv run ty check hindsight_api  # Type check
 
 #### Build distribution artifacts
 
-Build the combined coding-agent/Magpie client package, API-embedded control-plane
-UI, and Python source distribution into the root `dist/` directory:
+Build the unpacked coding-agent/Magpie client, the embedded control-plane UI, and
+the installable server tree into the root `dist/` directory:
 
 ```bash
 npm run build
 ```
 
-`dist/` contains two release artifacts. The combined
-`mnemosight-coding-agents-<version>.tgz` includes the MCP server, hook runtime,
-Agent Plugin manifests, plugin hooks and companion skills, with the Magpie
-plugin under `package/magpie/`. The `mnemosight_api-<version>.tar.gz` Python
-source distribution embeds the UI assets at `hindsight_api/ui/`. The TypeScript
-SDK is an internal build prerequisite and the UI has no standalone distribution
-artifact.
+`dist/` contains two directories. `mnemosight-coding-agents-<version>/` includes
+the MCP server, hook runtime, Agent Plugin manifests, hooks and companion skills,
+with the Magpie plugin under `magpie/`. `mnemosight_api-<version>/` contains the
+installable server tree with the UI assets at `hindsight_api/ui/`. The TypeScript
+SDK is an internal build prerequisite and the UI has no standalone output.
+
+The build scripts do not create archives. GitHub Actions packages each uploaded
+artifact separately, and the release job attaches those GitHub-generated zips.
 
 #### Style guidelines
 

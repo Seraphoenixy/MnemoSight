@@ -67,7 +67,9 @@ it("lists the names behind a grouped entity link when expanded", async () => {
     <MemoryDetailModal
       memoryId="mem-1"
       onClose={() => {}}
-      sharedEntityLinks={[{ id: "mem-2", label: "TUN probe configuration", entities: ["QUIC", "Naive"] }]}
+      sharedEntityLinks={[
+        { id: "mem-2", label: "TUN probe configuration", entities: ["QUIC", "Naive"] },
+      ]}
     />
   );
   const summary = screen.getByText("sectionSharedEntityLinks");
@@ -90,7 +92,7 @@ describe("memory dialog attachments", () => {
 
     await waitFor(() => expect(getMemory).toHaveBeenCalled());
     const image = await screen.findByRole("img");
-    expect(image.getAttribute("src")).toBe(`/api/banks/bank-a/attachments/${ATTACHMENT.id}`);
+    expect(image.getAttribute("src")).toBe(`/v1/default/banks/bank-a/attachments/${ATTACHMENT.id}`);
   });
 
   it("renders nothing extra for a memory with no attachments", async () => {

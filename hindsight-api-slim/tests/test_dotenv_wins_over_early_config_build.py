@@ -17,6 +17,7 @@ in-process version would be a no-op once another test has loaded these modules.
 
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 import textwrap
@@ -40,11 +41,14 @@ def test_dotenv_applies_even_when_the_config_was_built_before_it_loaded(tmp_path
         print("AFTER:" + config.get_config().llm_model)
     """)
 
+    env = os.environ.copy()
+    env.pop("HINDSIGHT_API_ENV_FILE", None)
     result = subprocess.run(
         [sys.executable, "-c", probe],
         capture_output=True,
         text=True,
         cwd=tmp_path,
+        env=env,
         timeout=180,
     )
 

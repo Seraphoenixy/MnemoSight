@@ -82,12 +82,12 @@ describe("printPage", () => {
       body: "The 1987 board.",
       images: {
         label: "Images from the evidence",
-        urls: ["/api/banks/nes/attachments/b732780ade05"],
+        urls: ["/v1/default/banks/nes/attachments/b732780ade05"],
       },
     });
 
     const imgs = [...w.document.querySelectorAll("img")].map((i) => i.getAttribute("src"));
-    expect(imgs).toEqual(["/logo.png", "/api/banks/nes/attachments/b732780ade05"]);
+    expect(imgs).toEqual(["/logo.png", "/v1/default/banks/nes/attachments/b732780ade05"]);
     expect(w.document.querySelector("h2")!.textContent).toBe("Images from the evidence");
   });
 

@@ -7,6 +7,7 @@
  * No server required: sdk.retainMemories is mocked.
  */
 
+import type { MockInstance } from "vitest";
 import { HindsightClient } from "../src";
 import * as sdk from "../generated/sdk.gen";
 
@@ -14,15 +15,15 @@ function makeClient(): HindsightClient {
   return new HindsightClient({ baseUrl: "http://localhost:8888" });
 }
 
-function capturedItems(spy: jest.SpyInstance): any[] {
+function capturedItems(spy: MockInstance): any[] {
   return (spy.mock.calls[0][0] as any).body.items;
 }
 
 describe("retain resolve_entities", () => {
-  let spy: jest.SpyInstance;
+  let spy: MockInstance;
 
   beforeEach(() => {
-    spy = jest.spyOn(sdk, "retainMemories").mockResolvedValue({ data: { success: true } } as any);
+    spy = vi.spyOn(sdk, "retainMemories").mockResolvedValue({ data: { success: true } } as any);
   });
 
   afterEach(() => {

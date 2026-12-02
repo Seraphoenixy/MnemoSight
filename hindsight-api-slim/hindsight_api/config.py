@@ -806,14 +806,6 @@ ENV_GRAPH_RETRIEVER = "HINDSIGHT_API_GRAPH_RETRIEVER"
 ENV_RECALL_MAX_CONCURRENT = "HINDSIGHT_API_RECALL_MAX_CONCURRENT"
 ENV_WORKING_RULES_LIMIT_BYTES = "HINDSIGHT_API_WORKING_RULES_LIMIT_BYTES"
 ENV_WORKING_RULES_ENTRY_MAX_BYTES = "HINDSIGHT_API_WORKING_RULES_ENTRY_MAX_BYTES"
-ENV_SYNC_RELAY_URL = "HINDSIGHT_SYNC_RELAY_URL"
-ENV_SYNC_TOKEN = "HINDSIGHT_SYNC_TOKEN"
-ENV_SYNC_STATE_DIR = "HINDSIGHT_SYNC_STATE_DIR"
-ENV_SYNC_AUTO_ENABLED = "HINDSIGHT_SYNC_AUTO_ENABLED"
-ENV_SYNC_INTERVAL_SECONDS = "HINDSIGHT_SYNC_INTERVAL_SECONDS"
-ENV_SYNC_AUTO_RESOLVE = "HINDSIGHT_SYNC_AUTO_RESOLVE"
-ENV_SYNC_BATCH_MAX_ITEMS = "HINDSIGHT_SYNC_BATCH_MAX_ITEMS"
-ENV_SYNC_BATCH_MAX_BYTES = "HINDSIGHT_SYNC_BATCH_MAX_BYTES"
 
 # Admission control. The engine's *_MAX_CONCURRENT caps limit how much runs at once
 # and let an unbounded queue form behind them; these bound how long a request may
@@ -1790,11 +1782,6 @@ DEFAULT_GRAPH_RETRIEVER = "link_expansion"
 DEFAULT_RECALL_MAX_CONCURRENT = 32  # Max concurrent recall operations per worker
 DEFAULT_WORKING_RULES_LIMIT_BYTES = 14336  # 14 KiB per working-rules scope pool
 DEFAULT_WORKING_RULES_ENTRY_MAX_BYTES = 8192  # 8 KiB max per single working rule
-DEFAULT_SYNC_AUTO_ENABLED = True
-DEFAULT_SYNC_INTERVAL_SECONDS = 15.0
-DEFAULT_SYNC_AUTO_RESOLVE = True
-DEFAULT_SYNC_BATCH_MAX_ITEMS = 100
-DEFAULT_SYNC_BATCH_MAX_BYTES = 4 * 1024 * 1024
 
 # Admission-control defaults. These are PER WORKER PROCESS: with `--workers N` the
 # process budget is N x the value here.
@@ -4109,16 +4096,6 @@ class HindsightConfig:
     working_rules_limit_bytes: int = DEFAULT_WORKING_RULES_LIMIT_BYTES
     working_rules_entry_max_bytes: int = DEFAULT_WORKING_RULES_ENTRY_MAX_BYTES
 
-    # Multi-device object sync configuration.
-    sync_relay_url: str | None = None
-    sync_token: str | None = None
-    sync_state_dir: str | None = None
-    sync_auto_enabled: bool = DEFAULT_SYNC_AUTO_ENABLED
-    sync_interval_seconds: float = DEFAULT_SYNC_INTERVAL_SECONDS
-    sync_auto_resolve: bool = DEFAULT_SYNC_AUTO_RESOLVE
-    sync_batch_max_items: int = DEFAULT_SYNC_BATCH_MAX_ITEMS
-    sync_batch_max_bytes: int = DEFAULT_SYNC_BATCH_MAX_BYTES
-
     # Background maintenance cadences (static, server-level only). Each sweep's
     # discovery is one cross-tenant round-trip that probes every schema holding
     # the relevant table, so its cost scales with tenant count and the cadence is
@@ -5119,7 +5096,8 @@ class HindsightConfig:
             ),
             embeddings_vertexai_project_id=getenv(ENV_EMBEDDINGS_VERTEXAI_PROJECT_ID)
             or getenv("HINDSIGHT_API_LLM_VERTEXAI_PROJECT_ID"),
-            embeddings_vertexai_region=getenv(ENV_EMBEDDINGS_VERTEXAI_REGION) or getenv("HINDSIGHT_API_LLM_VERTEXAI_REGION"),
+            embeddings_vertexai_region=getenv(ENV_EMBEDDINGS_VERTEXAI_REGION)
+            or getenv("HINDSIGHT_API_LLM_VERTEXAI_REGION"),
             embeddings_vertexai_service_account_key=getenv(ENV_EMBEDDINGS_VERTEXAI_SERVICE_ACCOUNT_KEY)
             or getenv("HINDSIGHT_API_LLM_VERTEXAI_SERVICE_ACCOUNT_KEY"),
             # Reranker
@@ -6010,14 +5988,6 @@ class HindsightConfig:
             working_rules_entry_max_bytes=int(
                 os.getenv(ENV_WORKING_RULES_ENTRY_MAX_BYTES, str(DEFAULT_WORKING_RULES_ENTRY_MAX_BYTES))
             ),
-            sync_relay_url=os.getenv(ENV_SYNC_RELAY_URL) or None,
-            sync_token=os.getenv(ENV_SYNC_TOKEN) or None,
-            sync_state_dir=os.getenv(ENV_SYNC_STATE_DIR) or None,
-            sync_auto_enabled=_parse_boolean_env(ENV_SYNC_AUTO_ENABLED, DEFAULT_SYNC_AUTO_ENABLED),
-            sync_interval_seconds=float(os.getenv(ENV_SYNC_INTERVAL_SECONDS, str(DEFAULT_SYNC_INTERVAL_SECONDS))),
-            sync_auto_resolve=_parse_boolean_env(ENV_SYNC_AUTO_RESOLVE, DEFAULT_SYNC_AUTO_RESOLVE),
-            sync_batch_max_items=int(os.getenv(ENV_SYNC_BATCH_MAX_ITEMS, str(DEFAULT_SYNC_BATCH_MAX_ITEMS))),
-            sync_batch_max_bytes=int(os.getenv(ENV_SYNC_BATCH_MAX_BYTES, str(DEFAULT_SYNC_BATCH_MAX_BYTES))),
         )
         return config
 

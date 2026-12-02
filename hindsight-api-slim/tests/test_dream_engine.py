@@ -22,14 +22,62 @@ from hindsight_api.engine.dream.models import (
     MergeDecision,
     RulePromotionCandidate,
     ScannedUnit,
+    SkillEvidence,
+    SkillEvidenceQuote,
     SkillEvolutionDecision,
+    SupersessionEvidence,
     compute_proposal_fingerprint,
 )
 from hindsight_api.engine.dream.queries import list_dream_proposals, list_dream_runs
-from hindsight_api.engine.dream.scanner import DreamScanner
+from hindsight_api.engine.dream.scanner import DreamScanner, load_managed_skills
 from hindsight_api.engine.dream.skills import get_managed_skill_bundle, list_managed_skills
-from hindsight_api.engine.memories.pg.dream import load_dream_units
+from hindsight_api.engine.memories import postgres
+from hindsight_api.engine.memories.pg.dream import load_dream_neighborhood, load_dream_units
+from hindsight_api.engine.memory_engine import MemoryEngine
 from hindsight_api.models import RequestContext
+
+
+@pytest.mark.parametrize("sources", ['["source-1"]', ["source-1"]])
+async def test_load_managed_skills_reads_source_memory_ids(sources):
+    now = datetime.now(UTC)
+    row = {
+        "id": "skill-1",
+        "bank_id": "bank",
+        "slug": "example",
+        "title": "Example",
+        "trigger_description": "Example trigger",
+        "description_embedding": None,
+        "content_markdown": "Example content",
+        "target_scope": "project",
+        "project_id": "project",
+        "version": 1,
+        "source_memory_ids": sources,
+        "created_at": now,
+        "updated_at": now,
+    }
+    conn = SimpleNamespace(fetch=AsyncMock(return_value=[row]))
+
+    skills = await load_managed_skills(conn, "bank")
+
+    assert skills[0].source_memory_ids == ["source-1"]
+    assert conn.fetch.await_args.args[1] == "bank"
+
+
+async def test_record_recall_hits_reaches_postgres_write(monkeypatch):
+    conn = SimpleNamespace(execute=AsyncMock())
+    pool = MagicMock()
+    pool.acquire.return_value.__aenter__.return_value = conn
+    monkeypatch.setattr("hindsight_api.engine.memories.get_memories", lambda: postgres.PostgresMemories({}))
+    memory_id = uuid4()
+
+    await MemoryEngine._record_recall_hits_quietly(SimpleNamespace(_pool=pool), "bank", [str(memory_id)])
+
+    conn.execute.assert_awaited_once()
+    sql, bank_id, ids = conn.execute.await_args.args
+    assert "recall_count = recall_count + 1" in sql
+    assert "last_recalled_at = now()" in sql
+    assert "WHERE bank_id = $1" in sql
+    assert (bank_id, ids) == ("bank", [memory_id])
 
 
 async def test_dream_runs_pairwise_scans_off_the_event_loop(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -54,7 +102,7 @@ async def test_dream_runs_pairwise_scans_off_the_event_loop(monkeypatch: pytest.
     monkeypatch.setattr(orchestrator, "gc_expired_dream_proposals", AsyncMock())
     monkeypatch.setattr(orchestrator, "load_bank_units", AsyncMock(return_value=[]))
     monkeypatch.setattr(orchestrator, "load_managed_skills", AsyncMock(return_value=[]))
-    monkeypatch.setattr(DreamScanner, "scan_redundant_clusters", scan_redundant)
+    monkeypatch.setattr(DreamScanner, "scan_linked_redundant_clusters", scan_redundant)
     monkeypatch.setattr(DreamScanner, "scan_procedural_clusters", scan_procedural)
 
     await orchestrator.run_dream_job(
@@ -88,6 +136,128 @@ async def test_pending_rule_source_is_deduplicated_before_model_call(monkeypatch
     result = await orchestrator.run_dream_job(engine, "test-bank", modes=["promote_rules"], dry_run=True)
     assert result["stats"]["proposals_created"] == 0
     model_call.assert_not_awaited()
+
+
+async def test_compact_reuses_unchanged_judgment_and_finds_old_state(pg0_db_url: str) -> None:
+    conn = await asyncpg.connect(pg0_db_url)
+    transaction = conn.transaction()
+    await transaction.start()
+    try:
+        bank = f"dream-{uuid4()}"
+        await conn.execute("INSERT INTO banks (bank_id) VALUES ($1)", bank)
+        old, new = [
+            await conn.fetchval(
+                """
+                INSERT INTO memory_units (bank_id, text, fact_type, tags, metadata, updated_at, mentioned_at)
+                VALUES ($1, $2, 'world', ARRAY['project:alpha'], '{"state_key":"app:prod:port"}'::jsonb,
+                            now() + ($3::int * interval '1 day'), now() + ($3::int * interval '1 day')) RETURNING id::text
+                """,
+                bank,
+                text,
+                days,
+            )
+            for text, days in (("Production port was 8080", -60), ("Production port is 443", 0))
+        ]
+        neighbor = await load_dream_neighborhood(conn, bank_id=bank, project_id=None, cursor=None, limit=3)
+        assert neighbor.neighbors[new][old] == ["state"]
+        pool = MagicMock()
+        pool.acquire.return_value.__aenter__.return_value = conn
+        model_call = AsyncMock(
+            return_value=SimpleNamespace(
+                content=MergeDecision(action="keep_separate", confidence=0.9, rationale="Different conditions"),
+            )
+        )
+        engine = SimpleNamespace(_pool=pool, _llm_config=SimpleNamespace(call=model_call), embeddings=None)
+        first = await orchestrator.run_dream_job(engine, bank, modes=["compact"])
+        assert first["stats"]["llm_calls"] == 1
+        second = await orchestrator.run_dream_job(engine, bank, modes=["compact"])
+        assert second["stats"]["compact_seeds"] == second["stats"]["llm_calls"] == 0
+        # Force a repeat scan to exercise the decision cache separately from the cursor.
+        await conn.execute(
+            "UPDATE dream_runs SET stats = stats #- '{phase_progress,compact,cursor}' WHERE bank_id = $1 AND id = $2::uuid",
+            bank,
+            second["run_id"],
+        )
+        repeat = await orchestrator.run_dream_job(engine, bank, modes=["compact"])
+        assert repeat["stats"]["compact_cache_hits"] == 1
+        await conn.execute(
+            "UPDATE memory_units SET text = 'Confirmed 443', updated_at = now() + interval '1 second' WHERE id = $1::uuid",
+            new,
+        )
+        model_call.return_value = SimpleNamespace(
+            content=MergeDecision(
+                action="supersede",
+                confidence=0.91,
+                survivor_id=new,
+                absorb_or_purge_ids=[old],
+                merged_text="Production port changed from 8080 to 443.",
+                rationale="Confirmed replacement",
+                supersession_evidence=[
+                    SupersessionEvidence(
+                        old_id=old,
+                        old_quote="Production port was 8080",
+                        replacement_quote="Confirmed 443",
+                    )
+                ],
+            )
+        )
+        after_edit = await orchestrator.run_dream_job(engine, bank, modes=["compact"])
+        assert after_edit["stats"]["compact_seeds"] == after_edit["stats"]["llm_calls"] == 1
+        assert old in model_call.await_args.kwargs["messages"][1]["content"]
+        outcome = await executor.apply_dream_proposals(engine, bank, after_edit["proposals"])
+        assert outcome["archived_memories"] == 1 and outcome["purged_memories"] == 0
+        assert await conn.fetchval("SELECT text FROM invalidated_memory_units WHERE id = $1::uuid", old)
+        assert await conn.fetchval("SELECT text FROM memory_units WHERE id = $1::uuid", old) is None
+    finally:
+        await transaction.rollback()
+        await conn.close()
+
+
+async def test_observation_merge_transfers_live_sources(pg0_db_url: str) -> None:
+    conn = await asyncpg.connect(pg0_db_url)
+    transaction = conn.transaction()
+    await transaction.start()
+    try:
+        bank = f"dream-{uuid4()}"
+        await conn.execute("INSERT INTO banks (bank_id) VALUES ($1)", bank)
+        source_ids = [
+            await conn.fetchval(
+                "INSERT INTO memory_units (bank_id, text, fact_type) VALUES ($1, $2, 'world') RETURNING id",
+                bank,
+                f"evidence {number}",
+            )
+            for number in range(3)
+        ]
+        survivor, absorbed = [
+            await conn.fetchval(
+                """
+            INSERT INTO memory_units (bank_id, text, fact_type, source_memory_ids, proof_count)
+            VALUES ($1, $2, 'observation', $3::uuid[], cardinality($3::uuid[])) RETURNING id::text
+            """,
+                bank,
+                f"observation {number}",
+                sources,
+            )
+            for number, sources in enumerate((source_ids[:1], source_ids[1:]))
+        ]
+        from hindsight_api.engine.memories.pg.dream import rewrite_dream_unit_text
+
+        await rewrite_dream_unit_text(
+            conn,
+            bank_id=bank,
+            unit_id=survivor,
+            new_text="Merged observation",
+            absorbed_ids=[absorbed],
+        )
+        row = await conn.fetchrow(
+            "SELECT text, source_memory_ids, proof_count FROM memory_units WHERE id = $1::uuid", survivor
+        )
+        assert row["text"] == "Merged observation"
+        assert set(row["source_memory_ids"]) == set(source_ids)
+        assert row["proof_count"] == 3
+    finally:
+        await transaction.rollback()
+        await conn.close()
 
 
 def _make_unit(
@@ -180,25 +350,27 @@ async def test_dream_store_prune_window_reaches_old_records_and_project_filter(p
 
 
 @pytest.mark.parametrize("second_project", ["alpha", "beta"])
-async def test_workflow_from_one_or_more_projects_can_become_global_skill(pg0_db_url: str, second_project: str) -> None:
+async def test_global_skill_requires_distinct_origin_projects(pg0_db_url: str, second_project: str) -> None:
     conn = await asyncpg.connect(pg0_db_url)
     transaction = conn.transaction()
     await transaction.start()
     try:
         bank = f"dream-{uuid4()}"
         await conn.execute("INSERT INTO banks (bank_id) VALUES ($1)", bank)
+        await conn.execute("INSERT INTO documents (id, bank_id) VALUES ('case-0', $1), ('case-1', $1)", bank)
         source_ids = [
             await conn.fetchval(
                 """
-                INSERT INTO memory_units (bank_id, text, tags, fact_type, embedding)
-                VALUES ($1, $2, ARRAY[$3::varchar], 'experience', $4::vector) RETURNING id::text
+                INSERT INTO memory_units (bank_id, text, tags, fact_type, embedding, document_id)
+                VALUES ($1, $2, ARRAY[$3::varchar], 'experience', $4::vector, $5) RETURNING id::text
                 """,
                 bank,
                 f"Collect a reproducible error report in {project}",
                 f"project:{project}",
                 json.dumps([1.0] + [0.0] * 383),
+                f"case-{case_number}",
             )
-            for project in ("alpha", second_project)
+            for case_number, project in enumerate(("alpha", second_project))
         ]
         decision = SkillEvolutionDecision(
             action="create_skill",
@@ -207,6 +379,17 @@ async def test_workflow_from_one_or_more_projects_can_become_global_skill(pg0_db
             slug="collect-error-report",
             content_markdown="---\nname: collect-error-report\n---\nCollect the error and reproduction steps.",
             absorb_source_ids=source_ids,
+            cases=[[source_id] for source_id in source_ids],
+            evidence=[
+                SkillEvidence(
+                    claim="Collect the error and reproduction steps.",
+                    source_ids=source_ids,
+                    quotes=[
+                        SkillEvidenceQuote(source_id=source_id, quote="Collect a reproducible error report")
+                        for source_id in source_ids
+                    ],
+                )
+            ],
         )
         pool = MagicMock()
         pool.acquire.return_value.__aenter__.return_value = conn
@@ -233,10 +416,30 @@ async def test_workflow_from_one_or_more_projects_can_become_global_skill(pg0_db
                 request_context=rc,
             )
             assert [proposal["id"] for proposal in proposals["proposals"]] == expected
-        applied = await executor.apply_dream_proposals(engine, bank, result["proposals"], purge_promoted_sources=True)
+        applied = await executor.apply_dream_proposals(engine, bank, result["proposals"])
         assert applied["applied"] == result["proposals"]
         assert applied["purged_memories"] == 0
         assert await conn.fetchval("SELECT count(*) FROM memory_units WHERE bank_id = $1", bank) == 2
+        if second_project == "alpha":
+            project_bundle = await get_managed_skill_bundle(
+                engine,
+                bank_id=bank,
+                slug=decision.slug,
+                project_id="alpha",
+                request_context=rc,
+            )
+            assert project_bundle and project_bundle.target_scope == "project"
+            assert (
+                await get_managed_skill_bundle(
+                    engine,
+                    bank_id=bank,
+                    slug=decision.slug,
+                    project_id=None,
+                    request_context=rc,
+                )
+                is None
+            )
+            return
 
         await conn.execute(
             """
@@ -448,6 +651,7 @@ async def test_adjudicator_respects_budget_and_parses_actions():
                     confidence=0.88,
                     scope="global",
                     rule_content="Always run ruff before commit.",
+                    source_quote="Rule A",
                     rationale="High proof",
                 )
             else:

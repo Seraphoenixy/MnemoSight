@@ -76,7 +76,7 @@ dependencies = [
     "google-genai>=1.72.0", # Gemini/Vertex embeddings and knowledge-bank multimodal ingest
     "google-auth[requests]>=2.0.0", # Vertex/Google reranker and GCS credential refresh; generation no longer uses it
     "anthropic>=0.99.0",
-    "typer>=0.9.0",
+    "typer>=0.26.0",
     "cohere>=5.0.0",
     "markitdown[pdf,docx,pptx,xlsx,xls]>=0.1.4", # File to markdown conversion
     "winloop>=0.1.0; sys_platform == 'win32'",
@@ -172,6 +172,7 @@ filterwarnings = [
 
 [dependency-groups]
 dev = [
+    "httpx2>=2.17.0,<3",
     "pytest>=9.0.0",
     "pytest-asyncio>=1.3.0",
     "pytest-timeout>=2.4.0",
@@ -209,7 +210,6 @@ ignore = [
     "E501",   # line too long (handled by formatter)
     "E402",   # module import not at top of file
     "F811",   # redefined while unused
-    "F821",   # undefined name (forward references in type hints)
 ]
 
 [tool.ruff.lint.isort]

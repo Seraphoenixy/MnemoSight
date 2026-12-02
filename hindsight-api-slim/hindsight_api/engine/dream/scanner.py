@@ -58,6 +58,7 @@ def _scan_candidate_pairs(
     threshold: float,
     split_by_observation: bool,
     cross_projects: bool = False,
+    group_by_origin: bool = False,
 ) -> tuple[list[tuple[int, int, float]], list[set[str]]]:
     """Compute same-bucket cosine candidates outside the interpreter loop."""
     from ._pairwise import candidate_pairs
@@ -69,7 +70,8 @@ def _scan_candidate_pairs(
     grouped_indices: dict[tuple[str | None, str | None], list[int]] = defaultdict(list)
     for i, unit in enumerate(candidates):
         grouped_indices[
-            None if cross_projects else unit.scope, unit.fact_type if split_by_observation else None
+            None if cross_projects else unit.origin_project if group_by_origin else unit.scope,
+            unit.fact_type if split_by_observation else None,
         ].append(i)
     pairs = []
     for indices in grouped_indices.values():
@@ -98,7 +100,7 @@ async def load_bank_units(
                 meta = {}
         if not isinstance(meta, dict):
             meta = {}
-        src_ids = _parse_json_list(meta.get("source_memory_ids"))
+        src_ids = [str(source_id) for source_id in (r.get("source_memory_ids") or [])]
         emb = _parse_embedding(r["embedding_text"])
         if emb is not None:
             emb = _normalize(emb)
@@ -123,6 +125,9 @@ async def load_bank_units(
                 entity_names=r.get("entity_names") or [],
                 project_id=meta.get("project_id") if isinstance(meta.get("project_id"), str) else None,
                 observation_scopes=parse_json_field(r["observation_scopes"], []),
+                state_key=meta.get("state_key") if isinstance(meta.get("state_key"), str) else None,
+                document_id=r.get("document_id"),
+                updated_at=r.get("updated_at"),
             )
         )
     return units
@@ -181,12 +186,52 @@ async def load_managed_skills(conn, bank_id: str) -> list[ManagedSkillRecord]:
 class DreamScanner:
     """Zero-LLM scanner that groups candidate memory units for Dream adjudication."""
 
+    def scan_linked_redundant_clusters(
+        self, units: list[ScannedUnit], neighbors: dict[str, dict[str, list[str]]]
+    ) -> list[MemoryCluster]:
+        """Keep the strongest direct evidence per seed, including the latest state."""
+        by_id = {unit.id: unit for unit in units if unit.scope is not None}
+        clusters: list[MemoryCluster] = []
+        seen: set[frozenset[str]] = set()
+        for seed_id, edges in neighbors.items():
+            seed = by_id.get(seed_id)
+            if seed is None:
+                continue
+            candidates = []
+            for peer_id, kinds in edges.items():
+                peer = by_id.get(peer_id)
+                if peer is None or peer.scope != seed.scope or peer.fact_type != seed.fact_type:
+                    continue
+                state = "state" in kinds and bool(seed.state_key) and peer.state_key == seed.state_key
+                source = "source" in kinds and bool(set(seed.source_memory_ids).intersection(peer.source_memory_ids))
+                similarity = _cosine(seed.embedding or [], peer.embedding or [])
+                shared = len(set(seed.entity_names).intersection(peer.entity_names))
+                if not (state or source or similarity >= 0.80 or (similarity >= 0.70 and shared >= 2)):
+                    continue
+                event_at = peer.occurred_start or peer.mentioned_at or peer.created_at
+                candidates.append((state, source, similarity, event_at, peer))
+            if not candidates:
+                continue
+            candidates.sort(key=lambda entry: (*entry[:4], entry[4].id), reverse=True)
+            selected = candidates[:7]
+            newest = max(candidates, key=lambda entry: (entry[3], entry[4].id))
+            if newest not in selected:
+                selected[-1] = newest
+            members = sorted([seed, *(entry[4] for entry in selected)], key=lambda unit: unit.id)
+            key = frozenset(unit.id for unit in members)
+            if key in seen:
+                continue
+            seen.add(key)
+            clusters.append(MemoryCluster(cluster_id=f"redundant:{seed.id}", kind="redundant", units=members))
+        return clusters
+
     def scan_redundant_clusters(
         self,
         units: list[ScannedUnit],
         *,
         min_sim: float = 0.80,
         entity_bridge_sim: float = 0.70,
+        entity_state_bridge_sim: float = 0.45,
         max_clusters: int = 20,
         max_cluster_size: int = 8,
     ) -> list[MemoryCluster]:
@@ -211,12 +256,20 @@ class DreamScanner:
 
         pairs, ent_sets = _scan_candidate_pairs(
             candidates,
-            threshold=min(min_sim, entity_bridge_sim),
+            threshold=min(min_sim, entity_bridge_sim, entity_state_bridge_sim),
             split_by_observation=True,
         )
         for i, j, similarity in pairs:
             shared = len(ent_sets[i] & ent_sets[j]) if ent_sets[i] and ent_sets[j] else 0
-            if similarity >= min_sim or (shared >= 2 and similarity >= entity_bridge_sim):
+            if (
+                similarity >= min_sim
+                or (shared >= 2 and similarity >= entity_bridge_sim)
+                or (
+                    candidates[i].state_key is not None
+                    and candidates[i].state_key == candidates[j].state_key
+                    and similarity >= entity_state_bridge_sim
+                )
+            ):
                 union(i, j)
 
         groups: dict[int, list[ScannedUnit]] = defaultdict(list)
@@ -229,6 +282,9 @@ class DreamScanner:
                 continue
             members.sort(key=lambda u: (-u.proof_count, -u.recall_count, u.created_at))
             sliced = members[:max_cluster_size]
+            latest = max(members, key=lambda unit: unit.occurred_start or unit.mentioned_at or unit.created_at)
+            if max_cluster_size > 1 and latest not in sliced:
+                sliced[-1] = latest
             shared_ent = sorted(set.intersection(*(set(m.entity_names) for m in sliced)) if sliced else set())
             clusters.append(
                 MemoryCluster(
@@ -286,7 +342,7 @@ class DreamScanner:
             if u.fact_type == "experience"
             and u.embedding is not None
             and u.scope is not None
-            and (u.scope or not cross_projects)
+            and (u.origin_project is not None or not cross_projects)
         ]
         n = len(proc_units)
         if n == 0:
@@ -307,7 +363,7 @@ class DreamScanner:
                 matched: list[ScannedUnit] = []
                 for u in proc_units:
                     if (
-                        (project_scope is not None and u.scope != project_scope)
+                        (project_scope is not None and f"project:{u.origin_project}" != project_scope)
                         or u.id in used_ids
                         or u.id in skill.source_memory_ids
                     ):
@@ -350,10 +406,11 @@ class DreamScanner:
                 threshold=0.82 if cross_projects else min(min_sim, 0.62),
                 split_by_observation=False,
                 cross_projects=cross_projects,
+                group_by_origin=True,
             )
             for i, j, similarity in pairs:
                 if cross_projects:
-                    if remaining[i].scope != remaining[j].scope:
+                    if remaining[i].origin_project != remaining[j].origin_project:
                         union(i, j)
                     continue
                 shared = len(ent_sets[i] & ent_sets[j]) if ent_sets[i] and ent_sets[j] else 0
@@ -372,10 +429,10 @@ class DreamScanner:
                 matched_skill = None
                 if cross_projects:
                     # Keep evidence from at least two scopes when a single scope dominates a cluster.
-                    peer = next(unit for unit in members if unit.scope != members[0].scope)
+                    peer = next(unit for unit in members if unit.origin_project != members[0].origin_project)
                     if peer not in sliced and max_cluster_size >= 2:
                         sliced[-1] = peer
-                    if len({unit.scope for unit in sliced}) < 2:
+                    if len({unit.origin_project for unit in sliced}) < 2:
                         continue
                     matched_skill = next(
                         (

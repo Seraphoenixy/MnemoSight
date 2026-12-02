@@ -98,7 +98,7 @@ def _drop_unread_fields(d: dict[str, Any]) -> dict[str, Any]:
 def _prune_nulls(d: dict[str, Any]) -> dict[str, Any]:
     """Drop keys whose value is None or an empty collection (``""``, ``[]``, ``{}``).
 
-    Reflect tools dump ``MemoryFact`` / ``ObservationResult`` via ``model_dump()``,
+    Reflect tools dump ``MemoryFact`` via ``model_dump()``,
     which emits every field including the many that are typically null or empty
     (``context``, ``occurred_start``, ``metadata``, ``tags``, etc.). Stripping
     these before serializing to JSON for the LLM cuts token cost and removes

@@ -119,16 +119,16 @@ describe("retryOnCapacity", () => {
 });
 
 describe("retry cancellation", () => {
-  beforeEach(() => jest.useFakeTimers());
+  beforeEach(() => vi.useFakeTimers());
   afterEach(() => {
-    jest.useRealTimers();
-    jest.restoreAllMocks();
+    vi.useRealTimers();
+    vi.restoreAllMocks();
   });
 
   it("does not send an already-cancelled call", async () => {
     const controller = new AbortController();
     controller.abort();
-    const send = jest.fn(async () => res(200));
+    const send = vi.fn(async () => res(200));
     await expect(retryOnCapacity(send, 3, () => 1, controller.signal)).rejects.toBe(
       controller.signal.reason
     );
@@ -137,23 +137,23 @@ describe("retry cancellation", () => {
 
   it.each([429, 503])("interrupts %s backoff and clears its timer", async (status) => {
     const controller = new AbortController();
-    const send = jest.fn(async () => res(status, "30"));
+    const send = vi.fn(async () => res(status, "30"));
     const pending = retryOnCapacity(send, 3, () => 1, controller.signal);
     // Attach the handler before yielding: the rejection lands during abort(), and an
     // unhandled one fails the run.
     const settled = pending.catch((error: unknown) => error);
-    await jest.advanceTimersByTimeAsync(0);
-    expect(jest.getTimerCount()).toBe(1);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(vi.getTimerCount()).toBe(1);
     controller.abort();
-    expect(jest.getTimerCount()).toBe(0);
+    expect(vi.getTimerCount()).toBe(0);
     expect(await settled).toBe(controller.signal.reason);
-    await jest.advanceTimersByTimeAsync(60000);
+    await vi.advanceTimersByTimeAsync(60000);
     expect(send).toHaveBeenCalledTimes(1);
   });
 
   it("does not retry when cancelled as the response arrives", async () => {
     const controller = new AbortController();
-    const send = jest.fn(async () => {
+    const send = vi.fn(async () => {
       controller.abort();
       return res(503, "30");
     });
@@ -161,26 +161,26 @@ describe("retry cancellation", () => {
       controller.signal.reason
     );
     expect(send).toHaveBeenCalledTimes(1);
-    expect(jest.getTimerCount()).toBe(0);
+    expect(vi.getTimerCount()).toBe(0);
   });
 
   it("removes the abort listener after a successful retry", async () => {
     const controller = new AbortController();
-    const remove = jest.spyOn(controller.signal, "removeEventListener");
-    const send = jest.fn().mockResolvedValueOnce(res(503, "1")).mockResolvedValue(res(200));
+    const remove = vi.spyOn(controller.signal, "removeEventListener");
+    const send = vi.fn().mockResolvedValueOnce(res(503, "1")).mockResolvedValue(res(200));
     const pending = retryOnCapacity(send, 3, () => 1, controller.signal);
-    await jest.advanceTimersByTimeAsync(1000);
+    await vi.advanceTimersByTimeAsync(1000);
     expect((await pending).response?.status).toBe(200);
     expect(remove).toHaveBeenCalledWith("abort", expect.any(Function));
-    expect(jest.getTimerCount()).toBe(0);
+    expect(vi.getTimerCount()).toBe(0);
   });
 
   it.each(["recall", "reflect"] as const)(
     "threads the %s signal into backoff",
     async (operation) => {
       const controller = new AbortController();
-      jest.spyOn(Math, "random").mockReturnValue(1);
-      const fetchMock = jest.spyOn(globalThis, "fetch").mockResolvedValue(
+      vi.spyOn(Math, "random").mockReturnValue(1);
+      const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(
         new Response(JSON.stringify({ detail: "busy" }), {
           status: 503,
           headers: { "Content-Type": "application/json", "Retry-After": "30" },
@@ -189,11 +189,11 @@ describe("retry cancellation", () => {
       const client = new HindsightClient({ baseUrl: "http://localhost:8888" });
       const pending = client[operation]("test-bank", "question", { signal: controller.signal });
       const settled = pending.catch((error: unknown) => error);
-      await jest.advanceTimersByTimeAsync(0);
-      expect(jest.getTimerCount()).toBe(1);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(vi.getTimerCount()).toBe(1);
       controller.abort();
-      await jest.advanceTimersByTimeAsync(0);
-      expect(jest.getTimerCount()).toBe(0);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(vi.getTimerCount()).toBe(0);
       expect(await settled).toBe(controller.signal.reason);
       expect(fetchMock).toHaveBeenCalledTimes(1);
     }

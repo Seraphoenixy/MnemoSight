@@ -1,4 +1,5 @@
 import * as fs from "node:fs";
+import { createHash, randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import * as path from "node:path";
 import { resolveSkillDirs } from "./skill-dirs";
@@ -20,6 +21,21 @@ export interface ManagedSkillBundle extends ManagedSkillSummary {
 export interface SyncSkillsResult {
   synced: string[];
   skipped: string[];
+  conflicts?: string[];
+}
+
+function skillDigest(content: string): string {
+  return createHash("sha256").update(content).digest("hex");
+}
+
+function replaceFile(file: string, content: string): void {
+  const temp = `${file}.${randomUUID()}.tmp`;
+  try {
+    fs.writeFileSync(temp, content, { flag: "wx" });
+    fs.renameSync(temp, file);
+  } finally {
+    fs.rmSync(temp, { force: true });
+  }
 }
 
 function resolveTargetSkillDir(options: {
@@ -58,6 +74,7 @@ export async function syncBankSkillsForHarness(options: {
 }): Promise<SyncSkillsResult> {
   const synced: string[] = [];
   const skipped: string[] = [];
+  const conflicts: string[] = [];
   const home = options.home ?? homedir();
   const fetchFn = options.fetchImpl ?? fetch;
   const timeoutMs = options.timeoutMs ?? 2000;
@@ -135,6 +152,8 @@ export async function syncBankSkillsForHarness(options: {
 
       const skillDir = path.join(targetRoot, skill.slug);
       const skillFile = path.join(skillDir, "SKILL.md");
+      const receipt = path.join(skillDir, ".mnemosight-skill.json");
+      const owner = skillDigest(bundleUrl);
 
       const existing = fs.existsSync(skillFile) ? fs.readFileSync(skillFile, "utf-8") : null;
       if (existing === bundle.content_markdown) {
@@ -142,13 +161,38 @@ export async function syncBankSkillsForHarness(options: {
         continue;
       }
 
-      fs.mkdirSync(skillDir, { recursive: true });
-      fs.writeFileSync(skillFile, bundle.content_markdown, "utf-8");
+      if (existing !== null) {
+        let lastSync: { owner?: string; digest?: string } | undefined;
+        try {
+          lastSync = JSON.parse(fs.readFileSync(receipt, "utf-8"));
+        } catch {
+          // An existing file without a readable receipt has no verified owner.
+        }
+        if (
+          lastSync?.owner !== owner ||
+          lastSync.digest !== skillDigest(existing) ||
+          fs.readFileSync(skillFile, "utf-8") !== existing
+        ) {
+          conflicts.push(skill.slug);
+          continue;
+        }
+        replaceFile(skillFile, bundle.content_markdown);
+      } else {
+        fs.mkdirSync(skillDir, { recursive: true });
+        try {
+          fs.writeFileSync(skillFile, bundle.content_markdown, { flag: "wx" });
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+          conflicts.push(skill.slug);
+          continue;
+        }
+      }
+      replaceFile(receipt, JSON.stringify({ owner, digest: skillDigest(bundle.content_markdown) }));
       synced.push(skill.slug);
     }
   } catch {
     /* Best-effort — Dream skill sync must never block or fail SessionStart */
   }
 
-  return { synced, skipped };
+  return conflicts.length ? { synced, skipped, conflicts } : { synced, skipped };
 }

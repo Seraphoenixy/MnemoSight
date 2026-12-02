@@ -156,8 +156,6 @@ def test_anthropic_client_gets_a_timeout_its_own_sdk_accepts(monkeypatch):
     assert timeout.read == 150.0
 
 
-
-
 # -- transport cause ----------------------------------------------------------
 
 

@@ -816,6 +816,7 @@ if TYPE_CHECKING:
     from .prompt_preview import PromptPreview
     from .retain.attachment_content import AttachmentOccurrence, LoadedAttachment, RetainAttachment
     from .retain.attachment_store import StoredAttachment
+    from .retain.orchestrator import DocumentBodyAccumulator
     from .transfer import BankImportResult, ImportResult, TransferScope
     from .transfer.importer import Archive, OnConflict
     from .vector_index_health import CoverageTrigger
@@ -3125,6 +3126,60 @@ def _assemble_graph_data(
     return {"nodes": nodes, "edges": edges, "table_rows": table_rows, "total_units": total_count, "limit": limit}
 
 
+def _mental_model_embedding_text(
+    name: str,
+    content: str,
+    tags: list[str] | None = None,
+    *,
+    max_chars: int = 800,
+) -> str:
+    """Build a bounded structured index text for mental-model / knowledge-page embedding.
+
+    Short pages (<= 500 chars) are embedded in full alongside their name and tags.
+    Long pages are distilled to ``name + tags + Markdown headings + opening lead``
+    within ``max_chars`` so page-level routing keeps project/topic discrimination
+    without incurring multi-thousand-token CPU embedding latency.
+    """
+    clean_name = (name or "").strip()
+    tag_str = " ".join(t.strip() for t in (tags or []) if t and t.strip())
+    header = " ".join(part for part in (clean_name, tag_str) if part)
+    body = (content or "").strip()
+    if not body:
+        return header[:max_chars]
+    if len(body) <= 500:
+        combined = f"{header}\n{body}" if header else body
+        return combined[:max_chars]
+
+    headings = [line.strip() for line in body.splitlines() if line.lstrip().startswith("#")]
+    lead = " ".join(body[:320].split())
+
+    parts: list[str] = []
+    remaining = max_chars
+    if header:
+        parts.append(header[:remaining])
+        remaining -= len(parts[-1]) + 1
+
+    # Reserve up to 220 chars for the opening lead when headings are numerous.
+    lead_reserve = min(len(lead), 220) if lead else 0
+    heading_budget = max(0, remaining - lead_reserve - (1 if lead_reserve else 0))
+    kept_headings: list[str] = []
+    for h in headings:
+        cost = len(h) + (1 if kept_headings else 0)
+        if cost > heading_budget:
+            break
+        kept_headings.append(h)
+        heading_budget -= cost
+    if kept_headings:
+        block = "\n".join(kept_headings)
+        parts.append(block)
+        remaining -= len(block) + 1
+
+    if lead and remaining > 0:
+        parts.append(lead[:remaining].rstrip())
+
+    return "\n".join(parts)[:max_chars]
+
+
 class MemoryEngine(MemoryEngineInterface):
     """
     Advanced memory system using temporal and semantic linking with PostgreSQL.
@@ -3525,7 +3580,6 @@ class MemoryEngine(MemoryEngineInterface):
                     or config.reflect_llm_cache_affinity
                     or config.llm_cache_affinity
                 ),
-
                 openai_service_tier=config.llm_openai_service_tier,
                 **mental_model_refresh_call_defaults.as_kwargs(),
             )
@@ -3573,7 +3627,6 @@ class MemoryEngine(MemoryEngineInterface):
         # Page-index writes a create hands off instead of waiting on; held so the loop does not
         # collect a task mid-write, and so `wait_for_background_tasks` can drain them.
         self._page_index_tasks: set[asyncio.Task] = set()
-        self._sync_write_listeners: list[Callable[[], None]] = []
 
         # Initialize task backend.
         # All backends use BrokerTaskBackend + WorkerPoller for async background execution.
@@ -3589,7 +3642,6 @@ class MemoryEngine(MemoryEngineInterface):
 
         # Audit logger for feature usage tracking
         config = get_config()
-        from ..config import _get_raw_config
 
         self._audit_logger = AuditLogger(
             pool_getter=lambda: self._backend,
@@ -4958,6 +5010,8 @@ class MemoryEngine(MemoryEngineInterface):
 
     async def _record_recall_hits_quietly(self, bank_id: str, unit_ids: list[str]) -> None:
         """Fire-and-forget update of recall_count and last_recalled_at for Dream salience scoring."""
+        from .memories import get_memories
+
         try:
             async with self._pool.acquire() as conn:
                 await get_memories().record_recall_hits(
@@ -7670,7 +7724,6 @@ class MemoryEngine(MemoryEngineInterface):
 
         # Same async side effects every fact insert triggers (retain or import).
         await self._submit_post_insert_maintenance(bank_id, request_context)
-        self.notify_sync_local_write()
 
         if return_usage:
             return result, total_usage
@@ -12011,120 +12064,101 @@ class MemoryEngine(MemoryEngineInterface):
             nonlocal invalidated_obs, unit_ids, deleted, orphaned_files, result
 
             invalidated_obs = 0
-            with track_observation_changes() as delete_changes:
-                async with acquire_with_retry(backend) as conn:
-                    async with conn.transaction():
-                        # Observation invalidation can update sources in another document.
-                        # Serialize bank-scoped deletes before taking any document/unit locks,
-                        # so two cascades cannot each hold a source the other's sweep needs.
-                        # NO KEY UPDATE stays compatible with FK checks on bank children;
-                        # Oracle translates it to its equivalent FOR UPDATE.
-                        await conn.fetchrow(
-                            f"SELECT bank_id FROM {fq_table('banks')} WHERE bank_id = $1 FOR NO KEY UPDATE",
+            async with acquire_with_retry(backend) as conn:
+                async with conn.transaction():
+                    # Observation invalidation can update sources in another document.
+                    # Serialize bank-scoped deletes before taking any document/unit locks,
+                    # so two cascades cannot each hold a source the other's sweep needs.
+                    # NO KEY UPDATE stays compatible with FK checks on bank children;
+                    # Oracle translates it to its equivalent FOR UPDATE.
+                    await conn.fetchrow(
+                        f"SELECT bank_id FROM {fq_table('banks')} WHERE bank_id = $1 FOR NO KEY UPDATE",
+                        bank_id,
+                    )
+                    # Get memory unit IDs before deletion (for observation cleanup).
+                    from .memories import get_memories
+
+                    _store = get_memories()
+                    # The document before its memories, as retain and consolidation take it (#5433):
+                    # the sweep below locks the memories, and the delete then needs this row.
+                    await _store.lock_document_row(
+                        conn=conn, fq_table=fq_table, bank_id=bank_id, document_id=document_id
+                    )
+                    _doc_units = await _store.document_source_units(
+                        conn=conn, fq_table=fq_table, bank_id=bank_id, document_id=document_id
+                    )
+                    unit_ids = _doc_units.unit_ids
+                    units_count = _doc_units.units_count
+
+                    # Sweep BEFORE the cascade too, so the shared observations and co-sources are
+                    # locked in the sweep's id order ahead of this document's own rows — as a
+                    # re-ingest, which sweeps first, takes them (#4251). The sweep after the cascade
+                    # stays for observations consolidation commits in between.
+                    if unit_ids:
+                        invalidated_obs = await self._delete_stale_observations_for_memories(conn, bank_id, unit_ids)
+
+                    # Capture relink victims and entity prune candidates BEFORE the
+                    # cascade — once the source rows are gone, the joins finding
+                    # them return nothing.
+                    if unit_ids:
+                        from .graph_maintenance import enqueue_entity_prune_candidates, enqueue_relink_victims
+
+                        await enqueue_relink_victims(conn, bank_id, unit_ids)
+                        await enqueue_entity_prune_candidates(conn, bank_id, unit_ids)
+
+                    # Delete the document and its memories: the store drops the links in lock order
+                    # before the cascade reaches them (#4251), and reads the key of the uploaded
+                    # original a file retain kept before the document that names it goes.
+                    _deleted_doc = await _store.delete_document_rows(
+                        conn=conn,
+                        ops=self._backend.ops,
+                        fq_table=fq_table,
+                        bank_id=bank_id,
+                        document_id=document_id,
+                        unit_ids=unit_ids,
+                    )
+                    deleted = _deleted_doc.deleted
+                    file_storage_key = _deleted_doc.file_storage_key
+
+                    # Its retain runs, and every run that created or consumed one of its memories,
+                    # consolidation included.
+                    if deleted and delete_traces:
+                        from .llm_trace import llm_requests_locked_in_id_order  # noqa: PLC0415
+
+                        _llm_table = fq_table("llm_requests")
+                        _traced = llm_requests_locked_in_id_order(
+                            _llm_table,
+                            "bank_id = $1 AND (metadata->>'document_id' = $2"
+                            " OR metadata->'memory_ids' ?| $3::text[]"
+                            " OR metadata->'source_memory_ids' ?| $3::text[])",
+                        )
+                        await conn.execute(
+                            f"{_traced} DELETE FROM {_llm_table} t USING target WHERE t.id = target.id",
                             bank_id,
+                            document_id,
+                            [str(u) for u in unit_ids],
                         )
-                        # Get memory unit IDs before deletion (for observation cleanup).
-                        from .memories import get_memories
 
-                        _store = get_memories()
-                        # The document before its memories, as retain and consolidation take it (#5433):
-                        # the sweep below locks the memories, and the delete then needs this row.
-                        await _store.lock_document_row(
-                            conn=conn, fq_table=fq_table, bank_id=bank_id, document_id=document_id
-                        )
-                        _doc_units = await _store.document_source_units(
-                            conn=conn, fq_table=fq_table, bank_id=bank_id, document_id=document_id
-                        )
-                        unit_ids = _doc_units.unit_ids
-                        units_count = _doc_units.units_count
+                    # Invalidate observations referencing these (now-deleted) memories
+                    if unit_ids:
+                        invalidated_obs += await self._delete_stale_observations_for_memories(conn, bank_id, unit_ids)
 
-                        # Sweep BEFORE the cascade too, so the shared observations and co-sources are
-                        # locked in the sweep's id order ahead of this document's own rows — as a
-                        # re-ingest, which sweeps first, takes them (#4251). The sweep after the cascade
-                        # stays for observations consolidation commits in between.
-                        if unit_ids:
-                            invalidated_obs = await self._delete_stale_observations_for_memories(
-                                conn, bank_id, unit_ids
-                            )
+                    # Rows here, files after the commit below.
+                    orphaned_files = []
+                    if deleted:
+                        # The document's own attachments, on either backend: the rows
+                        # name their document, so nothing here depends on the document
+                        # itself being a SQL row.
+                        orphaned_files = await self._drop_orphaned_attachments(conn, bank_id, document_id)
+                    if deleted and file_storage_key:
+                        orphaned_files.append(file_storage_key)
 
-                        # Capture relink victims and entity prune candidates BEFORE the
-                        # cascade — once the source rows are gone, the joins finding
-                        # them return nothing.
-                        if unit_ids:
-                            from .graph_maintenance import enqueue_entity_prune_candidates, enqueue_relink_victims
-
-                            await enqueue_relink_victims(conn, bank_id, unit_ids)
-                            await enqueue_entity_prune_candidates(conn, bank_id, unit_ids)
-
-                        # Delete the document and its memories: the store drops the links in lock order
-                        # before the cascade reaches them (#4251), and reads the key of the uploaded
-                        # original a file retain kept before the document that names it goes.
-                        _deleted_doc = await _store.delete_document_rows(
-                            conn=conn,
-                            ops=self._backend.ops,
-                            fq_table=fq_table,
-                            bank_id=bank_id,
-                            document_id=document_id,
-                            unit_ids=unit_ids,
-                        )
-                        deleted = _deleted_doc.deleted
-                        file_storage_key = _deleted_doc.file_storage_key
-
-                        # Its retain runs, and every run that created or consumed one of its memories,
-                        # consolidation included.
-                        if deleted and delete_traces:
-                            from .llm_trace import llm_requests_locked_in_id_order  # noqa: PLC0415
-
-                            _llm_table = fq_table("llm_requests")
-                            _traced = llm_requests_locked_in_id_order(
-                                _llm_table,
-                                "bank_id = $1 AND (metadata->>'document_id' = $2"
-                                " OR metadata->'memory_ids' ?| $3::text[]"
-                                " OR metadata->'source_memory_ids' ?| $3::text[])",
-                            )
-                            await conn.execute(
-                                f"{_traced} DELETE FROM {_llm_table} t USING target WHERE t.id = target.id",
-                                bank_id,
-                                document_id,
-                                [str(u) for u in unit_ids],
-                            )
-
-                        # Invalidate observations referencing these (now-deleted) memories
-                        if unit_ids:
-                            invalidated_obs += await self._delete_stale_observations_for_memories(
-                                conn, bank_id, unit_ids
-                            )
-
-                        # Rows here, files after the commit below.
-                        orphaned_files = []
-                        if deleted:
-                            # The document's own attachments, on either backend: the rows
-                            # name their document, so nothing here depends on the document
-                            # itself being a SQL row.
-                            orphaned_files = await self._drop_orphaned_attachments(conn, bank_id, document_id)
-                        if deleted and file_storage_key:
-                            orphaned_files.append(file_storage_key)
-
-                        if deleted:
-                            await self._record_sync_aggregate_change(
-                                conn, object_type="document", bank_id=bank_id, object_id=document_id, op="delete"
-                            )
-                            for removed_obs_id in delete_changes.removed:
-                                await self._record_sync_aggregate_change(
-                                    conn,
-                                    object_type="observation",
-                                    bank_id=bank_id,
-                                    object_id=str(removed_obs_id),
-                                    op="delete",
-                                )
-
-                        result = {
-                            "document_deleted": 1 if deleted else 0,
-                            "memory_units_deleted": units_count if deleted else 0,
-                        }
+                    result = {
+                        "document_deleted": 1 if deleted else 0,
+                        "memory_units_deleted": units_count if deleted else 0,
+                    }
 
         await retry_with_backoff(_delete)
-        self.notify_sync_local_write()
 
         await self._delete_files_quietly(orphaned_files)
 
@@ -12355,19 +12389,6 @@ class MemoryEngine(MemoryEngineInterface):
                         )
                         invalidated_obs = retagged_result.invalidated_observations
                         requeued_units = retagged_result.requeued_units
-                    await self._record_sync_aggregate_change(
-                        conn, object_type="document", bank_id=bank_id, object_id=document_id, op="upsert"
-                    )
-                    for removed_obs_id in retag_changes.removed:
-                        await self._record_sync_aggregate_change(
-                            conn,
-                            object_type="observation",
-                            bank_id=bank_id,
-                            object_id=str(removed_obs_id),
-                            op="delete",
-                        )
-
-        self.notify_sync_local_write()
 
         if invalidated_obs > 0:
             # Observation units were deleted, changing the counts get_bank_stats
@@ -12499,29 +12520,6 @@ class MemoryEngine(MemoryEngineInterface):
                     if deleted and bank_id and fact_type in ("experience", "world"):
                         bank_id_for_graph_maintenance = bank_id
 
-                    if deleted and bank_id:
-                        doc_owner = deleted_from.get(str(unit_uuid))
-                        if fact_type == "observation":
-                            await self._record_sync_aggregate_change(
-                                conn, object_type="observation", bank_id=bank_id, object_id=str(unit_uuid), op="delete"
-                            )
-                        elif doc_owner:
-                            await self._record_sync_aggregate_change(
-                                conn, object_type="document", bank_id=bank_id, object_id=doc_owner, op="upsert"
-                            )
-                        else:
-                            await self._record_sync_aggregate_change(
-                                conn, object_type="memory_unit", bank_id=bank_id, object_id=str(unit_uuid), op="delete"
-                            )
-                        for removed_obs_id in delete_changes.removed:
-                            await self._record_sync_aggregate_change(
-                                conn,
-                                object_type="observation",
-                                bank_id=bank_id,
-                                object_id=str(removed_obs_id),
-                                op="delete",
-                            )
-
                     result = {
                         "success": deleted is not None,
                         "unit_id": str(deleted) if deleted else None,
@@ -12529,9 +12527,6 @@ class MemoryEngine(MemoryEngineInterface):
                         if deleted
                         else "Memory unit not found",
                     }
-
-        if deleted:
-            self.notify_sync_local_write()
 
         # Drop any cached stats for this bank — the deleted unit (and its
         # cascaded links/entities) changed the counts get_bank_stats reports,
@@ -13961,94 +13956,12 @@ class MemoryEngine(MemoryEngineInterface):
                             need_graph = True
 
                     phase2_committed = True
-                    curated_row = live2 or archived2
-                    if curated_row is not None:
-                        if curated_row.fact_type == "observation":
-                            await self._record_sync_aggregate_change(
-                                conn,
-                                object_type="observation",
-                                bank_id=bank_id,
-                                object_id=str(memory_uuid),
-                                op="restore" if curation_action == "revert" else "upsert",
-                            )
-                        elif edit_applied and edit_plan is not None and edit_plan.update_document_id:
-                            old_doc_id = curated_row.document_id
-                            target_doc_id = edit_plan.new_document_id
-                            if old_doc_id != target_doc_id:
-                                if old_doc_id:
-                                    old_doc_deleted = await store.delete_document_if_unreferenced(
-                                        conn=conn, fq_table=fq_table, bank_id=bank_id, document_id=old_doc_id
-                                    )
-                                    await self._record_sync_aggregate_change(
-                                        conn,
-                                        object_type="document",
-                                        bank_id=bank_id,
-                                        object_id=old_doc_id,
-                                        op="delete" if old_doc_deleted else "upsert",
-                                    )
-                                else:
-                                    await self._record_sync_aggregate_change(
-                                        conn,
-                                        object_type="memory_unit",
-                                        bank_id=bank_id,
-                                        object_id=str(memory_uuid),
-                                        op="delete",
-                                    )
-                                if target_doc_id:
-                                    await self._record_sync_aggregate_change(
-                                        conn,
-                                        object_type="document",
-                                        bank_id=bank_id,
-                                        object_id=target_doc_id,
-                                        op="upsert",
-                                    )
-                                else:
-                                    await self._record_sync_aggregate_change(
-                                        conn,
-                                        object_type="memory_unit",
-                                        bank_id=bank_id,
-                                        object_id=str(memory_uuid),
-                                        op="upsert",
-                                    )
-                            elif target_doc_id:
-                                await self._record_sync_aggregate_change(
-                                    conn,
-                                    object_type="document",
-                                    bank_id=bank_id,
-                                    object_id=target_doc_id,
-                                    op="upsert",
-                                )
-                            else:
-                                await self._record_sync_aggregate_change(
-                                    conn,
-                                    object_type="memory_unit",
-                                    bank_id=bank_id,
-                                    object_id=str(memory_uuid),
-                                    op="upsert",
-                                )
-                        elif curated_row.document_id:
-                            await self._record_sync_aggregate_change(
-                                conn,
-                                object_type="document",
-                                bank_id=bank_id,
-                                object_id=curated_row.document_id,
-                                op="upsert",
-                            )
-                        else:
-                            await self._record_sync_aggregate_change(
-                                conn,
-                                object_type="memory_unit",
-                                bank_id=bank_id,
-                                object_id=str(memory_uuid),
-                                op="restore" if curation_action == "revert" else "upsert",
-                            )
-                        for removed_obs_id in edit_changes.removed:
-                            await self._record_sync_aggregate_change(
-                                conn,
-                                object_type="observation",
-                                bank_id=bank_id,
-                                object_id=str(removed_obs_id),
-                                op="delete",
+                    if edit_applied and edit_plan is not None and edit_plan.update_document_id:
+                        previous = live2 or archived2
+                        old_doc_id = previous.document_id if previous is not None else None
+                        if old_doc_id and old_doc_id != edit_plan.new_document_id:
+                            await store.delete_document_if_unreferenced(
+                                conn=conn, fq_table=fq_table, bank_id=bank_id, document_id=old_doc_id
                             )
         finally:
             # What Phase 1 resolution queued and Phase 2 did not flush (the edit did not apply)
@@ -14071,9 +13984,6 @@ class MemoryEngine(MemoryEngineInterface):
                     )
                 except Exception as e:
                     logger.warning(f"Failed to submit orphan-entity cleanup after a failed edit in bank {bank_id}: {e}")
-
-        if phase2_committed:
-            self.notify_sync_local_write()
 
         # Built (and so timestamped) now, before the consolidation it is recorded on can run.
         curated = live2 or archived2
@@ -14187,27 +14097,10 @@ class MemoryEngine(MemoryEngineInterface):
                 if not found_archived:
                     return False
                 if archived.document_id:
-                    doc_deleted = await store.delete_document_if_unreferenced(
+                    await store.delete_document_if_unreferenced(
                         conn=conn, fq_table=fq_table, bank_id=bank_id, document_id=archived.document_id
                     )
-                    await self._record_sync_aggregate_change(
-                        conn,
-                        object_type="document",
-                        bank_id=bank_id,
-                        object_id=archived.document_id,
-                        op="delete" if doc_deleted else "upsert",
-                    )
-                else:
-                    await self._record_sync_aggregate_change(
-                        conn,
-                        object_type="memory_unit",
-                        bank_id=bank_id,
-                        object_id=str(memory_uuid),
-                        op="delete",
-                    )
 
-        if found_archived:
-            self.notify_sync_local_write()
         return found_archived
 
     @_bind_bank_id()
@@ -14242,31 +14135,13 @@ class MemoryEngine(MemoryEngineInterface):
                     fact_type=fact_type,
                 )
                 seen_docs: set[str] = set()
-                for uid, doc_id in deleted_rows:
-                    if doc_id:
-                        if doc_id not in seen_docs:
-                            seen_docs.add(doc_id)
-                            doc_deleted = await store.delete_document_if_unreferenced(
-                                conn=conn, fq_table=fq_table, bank_id=bank_id, document_id=doc_id
-                            )
-                            await self._record_sync_aggregate_change(
-                                conn,
-                                object_type="document",
-                                bank_id=bank_id,
-                                object_id=doc_id,
-                                op="delete" if doc_deleted else "upsert",
-                            )
-                    else:
-                        await self._record_sync_aggregate_change(
-                            conn,
-                            object_type="memory_unit",
-                            bank_id=bank_id,
-                            object_id=uid,
-                            op="delete",
+                for _, doc_id in deleted_rows:
+                    if doc_id and doc_id not in seen_docs:
+                        seen_docs.add(doc_id)
+                        await store.delete_document_if_unreferenced(
+                            conn=conn, fq_table=fq_table, bank_id=bank_id, document_id=doc_id
                         )
 
-        if deleted_rows:
-            self.notify_sync_local_write()
         return {"deleted": len(deleted_rows)}
 
     async def run_consolidation(
@@ -18441,30 +18316,6 @@ class MemoryEngine(MemoryEngineInterface):
                 tag_groups=tag_groups,
             )
 
-    def register_sync_write_listener(self, callback: Callable[[], None]) -> None:
-        """Register a non-blocking callback invoked after local committed writes."""
-        if callback not in self._sync_write_listeners:
-            self._sync_write_listeners.append(callback)
-
-    def notify_sync_local_write(self) -> None:
-        """Notify registered sync schedulers that local database state changed."""
-        for cb in list(self._sync_write_listeners):
-            try:
-                cb()
-            except Exception:
-                logger.debug("Sync write listener notification failed", exc_info=True)
-
-    async def _record_sync_aggregate_change(
-        self,
-        conn: Any,
-        *,
-        object_type: str,
-        bank_id: str,
-        object_id: str,
-        op: Literal["upsert", "delete", "restore"] = "upsert",
-    ) -> None:
-        return None
-
     async def _delete_stale_observations_for_memories(
         self,
         conn,
@@ -18750,12 +18601,15 @@ class MemoryEngine(MemoryEngineInterface):
                 result.append(entry)
             return result
 
-    async def _mental_model_embedding_vector(self, bank_id: str, name: str, content: str) -> list[float] | None:
-        """The page embedding as a vector. Over name + content, matching what BM25 indexes."""
+    async def _mental_model_embedding_vector(
+        self, bank_id: str, name: str, content: str, tags: list[str] | None = None
+    ) -> list[float] | None:
+        """The page embedding as a vector over a bounded structured index."""
         # A refresh binds its own trace around this; a direct create/edit of a page has none, so
         # give it one rather than leave the embedding with no operation.
+        index_text = _mental_model_embedding_text(name, content, tags=tags)
         with operation_run(bank_id, "mental_model_write"):
-            embedding = await embedding_utils.generate_embeddings_batch(self.embeddings, [f"{name} {content}"])
+            embedding = await embedding_utils.generate_embeddings_batch(self.embeddings, [index_text])
         return list(embedding[0]) if embedding and embedding[0] else None
 
     # -- the page index -------------------------------------------
@@ -18968,7 +18822,9 @@ class MemoryEngine(MemoryEngineInterface):
             stale.append(row)
 
         for row in stale:
-            vec = await self._mental_model_embedding_vector(bank_id, row["name"] or "", row["content"] or "")
+            vec = await self._mental_model_embedding_vector(
+                bank_id, row["name"] or "", row["content"] or "", tags=list(row["tags"] or [])
+            )
             await store.index_pages(
                 bank_id,
                 [
@@ -19112,7 +18968,7 @@ class MemoryEngine(MemoryEngineInterface):
         trigger = _scope_mental_model_trigger(trigger, tag_scope)
         backend = await self._get_backend()
 
-        embedding_vec = await self._mental_model_embedding_vector(bank_id, name, content)
+        embedding_vec = await self._mental_model_embedding_vector(bank_id, name, content, tags=tags)
         embedding = str(embedding_vec) if embedding_vec else None
 
         if not mental_model_id:
@@ -20893,7 +20749,7 @@ class MemoryEngine(MemoryEngineInterface):
         if document_changed:
             async with use_or_acquire(backend, conn) as read_conn:
                 current_row = await read_conn.fetchrow(
-                    f"SELECT name, content FROM {fq_table('mental_models')} WHERE bank_id = $1 AND id = $2",
+                    f"SELECT name, content, tags FROM {fq_table('mental_models')} WHERE bank_id = $1 AND id = $2",
                     bank_id,
                     mental_model_id,
                 )
@@ -20904,6 +20760,7 @@ class MemoryEngine(MemoryEngineInterface):
                 bank_id,
                 name if name is not None else (current_row["name"] or ""),
                 content if content is not None else (current_row["content"] or ""),
+                tags=tags if tags is not None else list(current_row["tags"] or []),
             )
             new_embedding_str = str(new_embedding_vec) if new_embedding_vec else None
 
@@ -20953,6 +20810,7 @@ class MemoryEngine(MemoryEngineInterface):
                         bank_id,
                         name if name is not None else (locked_row["name"] or ""),
                         content if content is not None else (locked_row["content"] or ""),
+                        tags=tags if tags is not None else list(locked_row["tags"] or []),
                     )
                     new_embedding_str = str(new_embedding_vec) if new_embedding_vec else None
 
@@ -21321,7 +21179,9 @@ class MemoryEngine(MemoryEngineInterface):
         )
         # One embedding, reused for the column and the store's page index below: both describe
         # the same name-only page, and embedding it twice cost a second call per clear.
-        embedding_vec = await self._mental_model_embedding_vector(bank_id, current_row["name"] or "", "")
+        embedding_vec = await self._mental_model_embedding_vector(
+            bank_id, current_row["name"] or "", "", tags=list(current_row["tags"] or [])
+        )
         embedding_str = str(embedding_vec) if embedding_vec else None
 
         # Content is cleared to '', so re-tokenize search_vector from the name
@@ -21416,7 +21276,6 @@ class MemoryEngine(MemoryEngineInterface):
             # to nothing, which the caller silently drops — so it looks like missing results rather
             # than a stale index.
             await self._deindex_pages(bank_id, [mental_model_id])
-            self.notify_sync_local_write()
         return deleted
 
     # =====================================================================
@@ -21668,7 +21527,7 @@ class MemoryEngine(MemoryEngineInterface):
             await self._validate_operation(self._operation_validator.validate_bank_write(ctx))
         await self._require_page_nodes_in_tag_scope(bank_id, request_context, [parent_id])
         mental_model_id = mental_model_id or f"mm-{uuid.uuid4().hex}"
-        embedding_vec = await self._mental_model_embedding_vector(bank_id, name, content)
+        embedding_vec = await self._mental_model_embedding_vector(bank_id, name, content, tags=tags)
         embedding = str(embedding_vec) if embedding_vec else None
         effective_max_tokens = max_tokens if max_tokens is not None else self.PAGE_DEFAULT_MAX_TOKENS
         # Built-in default <- bank/tenant/global page_default_trigger <- request.
@@ -22455,7 +22314,6 @@ class MemoryEngine(MemoryEngineInterface):
         # Deleting a folder takes its whole subtree, so every backing model in it leaves the index
         # too — a single-page delete is just the one-element case.
         await self._deindex_pages(bank_id, mm_ids)
-        self.notify_sync_local_write()
         return True
 
     async def export_pages(self, bank_id: str, *, request_context: "RequestContext") -> PagesExport:
@@ -23279,7 +23137,6 @@ class MemoryEngine(MemoryEngineInterface):
             await self._apply_default_bank_template(bank_id, request_context)
 
         logger.info(f"[DIRECTIVES] Created directive '{name}' for bank {bank_id}")
-        self.notify_sync_local_write()
         return self._row_to_directive(row)
 
     async def update_directive(
@@ -23376,10 +23233,7 @@ class MemoryEngine(MemoryEngineInterface):
                 *params,
             )
 
-            if row is not None:
-                self.notify_sync_local_write()
-                return self._row_to_directive(row)
-            return None
+            return self._row_to_directive(row) if row is not None else None
 
     async def delete_directive(
         self,
@@ -23420,8 +23274,6 @@ class MemoryEngine(MemoryEngineInterface):
             )
 
         deleted = result == "DELETE 1"
-        if deleted:
-            self.notify_sync_local_write()
         return deleted
 
     def _row_to_directive(self, row) -> dict[str, Any]:
@@ -23587,6 +23439,7 @@ class MemoryEngine(MemoryEngineInterface):
                         "retry_count": row["retry_count"] or 0,
                         "next_retry_at": next_retry_at.isoformat() if next_retry_at else None,
                         "progress": result_metadata.get("progress"),
+                        "runtime": result_metadata.get("runtime"),
                     }
                 )
 
@@ -23741,6 +23594,7 @@ class MemoryEngine(MemoryEngineInterface):
                         "retry_count": row["retry_count"] or 0,
                         "next_retry_at": row["next_retry_at"].isoformat() if row["next_retry_at"] else None,
                         "progress": result_metadata.get("progress"),
+                        "runtime": result_metadata.get("runtime"),
                         "details": _operation_details(row["operation_type"], result_metadata),
                         "result_metadata": result_metadata,
                         "child_operations": child_statuses,
@@ -23764,6 +23618,7 @@ class MemoryEngine(MemoryEngineInterface):
                         "retry_count": row["retry_count"] or 0,
                         "next_retry_at": row["next_retry_at"].isoformat() if row["next_retry_at"] else None,
                         "progress": result_metadata.get("progress"),
+                        "runtime": result_metadata.get("runtime"),
                         "details": _operation_details(row["operation_type"], result_metadata),
                         "result_metadata": result_metadata,
                         "task_payload": task_payload,
@@ -24284,7 +24139,6 @@ class MemoryEngine(MemoryEngineInterface):
         if created:
             await self._apply_default_bank_template(bank_id, request_context)
 
-        self.notify_sync_local_write()
         return dict(row) if row is not None else None
 
     async def list_webhooks(

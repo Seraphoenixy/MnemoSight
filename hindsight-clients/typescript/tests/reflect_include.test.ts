@@ -7,6 +7,7 @@
  * mapping. No server required: sdk.reflect is mocked.
  */
 
+import type { MockInstance } from "vitest";
 import { HindsightClient } from "../src";
 import * as sdk from "../generated/sdk.gen";
 
@@ -14,15 +15,15 @@ function makeClient(): HindsightClient {
   return new HindsightClient({ baseUrl: "http://localhost:8888" });
 }
 
-function capturedInclude(spy: jest.SpyInstance): any {
+function capturedInclude(spy: MockInstance): any {
   return (spy.mock.calls[0][0] as any).body.include;
 }
 
 describe("reflect include options", () => {
-  let spy: jest.SpyInstance;
+  let spy: MockInstance;
 
   beforeEach(() => {
-    spy = jest.spyOn(sdk, "reflect").mockResolvedValue({ data: { text: "ok" } } as any);
+    spy = vi.spyOn(sdk, "reflect").mockResolvedValue({ data: { text: "ok" } } as any);
   });
 
   afterEach(() => {

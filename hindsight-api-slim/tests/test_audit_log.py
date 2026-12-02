@@ -504,10 +504,10 @@ async def test_audit_log_ordered_by_most_recent(audit_api_client, bank_id):
 def test_control_plane_filter_offers_every_audited_action():
     """The control plane's action filter is a hardcoded list; a new @audited route must join it."""
     root = Path(__file__).resolve().parents[2]
-    http = (root / "hindsight-api-slim" / "hindsight_api" / "api" / "http.py").read_text()
+    http = (root / "hindsight-api-slim" / "hindsight_api" / "api" / "http.py").read_text(encoding="utf-8")
     audited = re.findall(r'^\s*@audited\(\s*"([a-z_]+)"', http, re.M)
     assert len(audited) > 30
-    view = (root / "hindsight-control-plane" / "src" / "components" / "audit-logs-view.tsx").read_text()
+    view = (root / "hindsight-control-plane" / "src" / "components" / "audit-logs-view.tsx").read_text(encoding="utf-8")
     offered = set(re.findall(r'value: "([a-z_]+)"', view))
     assert [a for a in audited if a not in offered] == []
     # Every MCP tool but the read-only ones is audited under its own name too.
@@ -516,7 +516,7 @@ def test_control_plane_filter_offers_every_audited_action():
 
 def test_destructive_actions_cover_every_delete_route():
     """#5960: a new delete/clear/import route must log its destructive_op line, and the list has no typos."""
-    http = (Path(__file__).resolve().parents[1] / "hindsight_api" / "api" / "http.py").read_text()
+    http = (Path(__file__).resolve().parents[1] / "hindsight_api" / "api" / "http.py").read_text(encoding="utf-8")
     audited = set(re.findall(r'^\s*@audited\(\s*"([a-z_]+)"', http, re.M))
     # Removes an operation's record, not bank data.
     not_destructive = {"delete_operation"}

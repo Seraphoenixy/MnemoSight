@@ -25,7 +25,6 @@ ignore = [
     "F401",   # unused import (too noisy during development)
     "F841",   # unused variable (too noisy during development)
     "F811",   # redefined while unused
-    "F821",   # undefined name (forward references in type hints)
 ]
 
 [format]

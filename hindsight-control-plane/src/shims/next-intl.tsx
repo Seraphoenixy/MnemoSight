@@ -1,10 +1,10 @@
 "use client";
 
-import React, { createContext, useContext, useEffect, useState } from "react";
+import React, { createContext, useContext, useEffect, useMemo, useState } from "react";
 import { defaultLocale, locales, type Locale } from "@/i18n/config";
 import enMessages from "@/messages/en.json";
 
-type Messages = Record<string, any>;
+type Messages = Record<string, unknown>;
 
 const messageLoaders: Record<Locale, () => Promise<{ default: Messages }>> = {
   en: () => Promise.resolve({ default: enMessages as Messages }),
@@ -112,54 +112,54 @@ export function useTranslations(namespace?: string) {
     ? (getNested(enMessages as Messages, namespace) as Messages | undefined)
     : (enMessages as Messages);
 
-  const t = ((key: string, values?: Record<string, unknown>) => {
-    const raw = (base && getNested(base, key)) ?? (fallbackBase && getNested(fallbackBase, key));
-    if (typeof raw === "string") return formatMessage(raw, values);
-    return key;
-  }) as ((key: string, values?: Record<string, unknown>) => string) & {
-    raw: (key: string) => unknown;
-    has: (key: string) => boolean;
-    rich: (key: string, values?: Record<string, unknown>) => React.ReactNode;
-    markup: (key: string, values?: Record<string, unknown>) => string;
-  };
-
-  t.raw = (key: string) =>
-    (base && getNested(base, key)) ?? (fallbackBase && getNested(fallbackBase, key));
-  t.has = (key: string) =>
-    ((base && getNested(base, key)) ?? (fallbackBase && getNested(fallbackBase, key))) !==
-    undefined;
-  t.markup = (key: string, values?: Record<string, unknown>) => t(key, values);
-  t.rich = (key: string, values?: Record<string, unknown>): React.ReactNode => {
-    const text = t(key, values);
-    if (!values) return text;
-    const parts: React.ReactNode[] = [];
-    const tagRegex = /<(\w+)>(.*?)<\/\1>/g;
-    let lastIndex = 0;
-    let match: RegExpExecArray | null;
-    let idx = 0;
-    while ((match = tagRegex.exec(text)) !== null) {
-      if (match.index > lastIndex) {
-        parts.push(text.slice(lastIndex, match.index));
+  const t = useMemo(() => {
+    const lookup = (key: string) =>
+      (base && getNested(base, key)) ?? (fallbackBase && getNested(fallbackBase, key));
+    const translate = Object.assign(
+      (key: string, values?: Record<string, unknown>) => {
+        const raw = lookup(key);
+        if (typeof raw === "string") return formatMessage(raw, values);
+        return key;
+      },
+      {
+        raw: lookup,
+        has: (key: string) => lookup(key) !== undefined,
+        markup: (key: string, values?: Record<string, unknown>) => translate(key, values),
+        rich: (key: string, values?: Record<string, unknown>): React.ReactNode => {
+          const text = translate(key, values);
+          if (!values) return text;
+          const parts: React.ReactNode[] = [];
+          const tagRegex = /<(\w+)>(.*?)<\/\1>/g;
+          let lastIndex = 0;
+          let match: RegExpExecArray | null;
+          let idx = 0;
+          while ((match = tagRegex.exec(text)) !== null) {
+            if (match.index > lastIndex) {
+              parts.push(text.slice(lastIndex, match.index));
+            }
+            const tagName = match[1];
+            const inner = match[2];
+            const renderer = values[tagName];
+            if (typeof renderer === "function") {
+              parts.push(
+                <React.Fragment key={idx++}>
+                  {(renderer as (c: React.ReactNode) => React.ReactNode)(inner)}
+                </React.Fragment>
+              );
+            } else {
+              parts.push(inner);
+            }
+            lastIndex = match.index + match[0].length;
+          }
+          if (lastIndex < text.length) {
+            parts.push(text.slice(lastIndex));
+          }
+          return parts.length <= 1 ? (parts[0] ?? text) : parts;
+        },
       }
-      const tagName = match[1];
-      const inner = match[2];
-      const renderer = values[tagName];
-      if (typeof renderer === "function") {
-        parts.push(
-          <React.Fragment key={idx++}>
-            {(renderer as (c: React.ReactNode) => React.ReactNode)(inner)}
-          </React.Fragment>
-        );
-      } else {
-        parts.push(inner);
-      }
-      lastIndex = match.index + match[0].length;
-    }
-    if (lastIndex < text.length) {
-      parts.push(text.slice(lastIndex));
-    }
-    return parts.length <= 1 ? (parts[0] ?? text) : parts;
-  };
+    );
+    return translate;
+  }, [base, fallbackBase]);
   return t;
 }
 

@@ -368,10 +368,6 @@ class MaintenanceLoop:
                 logger.warning(f"Document aging failed for schema {schema}: {e}")
             finally:
                 _current_schema.reset(token)
-        if pruned_total:
-            notifier = getattr(engine, "notify_sync_local_write", None)
-            if notifier is not None:
-                notifier()
         return pruned_total
 
     async def _run_invalidated_memory_cleanup(self, days: int, batch_size: int = 500) -> int:
@@ -415,10 +411,6 @@ class MaintenanceLoop:
                 logger.warning(f"Archived memory cleanup failed for schema {schema}: {e}")
             finally:
                 _current_schema.reset(token)
-        if pruned_total:
-            notifier = getattr(engine, "notify_sync_local_write", None)
-            if notifier is not None:
-                notifier()
         return pruned_total
 
     async def _purge_expired(self, table: str, ts_col: str, days: int) -> int:

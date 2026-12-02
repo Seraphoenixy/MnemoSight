@@ -29,7 +29,7 @@ from ..config import (
     managed_llama_idle_timeout,
     managed_llama_no_auto_download,
 )
-from .llama_install import download_file_async, ensure_llama_binaries_async, get_bin_dir, get_server_exe
+from .llama_install import download_file_async, ensure_llama_binaries_async, get_bin_dir, get_llama_root, get_server_exe
 
 logger = logging.getLogger(__name__)
 
@@ -57,6 +57,14 @@ def get_gguf_dir() -> Path:
         return Path(local_app_data) / "hindsight" / "models" / "llama.cpp"
     xdg_cache = os.getenv("XDG_CACHE_HOME") or str(Path.home() / ".cache")
     return Path(xdg_cache) / "hindsight" / "models" / "llama.cpp"
+
+
+_LOG_MAX_BYTES = 5 * 1024 * 1024
+
+
+def get_llama_log_path(mode: ServerMode) -> Path:
+    """Return the managed log file path for a ``llama-server`` mode."""
+    return get_llama_root() / "logs" / f"llama-server-{mode}.log"
 
 
 @dataclass(frozen=True)
@@ -116,7 +124,7 @@ _PRESET_LIST: tuple[GGUFPreset, ...] = (
         mode="embedding",
         filename="Qwen3-Embedding-0.6B-Q8_0.gguf",
         repo_id="Qwen/Qwen3-Embedding-0.6B-GGUF",
-        ctx=4096,
+        ctx=8192,
         dimensions=1024,
         aliases=("Qwen/Qwen3-Embedding-0.6B", "qwen3-embedding-0.6b", "Qwen3-Embedding-0.6B"),
     ),
@@ -125,7 +133,7 @@ _PRESET_LIST: tuple[GGUFPreset, ...] = (
         mode="embedding",
         filename="bge-m3-Q8_0.gguf",
         repo_id="gpustack/bge-m3-GGUF",
-        ctx=4096,
+        ctx=8192,
         dimensions=1024,
         aliases=("BAAI/bge-m3", "bge-m3-q8_0"),
     ),
@@ -134,7 +142,7 @@ _PRESET_LIST: tuple[GGUFPreset, ...] = (
         mode="embedding",
         filename="v5-small-retrieval-Q8_0.gguf",
         repo_id="jinaai/jina-embeddings-v5-text-small-retrieval-GGUF",
-        ctx=4096,
+        ctx=8192,
         dimensions=1024,
         extra_args=("--pooling", "last"),
         aliases=(
@@ -149,7 +157,7 @@ _PRESET_LIST: tuple[GGUFPreset, ...] = (
         mode="embedding",
         filename="Qwen3-Embedding-4B-Q8_0.gguf",
         repo_id="Qwen/Qwen3-Embedding-4B-GGUF",
-        ctx=4096,
+        ctx=8192,
         dimensions=2560,
         aliases=("Qwen/Qwen3-Embedding-4B", "qwen3-embedding-4b", "Qwen3-Embedding-4B"),
     ),
@@ -375,16 +383,22 @@ class ManagedLlamaServer:
         deadline = time.monotonic() + self.startup_timeout
         while time.monotonic() < deadline:
             if (rc := launch.process.poll()) is not None:
+                tail = self.tail_log()
+                if tail:
+                    logger.error("[llama-server] Premature exit log tail (%s):\n%s", self.mode, tail)
                 await asyncio.to_thread(self._stop_process, launch.process)
                 raise RuntimeError(f"llama-server exited prematurely with code {rc} (model={gguf_path.name})")
             if await self._healthy_async(launch.url):
-                logger.info("[llama-server] Ready on %s", launch.url)
+                logger.info("[llama-server] Ready on %s (log=%s)", launch.url, get_llama_log_path(self.mode))
                 with self._lock:
                     self._last_activity = time.monotonic()
                 self._schedule_idle_check()
                 return launch.url
             await asyncio.sleep(0.5)
 
+        tail = self.tail_log()
+        if tail:
+            logger.error("[llama-server] Startup timeout log tail (%s):\n%s", self.mode, tail)
         await asyncio.to_thread(self._stop_process, launch.process)
         raise TimeoutError(f"llama-server did not become healthy within {self.startup_timeout}s")
 
@@ -416,9 +430,9 @@ class ManagedLlamaServer:
                 "on",
             ]
             if self.mode == "embedding":
-                cmd.extend(["--embedding", "-b", str(ctx), "-ub", str(ctx)])
+                cmd.extend(["--embedding", "--parallel", "1", "--poll", "0", "-b", str(ctx), "-ub", str(ctx)])
             elif self.mode == "reranking":
-                cmd.extend(["--reranking", "-b", str(ctx), "-ub", str(ctx)])
+                cmd.extend(["--reranking", "--parallel", "1", "--poll", "0", "-b", str(ctx), "-ub", str(ctx)])
 
             if preset:
                 if preset.kv_quant:
@@ -441,17 +455,43 @@ class ManagedLlamaServer:
 
             flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
             cwd = str(get_bin_dir()) if get_bin_dir().is_dir() else str(server_exe.parent)
-            process = subprocess.Popen(
-                cmd,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.STDOUT,
-                cwd=cwd,
-                creationflags=flags,
-            )
+            log_path = get_llama_log_path(self.mode)
+            log_path.parent.mkdir(parents=True, exist_ok=True)
+            if log_path.is_file() and log_path.stat().st_size >= _LOG_MAX_BYTES:
+                rotated = log_path.with_suffix(".log.1")
+                rotated.unlink(missing_ok=True)
+                log_path.replace(rotated)
+            with open(log_path, "ab") as log_fh:
+                process = subprocess.Popen(
+                    cmd,
+                    stdout=log_fh,
+                    stderr=subprocess.STDOUT,
+                    cwd=cwd,
+                    creationflags=flags,
+                )
             with self._lock:
                 self._base_url = url
                 self._proc = process
             return _Launch(process, url)
+
+    def tail_log(self, max_lines: int = 40) -> str:
+        """Return the last ``max_lines`` lines from this server's log file."""
+        log_path = get_llama_log_path(self.mode)
+        if not log_path.is_file():
+            return ""
+        try:
+            with open(log_path, "rb") as fh:
+                fh.seek(0, os.SEEK_END)
+                size = fh.tell()
+                read_bytes = min(size, 32768)
+                if read_bytes <= 0:
+                    return ""
+                fh.seek(-read_bytes, os.SEEK_END)
+                text = fh.read().decode("utf-8", errors="replace")
+            lines = text.splitlines()
+            return "\n".join(lines[-max_lines:])
+        except OSError:
+            return ""
 
     def stop(self) -> None:
         self._stop_process()

@@ -106,8 +106,6 @@ def test_openrouter_provider_uses_configured_batch_size():
     assert embeddings.batch_size == 8
 
 
-
-
 def test_zero_batch_size_is_rejected():
     """Zero would cause `range(0, N, 0)` to crash at runtime — fail fast at config load."""
     from hindsight_api.config import HindsightConfig

@@ -4,7 +4,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { MARKER } from "../installer";
+import { MARKER, runtimeDir } from "../installer";
 import { traecodeDotDirName } from "./skill-dirs";
 import { binOnPath, nodeBinary } from "./util";
 
@@ -242,15 +242,53 @@ export function inspectHosts(
   });
 }
 
-function resolveInstallerPath(home = homedir()): string {
-  const here = dirname(fileURLToPath(import.meta.url));
-  const candidates = [
-    join(here, "..", "..", "coding-agents", "dist", "installer.js"),
-    join(home, ".hindsight", "coding-agents", "dist", "installer.js"),
-  ];
-  const hit = candidates.find((p) => existsSync(p));
-  if (!hit) throw new Error("未找到 installer.js，请先构建 coding-agents");
-  return hit;
+function readBuildId(root: string): string | null {
+  try {
+    const id = readFileSync(join(root, "dist", "build-id"), "utf8").trim();
+    return /^[a-f0-9]{64}$/.test(id) ? id : null;
+  } catch {
+    return null;
+  }
+}
+
+function readRuntime(root: string) {
+  const installer = join(root, "dist", "installer.js");
+  if (!existsSync(installer)) return;
+  try {
+    const { name, version } = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
+    if (name === "@mnemosight/coding-agents" && typeof version === "string" && version.trim()) {
+      return { installer, version: version as string, buildId: readBuildId(root) };
+    }
+  } catch {
+    return;
+  }
+}
+
+function injectionRuntimes(home: string, bundleDir: string) {
+  return {
+    installed: readRuntime(runtimeDir(home)),
+    target: readRuntime(join(bundleDir, "..", "..")),
+  };
+}
+
+const magpieBundleDir = dirname(fileURLToPath(import.meta.url));
+
+export function inspectInjectionVersions(home = homedir(), bundleDir = magpieBundleDir) {
+  const { installed, target } = injectionRuntimes(home, bundleDir);
+  return {
+    installed: installed?.version ?? null,
+    installedBuildId: installed?.buildId ?? null,
+    target: target?.version ?? null,
+    targetBuildId: target?.buildId ?? null,
+    matches:
+      installed && target
+        ? installed.version !== target.version
+          ? false
+          : installed.buildId && target.buildId
+            ? installed.buildId === target.buildId
+            : null
+        : null,
+  };
 }
 
 const INSTALLER_WARN_RE =
@@ -258,27 +296,55 @@ const INSTALLER_WARN_RE =
 
 export interface HostInstallResult {
   warnings: string[];
+  version?: string;
+}
+
+function requireBuildId(source: NonNullable<ReturnType<typeof readRuntime>>): void {
+  if (!source.buildId) throw new Error("安装包缺少有效的构建校验码");
+}
+
+function verifyDeployedRuntime(home: string, source: NonNullable<ReturnType<typeof readRuntime>>) {
+  const deployed = readRuntime(runtimeDir(home));
+  if (deployed?.version !== source.version || deployed.buildId !== source.buildId) {
+    throw new Error("注入校验失败，已部署版本或构建校验码与目标不一致");
+  }
+  return deployed.version;
+}
+
+function executeInstaller(installer: string, args: string[]) {
+  return execFileAsync(nodeBinary(), [installer, ...args], {
+    env: { ...process.env, NO_COLOR: "1" },
+    timeout: 60_000,
+    windowsHide: true,
+  });
+}
+
+export async function updateInjectionRuntime(home = homedir(), bundleDir = magpieBundleDir) {
+  const { target } = injectionRuntimes(home, bundleDir);
+  if (!target) throw new Error("未找到 Coding Agents 安装包");
+  requireBuildId(target);
+  await executeInstaller(target.installer, ["update"]);
+  return verifyDeployedRuntime(home, target);
 }
 
 export async function runHostInstaller(
   action: "install" | "uninstall",
   host: string,
-  home = homedir()
+  home = homedir(),
+  bundleDir = magpieBundleDir
 ): Promise<HostInstallResult> {
   if (!VALID_HOST_NAMES.has(host)) throw new Error(`未知宿主: ${host}`);
-  const installer = resolveInstallerPath(home);
-  const env: NodeJS.ProcessEnv = {
-    ...process.env,
-    NO_COLOR: "1",
-  };
-  const { stdout } = await execFileAsync(nodeBinary(), [installer, action, host], {
-    env,
-    timeout: 60_000,
-    windowsHide: true,
-  });
+  const { installed, target } = injectionRuntimes(home, bundleDir);
+  const source = action === "install" ? target : installed ?? target;
+  if (!source) throw new Error("未找到 Coding Agents 安装包");
+  if (action === "install") requireBuildId(source);
+  const { stdout } = await executeInstaller(source.installer, [action, host]);
   const warnings = stdout
     .split(/\r?\n/)
     .map((line) => line.replace(/^[│\s▲✓✖]+/, "").trim())
     .filter((line) => INSTALLER_WARN_RE.test(line));
+  if (action === "install") {
+    return { warnings, version: verifyDeployedRuntime(home, source) };
+  }
   return { warnings };
 }

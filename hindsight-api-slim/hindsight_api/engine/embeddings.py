@@ -565,11 +565,13 @@ class OpenAIEmbeddings(Embeddings):
         return "openai"
 
     def _loop_client(self) -> Any:
-        """This loop's AsyncOpenAI, carrying the currently configured ``api_key``."""
+        """This loop's AsyncOpenAI, carrying the currently configured ``api_key`` and ``base_url``."""
         assert self._clients is not None
         client = self._clients.get()
         if client.api_key != self.api_key:
             client.api_key = self.api_key
+        if self.base_url and str(client.base_url).rstrip("/") != self.base_url.rstrip("/"):
+            client.base_url = self.base_url
         return client
 
     @property
@@ -739,13 +741,47 @@ class LlamaCppEmbeddings(OpenAIEmbeddings):
         await super().initialize()
 
     async def encode(self, texts: list[str]) -> list[list[float]]:
-        async with self._server.use_async() as url:
-            new_base = f"{url}/v1"
-            if self.base_url != new_base:
-                self.base_url = new_base
-                if self._client is not None:
-                    self._client.base_url = new_base
-            return await super().encode(texts)
+        timed_out = False
+        try:
+            async with self._server.use_async() as url:
+                new_base = f"{url}/v1"
+                if self.base_url != new_base:
+                    self.base_url = new_base
+                return await super().encode(texts)
+        except Exception as exc:
+            if _is_timeout_exception(exc):
+                timed_out = True
+                tail = self._server.tail_log(40) if hasattr(self._server, "tail_log") else ""
+                total_chars = sum(len(t) for t in texts)
+                logger.error(
+                    "[llama-server] Embedding request timed out (texts=%d, total_chars=%d); "
+                    "restarting wedged llama-server. Log tail:\n%s",
+                    len(texts),
+                    total_chars,
+                    tail or "<empty>",
+                )
+            raise
+        finally:
+            if timed_out:
+                await asyncio.to_thread(self._server.stop)
+
+
+def _is_timeout_exception(exc: BaseException) -> bool:
+    """Return True if *exc* or its cause chain represents an HTTP/request timeout."""
+    seen: set[int] = set()
+    cur: BaseException | None = exc
+    while cur is not None and id(cur) not in seen:
+        seen.add(id(cur))
+        if isinstance(cur, TimeoutError) or type(cur).__name__ in {
+            "APITimeoutError",
+            "ReadTimeout",
+            "ConnectTimeout",
+            "PoolTimeout",
+            "TimeoutException",
+        }:
+            return True
+        cur = cur.__cause__ or cur.__context__
+    return False
 
 
 class CohereEmbeddings(Embeddings):

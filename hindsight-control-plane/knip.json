@@ -1,11 +1,6 @@
 {
   "$schema": "https://unpkg.com/knip@5/schema.json",
-  "entry": [
-    "src/app/**/{page,layout,route,loading,error,not-found,template,default,global-error,sitemap,robots,manifest,opengraph-image,icon}.{ts,tsx}",
-    "next.config.{js,mjs,ts}",
-    "tailwind.config.{js,ts}",
-    "postcss.config.{js,mjs}"
-  ],
+  "entry": ["index.html", "tests/**/*.test.{ts,tsx}", "scripts/*.ts"],
   "project": ["src/**/*.{ts,tsx}"],
   "ignoreDependencies": [
     "eslint",
@@ -15,5 +10,6 @@
     "react-is",
     "prettier",
     "tsx"
-  ]
+  ],
+  "next": false
 }

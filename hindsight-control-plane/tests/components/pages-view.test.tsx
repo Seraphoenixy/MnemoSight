@@ -183,8 +183,8 @@ describe("PagesView evidence images", () => {
     await waitFor(() => expect(screen.getByText("evidenceImages")).toBeTruthy());
     const srcs = [...document.querySelectorAll("img")].map((img) => img.getAttribute("src"));
     expect(srcs).toEqual([
-      "/api/banks/bank-a/attachments/b732780ade05",
-      "/api/banks/bank-a/attachments/c0ffee000001",
+      "/v1/default/banks/bank-a/attachments/b732780ade05",
+      "/v1/default/banks/bank-a/attachments/c0ffee000001",
     ]);
   });
 

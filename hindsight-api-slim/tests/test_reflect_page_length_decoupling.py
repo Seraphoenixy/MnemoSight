@@ -123,6 +123,8 @@ async def test_forced_synthesis_uncapped_by_default(monkeypatch):
         assert "approximately 64 tokens" in llm.call.await_args.kwargs["messages"][1]["content"]
     finally:
         clear_config_cache()
+
+
 @pytest.mark.asyncio
 async def test_forced_synthesis_uses_config_cap_when_set(monkeypatch):
     monkeypatch.setenv("HINDSIGHT_API_REFLECT_MAX_COMPLETION_TOKENS", "12345")

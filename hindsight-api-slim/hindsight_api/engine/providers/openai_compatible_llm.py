@@ -1087,6 +1087,7 @@ class OpenAICompatibleLLM(LLMInterface):
 
     def _apply_provider_extra_body_defaults(self, extra_body: dict[str, Any]) -> None:
         """Apply provider-specific extra_body defaults while preserving user overrides."""
+
     @staticmethod
     def _chunk_has_progress(chunk: Any) -> bool:
         """Return True when a stream chunk carries meaningful model progress (not an empty keep-alive)."""
@@ -1695,9 +1696,7 @@ class OpenAICompatibleLLM(LLMInterface):
     async def supports_batch_api(self) -> bool:
         """Check if this provider supports batch API operations."""
         # Only the native OpenAI endpoint is known to support this batch API.
-        return self.provider == "openai" and (
-            not self.base_url or urlparse(self.base_url).hostname == "api.openai.com"
-        )
+        return self.provider == "openai" and (not self.base_url or urlparse(self.base_url).hostname == "api.openai.com")
 
     async def submit_batch(self, requests: list[BatchRequest]) -> BatchSubmission:
         """Upload the requests as a JSONL file and create an OpenAI batch over it."""

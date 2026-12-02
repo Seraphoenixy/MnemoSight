@@ -49,6 +49,24 @@ class EnvRead:
     name: str
 
 
+LOCAL_ENV_READS: dict[str, dict[str, str]] = {
+    "api/http.py": {"HINDSIGHT_API_UI_DIST_DIR": "resolves static assets when assembling the ASGI app"},
+    "api/pake_auth.py": {
+        "HINDSIGHT_API_UI_PAKE_FILE": "locates the verifier before startup and enforces an explicit verifier path",
+        "HINDSIGHT_API_UI_PASSWORD": "bootstraps the verifier when no persisted verifier exists",
+        "HINDSIGHT_API_TRUSTED_PROXIES": "applies the live trust policy at the request boundary",
+        "HINDSIGHT_API_METRICS_AUTH_TOKEN": "applies the live metrics access policy at the request boundary",
+    },
+    "api/server_settings.py": {
+        "HINDSIGHT_API_ENV_FILE": "locates the persisted settings file",
+        "HINDSIGHT_API_LLM_PROVIDER": "discovers models using live environment, file, then config precedence",
+        "HINDSIGHT_API_LLM_MODEL": "discovers models using live environment, file, then config precedence",
+        "HINDSIGHT_API_LLM_BASE_URL": "discovers models using live environment, file, then config precedence",
+        "HINDSIGHT_API_LLM_API_KEY": "discovers models using live environment, file, then config precedence",
+    },
+}
+
+
 def _env_reads(tree: ast.AST, module_env_names: dict[str, str], config_env_names: dict[str, str]) -> list[EnvRead]:
     """Every ``os.environ``/``os.getenv`` read of a resolvable HINDSIGHT_API_* name."""
     found: list[EnvRead] = []
@@ -102,12 +120,17 @@ def _modules() -> list[Path]:
 
 def test_no_module_outside_config_reads_a_hindsight_env_var(config_env_names):
     offenders: list[str] = []
+    local_reads = {(path, name) for path, names in LOCAL_ENV_READS.items() for name in names}
+    used_local_reads: set[tuple[str, str]] = set()
     for path in _modules():
         rel = path.relative_to(PACKAGE_ROOT).as_posix()
         if rel in EXEMPT or rel.startswith("alembic/versions/"):
             continue
         tree = ast.parse(path.read_text(encoding="utf-8"))
         for read in _env_reads(tree, _env_constants(tree), config_env_names):
+            if (rel, read.name) in local_reads:
+                used_local_reads.add((rel, read.name))
+                continue
             offenders.append(f"{rel}:{read.lineno} reads {read.name}")
 
     assert not offenders, (
@@ -116,6 +139,7 @@ def test_no_module_outside_config_reads_a_hindsight_env_var(config_env_names):
         "Add a field to HindsightConfig and read it, or — if the value is genuinely needed "
         "before a config can exist — add the module to EXEMPT with the reason."
     )
+    assert local_reads == used_local_reads, f"Stale local environment reads: {sorted(local_reads - used_local_reads)}"
 
 
 def test_every_exemption_still_applies():

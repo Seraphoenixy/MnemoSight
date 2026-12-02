@@ -1,6 +1,6 @@
 # ADR-009: Local Multi-Device Memory Synchronization
 
-- **Status**: Accepted (Updated for Protocol v3 Object-Level Sync)
+- **状态**：已废止。提交 cbb3422 移除了跨设备对象同步。
 - **Context**. Local PostgreSQL replicas synchronize frequently. The relay supplies the authoritative version of synchronized objects. Local writes awaiting confirmation require retry and recovery handling.
 - **Decision**:
   1. **Transactional Change Log (`sync_object_state`, `sync_change_log`)**: Track mutations in the same PostgreSQL transaction as business writes, combining semantic aggregate logging (`mark_sync_tx_managed`) with fallback row triggers (`mark_sync_applying` suppresses remote-apply echoes). Query local pending state via `MAX(seq)` on `sync_change_log`.

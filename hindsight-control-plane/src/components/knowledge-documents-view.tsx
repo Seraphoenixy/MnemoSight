@@ -3,7 +3,7 @@
 // A knowledge bank's documents: filterable, paginated, live while documents ingest,
 // and a drop target for new files anywhere on the view.
 
-import Image from "next/image";
+import Image from "@/shims/next-image";
 import * as React from "react";
 import { useTranslations } from "next-intl";
 import {
@@ -29,7 +29,6 @@ import {
   formatBytes,
   isInFlight,
   KNOWLEDGE_UPLOAD_EVENT,
-  proxiedMediaUrl,
   type MediaType,
   type DocumentStatus,
   type KnowledgeDocument,
@@ -106,7 +105,7 @@ function DocumentCard({
 }) {
   const label = documentLabel(doc);
   const ready = doc.status === "ready" && doc.passage_count > 0;
-  const preview = proxiedMediaUrl(firstPassageUrl(doc));
+  const preview = firstPassageUrl(doc);
   let thumb: React.ReactNode = <KindIcon kind={doc.media_type} className="h-10 w-10 opacity-70" />;
   // Only PDF pages and images have a picture: Office and HTML files are split as text.
   const picture = doc.media_type === "image" || (doc.media_type === "document" && isPdf(doc));
@@ -546,7 +545,7 @@ export function KnowledgeDocumentsView({
                       <TableCell onClick={(e) => e.stopPropagation()}>
                         <div className="flex justify-end gap-0.5">
                           <a
-                            href={proxiedMediaUrl(doc.document_url)}
+                            href={doc.document_url}
                             download={doc.filename ?? undefined}
                             className="inline-flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
                             title={t("download")}

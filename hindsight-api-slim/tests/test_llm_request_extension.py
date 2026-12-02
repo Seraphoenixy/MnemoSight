@@ -503,7 +503,6 @@ _OVERRIDE_ANSWERED_BY = {
     "NoneLLM": "LLMInterface",
     "OpenAICompatibleLLM": "OpenAICompatibleLLM",
     "OpenAIResponsesLLM": "LLMInterface",
-    "UnavailableLLM": "LLMInterface",
 }
 
 

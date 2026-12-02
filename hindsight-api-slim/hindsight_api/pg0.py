@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, Any
 from urllib.parse import parse_qsl
 
 if TYPE_CHECKING:
-    from pg0 import Pg0
+    from pg0 import InstanceInfo, Pg0
 
 logger = logging.getLogger(__name__)
 

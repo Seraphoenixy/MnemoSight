@@ -210,14 +210,6 @@ def test_entity_intrabatch_merge_similarity_rejects_out_of_range(monkeypatch):
             HindsightConfig.from_env()
 
 
-
-
-
-
-
-
-
-
 def test_retain_structured_chunk_size_can_be_less_than_chunk_size():
     """Structured-chunk cap can be smaller than the retain chunk target."""
     from hindsight_api.config import HindsightConfig

@@ -34,14 +34,8 @@ export interface RetainedAttachment {
   url?: string;
 }
 
-/** Where the browser fetches an attachment.
- *
- * Always the control-plane proxy, never the `url` the API returned: that one
- * points at the dataplane, which the browser cannot authenticate against. The
- * proxy adds the credentials server-side.
- */
 export function attachmentUrl(bankId: string, attachment: RetainedAttachment): string {
-  return `/api/banks/${encodeURIComponent(bankId)}/attachments/${attachment.id}`;
+  return `/v1/default/banks/${encodeURIComponent(bankId)}/attachments/${encodeURIComponent(attachment.id)}`;
 }
 
 function Unavailable({ label }: { label: string }) {

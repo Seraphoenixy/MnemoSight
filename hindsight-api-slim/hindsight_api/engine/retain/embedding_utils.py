@@ -10,6 +10,7 @@ import weakref
 from typing import Literal, Protocol
 
 from ...config import ENV_EMBEDDINGS_MAX_INPUT_TOKENS, get_config
+from ...worker.stage import get_stage, set_stage
 from ..embeddings import SplitEmbeddings
 from ..llm_interface import ProviderRateLimitResetError
 from ..llm_trace import EMBEDDING_SCOPE_PREFIX, trace_model_call
@@ -208,6 +209,8 @@ async def generate_embeddings_batch(
     prefix_tokens = _prefix_tokens(embeddings_backend, input_type)
     current_texts = texts
     for attempt in range(_MAX_CONTEXT_OVERFLOW_RETRIES + 1):
+        prev_stage = get_stage()
+        set_stage(f"embedding.{getattr(embeddings_backend, 'provider_name', 'unknown')}")
         try:
             embeddings = await trace_model_call(
                 embeddings_backend,
@@ -246,6 +249,9 @@ async def generate_embeddings_batch(
             if _is_transient_chain(e):
                 _set_down(embeddings_backend, True)
             raise Exception(f"Failed to generate batch embeddings: {str(e)}") from e
+        finally:
+            if prev_stage is not None:
+                set_stage(prev_stage)
     _set_down(embeddings_backend, False)
 
     # Guarantee 1:1 alignment with input texts. A silent length mismatch here

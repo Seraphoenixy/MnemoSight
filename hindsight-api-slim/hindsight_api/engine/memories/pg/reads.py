@@ -968,10 +968,99 @@ async def live_memory_ids(
     return {str(row["id"]) for row in rows}
 
 
+async def find_observations_by_state_key(
+    *,
+    conn,
+    fq_table: Callable[[str], str],
+    bank_id: str,
+    state_key: str,
+    scope_tags: list[str] | None = None,
+    limit: int = 5,
+) -> list[StoredMemory]:
+    """Observations backed by live source facts carrying ``metadata->>'state_key'``."""
+    mu = fq_table("memory_units")
+    source_rows = await conn.fetch(
+        f"""
+        SELECT id
+        FROM {mu}
+        WHERE bank_id = $1
+          AND fact_type IN ('experience', 'world')
+          AND metadata->>'state_key' = $2
+        """,
+        bank_id,
+        state_key,
+    )
+    source_ids = [row["id"] for row in source_rows]
+    if not source_ids:
+        return []
+
+    params: list[Any] = [bank_id, source_ids]
+    where = [
+        "bank_id = $1",
+        "fact_type = 'observation'",
+        "source_memory_ids && $2::uuid[]",
+    ]
+    if scope_tags:
+        tags_clause = build_tags_where_clause_simple(scope_tags, len(params) + 1, match="all_strict")
+        cleaned_clause = tags_clause.strip().removeprefix("AND").strip()
+        if cleaned_clause:
+            where.append(cleaned_clause)
+            params.append(list(scope_tags))
+    params.append(limit)
+    rows = await conn.fetch(
+        f"""
+        SELECT {_MEMORY_COLUMNS}
+        FROM {mu}
+        WHERE {" AND ".join(where)}
+        ORDER BY updated_at DESC
+        LIMIT ${len(params)}
+        """,
+        *params,
+    )
+    return [_stored_from_row(row) for row in rows]
+
+
+async def find_superseded_state_facts(
+    *,
+    conn,
+    fq_table: Callable[[str], str],
+    bank_id: str,
+    state_key: str,
+    exclude_ids: list[str],
+    older_than: datetime | None,
+    scope_tags: list[str] | None = None,
+) -> list[str]:
+    """Ids of older live source facts sharing ``state_key`` within ``scope_tags``."""
+    mu = fq_table("memory_units")
+    params: list[Any] = [bank_id, state_key, _as_uuids(exclude_ids)]
+    where = [
+        "bank_id = $1",
+        "fact_type IN ('experience', 'world')",
+        "metadata->>'state_key' = $2",
+        "NOT (id = ANY($3::uuid[]))",
+    ]
+    if older_than is not None:
+        params.append(older_than)
+        where.append(f"COALESCE(mentioned_at, created_at) <= ${len(params)}")
+    if scope_tags:
+        tags_clause = build_tags_where_clause_simple(scope_tags, len(params) + 1, match="all_strict")
+        cleaned_clause = tags_clause.strip().removeprefix("AND").strip()
+        if cleaned_clause:
+            where.append(cleaned_clause)
+            params.append(list(scope_tags))
+    rows = await conn.fetch(
+        f"SELECT id FROM {mu} WHERE {' AND '.join(where)}",
+        *params,
+    )
+    return [str(row["id"]) for row in rows]
+
+
 __all__ = [
     "any_memory_updated_since",
     "any_memory_updated_since_batch",
     "count_memories",
+    "find_observations_by_state_key",
+    "find_superseded_state_facts",
     "find_unconsolidated",
     "get_memories",
     "latest_memory_write_at",

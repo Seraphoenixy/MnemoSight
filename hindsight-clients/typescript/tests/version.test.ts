@@ -1,3 +1,4 @@
+import type { MockInstance } from "vitest";
 import { HindsightClient } from "../src";
 import * as sdk from "../generated/sdk.gen";
 
@@ -6,10 +7,10 @@ function makeClient(): HindsightClient {
 }
 
 describe("getVersion", () => {
-  let spy: jest.SpyInstance;
+  let spy: MockInstance;
 
   beforeEach(() => {
-    spy = jest.spyOn(sdk, "getVersion").mockResolvedValue({
+    spy = vi.spyOn(sdk, "getVersion").mockResolvedValue({
       data: {
         api_version: "0.8.2",
         features: {

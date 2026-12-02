@@ -5,19 +5,28 @@ Pytest configuration and shared fixtures.
 import asyncio
 import inspect
 import os
-from pathlib import Path
+from collections.abc import Iterator
+from contextlib import contextmanager
+from uuid import uuid4
 
-import filelock
 import pytest
 import pytest_asyncio
-from dotenv import load_dotenv
+
+# Set the test baseline before any application imports can cache configuration.
+_REAL_MODELS = os.getenv("HINDSIGHT_TEST_REAL_MODELS") == "1"
+for _name in tuple(os.environ):
+    if _name.startswith("HINDSIGHT_API_") and not _REAL_MODELS:
+        del os.environ[_name]
+os.environ.pop("HINDSIGHT_API_DATABASE_URL", None)
+# CLI entry-point tests can explicitly point this at their own fixture files.
+os.environ["HINDSIGHT_API_ENV_FILE"] = os.devnull
+os.environ.setdefault("HINDSIGHT_API_LLM_PROVIDER", "mock")
 
 from hindsight_api import LLMConfig, MemoryEngine, RequestContext
 from hindsight_api.engine.cross_encoder import create_cross_encoder_from_env
 from hindsight_api.engine.embeddings import create_embeddings_from_env
 from hindsight_api.engine.query_analyzer import DateparserQueryAnalyzer, Text2DateQueryAnalyzer
 from hindsight_api.engine.task_backend import SyncTaskBackend
-from hindsight_api.pg0 import EmbeddedPostgres
 from hindsight_api.tracing import unregister_span_recorder
 
 
@@ -61,7 +70,10 @@ async def _close_aiohttp_sessions():
 
 def pytest_collection_modifyitems(config, items):
     # Only async tests: an async autouse fixture would give every sync test a loop too.
+    live_model_markers = ("hs_llm_core", "hs_llm_mat", "integration")
     for item in items:
+        if not _REAL_MODELS and any(item.get_closest_marker(marker) for marker in live_model_markers):
+            item.add_marker(pytest.mark.skip(reason="requires HINDSIGHT_TEST_REAL_MODELS=1"))
         if inspect.iscoroutinefunction(getattr(item, "obj", None)):
             item.fixturenames.append("_close_aiohttp_sessions")
 
@@ -147,10 +159,6 @@ def _restore_global_metrics_collector():
     metrics_module.reset_metrics_collector(before)
 
 
-# Default pg0 instance configuration for tests
-DEFAULT_PG0_INSTANCE_NAME = "hindsight-test"
-DEFAULT_PG0_PORT = int(os.environ.get("HINDSIGHT_TEST_PG_PORT", "5556"))
-
 # Keep the background MaintenanceLoop from auto-starting during tests. In
 # production it sweeps retention and re-schedules consolidation, but its timers
 # would race shared-pg0 test data (e.g. delete llm_requests/audit_log rows a test
@@ -184,232 +192,46 @@ os.environ.setdefault("HINDSIGHT_API_ENABLE_KB", "true")
 os.environ.setdefault("HINDSIGHT_API_WORKER_ENABLED", "false")
 
 
-# Load environment variables from .env at the start of test session
-def pytest_configure(config):
-    """Load environment variables before running tests."""
-    # Look for .env in the workspace root (two levels up from tests dir)
-    env_file = Path(__file__).parent.parent.parent / ".env"
-    if env_file.exists():
-        # override=True keeps the workspace .env authoritative for the test
-        # session, matching the precedence hindsight_api used to apply at import
-        # time (removed in #2961 so library imports are side-effect-free).
-        load_dotenv(env_file, override=True)
-        # Importing this conftest already built the config, before .env was read.
-        # Session fixtures (``llm_config``) set up before the per-test cache reset,
-        # so without this they saw the pre-.env defaults.
-        from hindsight_api.config import clear_config_cache
-
-        clear_config_cache()
-    else:
-        print(f"Warning: {env_file} not found, tests may fail without proper configuration")
-
-
-@pytest.fixture(scope="session")
-def db_url():
-    """
-    Provide a PostgreSQL connection URL for tests.
-
-    If HINDSIGHT_API_DATABASE_URL is set, use it directly.
-    Otherwise, return None to indicate pg0 should be used (managed by pg0_instance fixture).
-    """
-    return os.getenv("HINDSIGHT_API_DATABASE_URL")
-
-
-@pytest.fixture(scope="session")
-def pg0_db_url(db_url, tmp_path_factory, worker_id):
-    """
-    Session-scoped fixture that ensures pg0 is running, migrations are applied,
-    and returns the database URL.
-
-    If HINDSIGHT_API_DATABASE_URL is a plain postgresql:// URL, uses it directly.
-    If HINDSIGHT_API_DATABASE_URL is a pg0:// URL, resolves it to a real URL first.
-    Otherwise, starts pg0 once for the entire test session.
-
-    Uses filelock to ensure only one pytest-xdist worker starts pg0.
-    Migrations use PostgreSQL advisory locks internally, so they're safe to call
-    from multiple workers - only one will actually run migrations.
-
-    Note: We don't stop pg0 at the end because pytest-xdist runs workers in separate
-    processes that share the same pg0 instance. pg0 will persist for the next test run.
-    """
-    from hindsight_api.pg0 import parse_pg0_url as _parse_pg0_url
-
-    # Determine pg0 instance name/port from db_url (if it's a pg0:// URL) or use defaults
-    if db_url and not _parse_pg0_url(db_url).is_pg0:
-        # Plain postgresql:// URL - use it directly but still run migrations
-        from hindsight_api.migrations import run_migrations
-
-        run_migrations(db_url)
-        return db_url
-
-    if db_url:
-        _parsed = _parse_pg0_url(db_url)
-        pg0_instance_name = _parsed.instance_name or DEFAULT_PG0_INSTANCE_NAME
-        pg0_instance_port = _parsed.port or DEFAULT_PG0_PORT
-    else:
-        pg0_instance_name = DEFAULT_PG0_INSTANCE_NAME
-        pg0_instance_port = DEFAULT_PG0_PORT
-
-    # Get shared temp dir for coordination between xdist workers
-    if worker_id == "master":
-        # Running without xdist (-n 0 or no -n flag)
-        root_tmp_dir = tmp_path_factory.getbasetemp()
-    else:
-        # Running with xdist - use parent dir shared by all workers
-        root_tmp_dir = tmp_path_factory.getbasetemp().parent
-
-    # Use a lock file to ensure only one worker starts pg0
-    lock_file = root_tmp_dir / f"pg0_setup_{pg0_instance_name}.lock"
-    url_file = root_tmp_dir / f"pg0_url_{pg0_instance_name}.txt"
-
-    with filelock.FileLock(str(lock_file)):
-        if url_file.exists():
-            # Another worker already started pg0
-            url = url_file.read_text().strip()
-        else:
-            # First worker - start pg0
-            # Bump max_connections so 8 xdist workers * pool_max_size=15 fits well
-            # under the cap (postgres default is 100, which is easy to exhaust now
-            # that consolidation_llm_parallelism=4 increases peak conns per op).
-            # `log_lock_waits` is what makes a red CI run readable. Eight workers share
-            # this one server, so a single statement holding AccessExclusiveLock (a
-            # TRUNCATE, a non-concurrent index drop) stalls every other worker until
-            # pytest-timeout kills them all at once — seven unrelated tests failing with
-            # `Timeout (>300.0s)` in the same second, which looks like seven bugs and is
-            # one lock. With this on, the server names the blocker and the blocked
-            # statement, and `deadlock detected`'s "See server log for query details"
-            # finally has a log to see (CI uploads it on failure; see test.yml).
-            pg0 = EmbeddedPostgres(
-                name=pg0_instance_name,
-                port=pg0_instance_port,
-                config={
-                    "max_connections": "300",
-                    "log_lock_waits": "on",
-                    # Report a wait well before pytest-timeout's 300s, so the log shows
-                    # the stall building rather than only the corpses.
-                    "deadlock_timeout": "1s",
-                },
-            )
-
-            # Run ensure_running in a new event loop
-            loop = asyncio.new_event_loop()
-            try:
-                url = loop.run_until_complete(pg0.ensure_running())
-            finally:
-                loop.close()
-
-            # Save URL for other workers
-            url_file.write_text(url)
-
-    # Run migrations - uses PostgreSQL advisory lock internally,
-    # so safe to call from multiple workers (only one will actually run migrations)
-    from hindsight_api.migrations import run_migrations
-
-    run_migrations(url)
-
-    # Clean up stale test data from previous sessions. Per-bank vector indexes
-    # accumulate across runs (each test bank creates 3 HNSW indexes) and
-    # eventually exhaust pg0's shared memory / max_locks_per_transaction.
-    # Only one xdist worker needs to do this.
-    cleanup_lock = root_tmp_dir / f"pg0_cleanup_{pg0_instance_name}.lock"
-    cleanup_done = root_tmp_dir / f"pg0_cleanup_{pg0_instance_name}.done"
-    with filelock.FileLock(str(cleanup_lock)):
-        if not cleanup_done.exists():
-            _cleanup_stale_test_data(url)
-            cleanup_done.write_text("done")
-
-    return url
-
-
-@pytest.fixture(scope="module")
-def fresh_db_url(pg0_db_url):
-    """An empty database of the module's own, on the shared test server.
-
-    For tests that walk migration history (upgrade, downgrade, seed in between):
-    they need a schema nobody else touches, but not a server of their own.
-    Starting a server per module raced xdist workers onto the same port (#5956).
-    """
-    import uuid
-
+@contextmanager
+def _temporary_postgres_database(server_url: str) -> Iterator[str]:
+    """Give each test worker or migration suite a disposable database."""
     from sqlalchemy import create_engine, make_url, text
 
-    name = f"hs_test_{uuid.uuid4().hex[:12]}"
-    admin = create_engine(pg0_db_url, isolation_level="AUTOCOMMIT")
+    name = f"hs_test_{uuid4().hex}"
+    admin = create_engine(server_url, isolation_level="AUTOCOMMIT")
     try:
         with admin.connect() as conn:
             conn.execute(text(f'CREATE DATABASE "{name}"'))
-        yield make_url(pg0_db_url).set(database=name).render_as_string(hide_password=False)
-        with admin.connect() as conn:
-            conn.execute(text(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)'))
+        try:
+            yield make_url(server_url).set(database=name).render_as_string(hide_password=False)
+        finally:
+            with admin.connect() as conn:
+                conn.execute(text(f'DROP DATABASE "{name}" WITH (FORCE)'))
     finally:
         admin.dispose()
 
 
-def _cleanup_stale_test_data(db_url: str) -> None:
-    """Drop all per-bank vector indexes and test data from previous sessions.
+@pytest.fixture(scope="session")
+def pg0_db_url() -> Iterator[str]:
+    """Apply migrations inside a disposable PostgreSQL database for this worker."""
+    from hindsight_api.migrations import run_migrations
 
-    pg0 persists between test runs, so per-bank HNSW indexes accumulate
-    (3 per bank × thousands of test banks = tens of thousands of indexes).
-    This eventually causes 'out of shared memory' errors because PostgreSQL
-    tracks all indexes in shared lock tables.
+    server_url = os.getenv("HINDSIGHT_TEST_POSTGRES_URL")
+    if not server_url:
+        pytest.skip("requires a disposable PostgreSQL service (HINDSIGHT_TEST_POSTGRES_URL)")
+    if not server_url.startswith("postgresql://"):
+        pytest.fail("HINDSIGHT_TEST_POSTGRES_URL must be a postgresql:// URL")
 
-    Every statement here is best-effort — it only removes residue from EARLIER
-    runs, so skipping any of it costs nothing this run. What it must never do is
-    wait: ``DROP INDEX`` and ``TRUNCATE`` take AccessExclusiveLock on tables the
-    other seven xdist workers are using, and a lock request that queues puts every
-    later reader behind it, up to pytest-timeout's 300s. ``lock_timeout`` makes
-    such a request fail in 2s instead, and the per-statement ``except``es below turn
-    that into a skip. Without it one unlucky overlap fails a dozen unrelated tests
-    at once.
-    """
-    import asyncpg
+    with _temporary_postgres_database(server_url) as url:
+        run_migrations(url)
+        yield url
 
-    async def _do_cleanup():
-        conn = await asyncpg.connect(db_url)
-        try:
-            await conn.execute("SET lock_timeout = '2s'")
-            idx_rows = await conn.fetch(
-                "SELECT indexname FROM pg_indexes WHERE schemaname = 'public' AND indexname LIKE 'idx_mu_emb_%'"
-            )
-            for row in idx_rows:
-                try:
-                    await conn.execute(f'DROP INDEX IF EXISTS public."{row["indexname"]}"')
-                except Exception:
-                    # Same bargain as the truncates below: a drop that cannot get the
-                    # lock within `lock_timeout` is residue left for the next run, not a
-                    # reason to fail this one. Unguarded it would raise out of a
-                    # session-scoped fixture and error every test on this worker.
-                    pass
 
-            # Truncate test data in dependency order
-            for table in [
-                "entity_cooccurrences",
-                "unit_entities",
-                "memory_links",
-                "entities",
-                "memory_units",
-                "chunks",
-                "documents",
-                "mental_models",
-                "directives",
-                "async_operations",
-                "audit_log",
-                "webhooks",
-                "file_storage",
-                "banks",
-            ]:
-                try:
-                    await conn.execute(f"TRUNCATE {table} CASCADE")
-                except Exception:
-                    pass  # Table may not exist yet
-        finally:
-            await conn.close()
-
-    loop = asyncio.new_event_loop()
-    try:
-        loop.run_until_complete(_do_cleanup())
-    finally:
-        loop.close()
+@pytest.fixture(scope="module")
+def fresh_db_url(pg0_db_url: str) -> Iterator[str]:
+    """Give migration tests an empty database on the same test server."""
+    with _temporary_postgres_database(pg0_db_url) as url:
+        yield url
 
 
 @pytest.fixture(scope="session")
@@ -587,11 +409,12 @@ def llm_config():
     Provide LLM configuration for tests.
     This can be used by tests that need to call LLM directly without memory system.
     """
+    _require_real_models()
     return LLMConfig.from_env()
 
 
 def _require_real_models() -> None:
-    if os.getenv("HINDSIGHT_TEST_REAL_MODELS") != "1":
+    if not _REAL_MODELS:
         pytest.skip("requires configured inference providers; set HINDSIGHT_TEST_REAL_MODELS=1")
 
 

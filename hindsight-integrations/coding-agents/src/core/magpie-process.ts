@@ -15,7 +15,9 @@ import { isServerHealthy } from "./daemon";
 import { openManagementPage } from "./management-browser";
 import {
   inspectHosts,
+  inspectInjectionVersions,
   runHostInstaller,
+  updateInjectionRuntime,
   VALID_HOST_NAMES,
   type HostInjectionState,
 } from "./magpie-hosts";
@@ -27,6 +29,7 @@ export type ProcessAction =
   | "set-api-url"
   | "injection-enable"
   | "injection-disable"
+  | "injection-update"
   | "host-enable"
   | "host-disable"
   | "host-install"
@@ -58,6 +61,7 @@ interface Operation extends ProcessRequest {
 export interface InjectionState {
   enabled: boolean;
   configPath: string;
+  versions: ReturnType<typeof inspectInjectionVersions>;
   hosts: HostInjectionState[];
 }
 
@@ -80,6 +84,7 @@ const VALID_ACTIONS = new Set<ProcessAction>([
   "set-api-url",
   "injection-enable",
   "injection-disable",
+  "injection-update",
   "host-enable",
   "host-disable",
   "host-install",
@@ -205,6 +210,7 @@ function readInjectionState(): InjectionState {
   return {
     enabled,
     configPath,
+    versions: inspectInjectionVersions(),
     hosts: inspectHosts(raw, enabled),
   };
 }
@@ -467,6 +473,9 @@ export async function executeProcessRequest(
       writeInjectionEnabled(enabled);
       if (enabled) clearRetainBlocked();
       operation.message = enabled ? "已开启宿主注入" : "已暂停宿主注入";
+    } else if (request.action === "injection-update") {
+      const version = await updateInjectionRuntime();
+      operation.message = `共享注入运行时已更新至 ${version}，校验码一致`;
     } else if (request.action === "host-enable" || request.action === "host-disable") {
       const enabled = request.action === "host-enable";
       writeHostEnabled(request.host!, enabled);
@@ -475,7 +484,10 @@ export async function executeProcessRequest(
     } else if (request.action === "host-install" || request.action === "host-uninstall") {
       const mode = request.action === "host-install" ? "install" : "uninstall";
       const result = await runHostInstaller(mode, request.host!);
-      const base = `${request.host}: ${mode === "install" ? "已完成安装" : "已完成卸载"}`;
+      const base =
+        mode === "install"
+          ? `${request.host} 已部署注入版本 ${result.version}`
+          : `${request.host} 已卸载`;
       operation.message = result?.warnings?.length
         ? `${base}（注意：${result.warnings.join("；")}）`
         : base;

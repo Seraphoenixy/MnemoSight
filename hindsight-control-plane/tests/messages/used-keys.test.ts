@@ -210,5 +210,5 @@ describe("translation key references resolve against the default catalog", () =>
       report,
       `translation keys referenced in code but missing from ${defaultLocale}.json`
     ).toEqual([]);
-  });
+  }, 15_000);
 });

@@ -16,6 +16,7 @@ import pytest
 from hindsight_api import RequestContext
 from hindsight_api.engine.memory_engine import MemoryEngine
 from hindsight_api.engine.retain import embedding_processing
+from tests.refresh_support import cross_encoder, embeddings  # noqa: F401 -- deterministic module fixtures
 
 # This module seeds every case with `_insert_memory`, an INSERT into `memory_units` (plus `memory_links` / `unit_entities`). A MEMORIES extension owns those rows in its own store and leaves the Postgres
 # table empty, so the seed lands nowhere the code under test can see it: the failing cases find
@@ -45,7 +46,7 @@ async def _insert_memory(
     fact_type: str = "experience",
     metadata: dict | None = None,
 ) -> uuid.UUID:
-    """Insert a live memory unit with a real embedding, bypassing the LLM pipeline."""
+    """Insert a live memory unit with a fixture embedding, bypassing the LLM pipeline."""
     mem_id = uuid.uuid4()
     emb = await embedding_processing.generate_embeddings_batch(memory.embeddings, [text])
     await conn.execute(

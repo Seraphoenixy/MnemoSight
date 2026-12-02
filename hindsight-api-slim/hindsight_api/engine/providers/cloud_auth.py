@@ -97,6 +97,7 @@ def _print_now(line: str) -> None:
     # piped or redirected stdout would otherwise hold the URL in its buffer.
     print(line, flush=True)
 
+
 def _write_private(path: Path, text: str) -> None:
     """Atomically replace ``path`` with ``text``, mode ``0600``."""
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -113,6 +114,7 @@ def _write_private(path: Path, text: str) -> None:
         with contextlib.suppress(OSError):
             os.unlink(tmp_path)
         raise
+
 
 def _state_matches(received: str, expected: str) -> bool:
     # Bytes, because compare_digest raises TypeError on non-ASCII str input.

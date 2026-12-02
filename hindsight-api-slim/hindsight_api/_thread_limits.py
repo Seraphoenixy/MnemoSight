@@ -1,8 +1,7 @@
 """Process-level caps for native ML thread pools.
 
 OpenBLAS, OpenMP, and MKL each spawn a worker pool sized to the host CPU count
-the first time they are loaded (numpy pulls in OpenBLAS eagerly; torch and
-onnxruntime load their pools lazily on first inference). Hindsight already
+the first time they are loaded (numpy pulls in OpenBLAS eagerly; torch loads its pool lazily on first inference). Hindsight already
 parallelizes at the request level via thread-pool executors (embeddings on the
 default executor, the reranker on its own pool), so these native intra-op pools
 oversubscribe the CPU: on a many-core host the process accumulates 100+ native
@@ -18,13 +17,8 @@ The quota is read from the process's own cgroup and its parents, not only the
 mount root: a systemd unit's ``CPUQuota=`` lives at ``/system.slice/<unit>``, and
 reading only the root missed it and sized every pool to the host (#5725).
 
-ONNX Runtime's CPU pool does not read ``OMP_NUM_THREADS`` — it sizes itself to the
-host's physical cores — so every ``ort.SessionOptions`` must go through
-:func:`bound_onnx_session` to get the same cap.
-
 Every cap is applied with ``setdefault`` so an operator who has deliberately
-tuned one of these variables keeps their value. This must run *before* numpy,
-torch, or onnxruntime are imported — those libraries read the variables only at
+tuned one of these variables keeps their value. This must run *before* numpy or torch are imported — those libraries read the variables only at
 load time — which is why it is invoked at the very top of
 ``hindsight_api/__init__.py``, ahead of the package's other imports.
 """
@@ -32,14 +26,10 @@ load time — which is why it is invoked at the very top of
 from __future__ import annotations
 
 import os
-from typing import TYPE_CHECKING
-
-if TYPE_CHECKING:
-    from onnxruntime import SessionOptions
 
 # Native threading env vars, each read by the respective library at load time.
 _NATIVE_THREAD_VARS = (
-    "OMP_NUM_THREADS",  # OpenMP — torch, some BLAS builds (not ONNX Runtime: see bound_onnx_session)
+    "OMP_NUM_THREADS",  # OpenMP — torch, some BLAS builds
     "OPENBLAS_NUM_THREADS",  # OpenBLAS — numpy's default BLAS
     "MKL_NUM_THREADS",  # Intel MKL — numpy/torch when MKL-backed
     "NUMEXPR_NUM_THREADS",  # numexpr expression engine
@@ -165,34 +155,18 @@ def apply_default_thread_limits() -> None:
         os.environ.setdefault(var, value)
 
 
-def onnx_intra_op_threads() -> int:
-    """Intra-op threads for an ONNX Runtime session.
-
-    ONNX Runtime's CPU pool ignores ``OMP_NUM_THREADS`` and sizes itself to the
-    host's physical cores, so the cap must be passed on each session. Use the same
-    value the other native pools got (an operator-set ``OMP_NUM_THREADS`` wins).
-    """
+def _effective_openmp_threads() -> int:
+    """Report the effective OpenMP setting, including operator overrides."""
     try:
         return max(1, int(os.environ["OMP_NUM_THREADS"]))
     except (KeyError, ValueError):
         return default_native_thread_count()
 
 
-def bound_onnx_session(options: "SessionOptions", threads: int = 0) -> None:
-    """Size an ``ort.SessionOptions`` to the CPU budget; ``threads`` > 0 overrides.
-
-    Idle workers otherwise busy-wait between ops, which under a CFS quota burns the
-    budget the real work needs (every scheduler period throttled).
-    """
-    options.intra_op_num_threads = threads or onnx_intra_op_threads()
-    options.inter_op_num_threads = 1
-    options.add_session_config_entry("session.intra_op.allow_spinning", "0")
-
-
 def native_thread_summary() -> str:
     """One line for the startup log, so a throttled service is diagnosable without ``cpu.stat``."""
     quota = _cgroup_cpu_quota()
     return (
-        f"Native threads: {onnx_intra_op_threads()} per pool (available CPUs={_available_cpu_count()}, "
+        f"Native threads: {_effective_openmp_threads()} per pool (available CPUs={_available_cpu_count()}, "
         f"cgroup CPU quota={quota if quota is not None else 'none found'})"
     )

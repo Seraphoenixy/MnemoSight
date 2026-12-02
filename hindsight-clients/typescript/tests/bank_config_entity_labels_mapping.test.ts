@@ -13,13 +13,14 @@
  * this file in tests/test_bank_config_update_payload.py; the two must stay in step.
  */
 
+import type { MockedFunction } from "vitest";
 import { HindsightClient } from "../src";
 import * as sdk from "../generated/sdk.gen";
 import type { LabelGroupInput } from "../generated/types.gen";
 
-jest.mock("../generated/sdk.gen");
+vi.mock("../generated/sdk.gen");
 
-const mockedUpdateConfig = sdk.updateBankConfig as jest.MockedFunction<typeof sdk.updateBankConfig>;
+const mockedUpdateConfig = sdk.updateBankConfig as MockedFunction<typeof sdk.updateBankConfig>;
 
 describe("entity labels mapping", () => {
   let client: HindsightClient;

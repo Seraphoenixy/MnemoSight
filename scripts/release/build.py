@@ -1,22 +1,19 @@
-"""Build the coding-agent/Magpie client package, embedded UI, and Python sdist."""
+"""Build the unpacked coding-agent/Magpie client and the embeddable server tree."""
 
 from __future__ import annotations
 
 import argparse
-import io
+import json
 import os
 import shutil
 import subprocess
-import sys
-import tarfile
-import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 CP_DIR = ROOT / "hindsight-control-plane"
 API_DIR = ROOT / "hindsight-api-slim"
 CODING_AGENTS_DIR = ROOT / "hindsight-integrations" / "coding-agents"
-MAGPIE_DIR = ROOT / "hindsight-integrations" / "magpie"
+MAGPIE_DIR = CODING_AGENTS_DIR / "magpie"
 PKG_UI_DIR = API_DIR / "hindsight_api" / "ui"
 RELEASE_DIR = ROOT / "dist"
 
@@ -24,65 +21,116 @@ PACKAGE_NAME = "mnemosight_api"
 PACKAGE_DIST_NAME = "mnemosight-api"
 PACKAGE_VERSION = "1.2.3"
 
+CLIENT_FILES = (
+    "dist",
+    "hooks",
+    "skill",
+    "index.js",
+    "package.json",
+    "plugin.json",
+    "cordis.patch.yml",
+    "README.md",
+)
 
-def _bundle_client_archive(source_archive: Path, magpie_dir: Path, target_archive: Path) -> None:
-    """Add the Magpie plugin to the coding-agent npm archive."""
-    if target_archive.exists():
-        target_archive.unlink()
+SERVER_FILES = ("README.md", "pyproject.toml", "setup.py", "MANIFEST.in")
 
-    with tarfile.open(source_archive, "r:gz") as source, tarfile.open(target_archive, "w:gz") as target:
-        for member in source:
-            contents = source.extractfile(member) if member.isfile() else None
-            target.addfile(member, contents)
-
-        for item in sorted(magpie_dir.rglob("*")):
-            if item.is_file():
-                archive_path = f"package/magpie/{item.relative_to(magpie_dir).as_posix()}"
-                target.add(item, arcname=archive_path, recursive=False)
+EXCLUDED_SUFFIXES = {".pyc", ".pyo", ".pyd", ".so"}
 
 
-def _build_sdist_stdlib(outdir: Path) -> Path:
-    """Create a PEP-compliant .tar.gz sdist using stdlib tarfile (no setuptools needed)."""
-    archive_name = f"{PACKAGE_NAME}-{PACKAGE_VERSION}"
-    archive_path = outdir / f"{archive_name}.tar.gz"
-    excluded_suffixes = {".pyc", ".pyo", ".pyd", ".so"}
+def _copy_client(outdir: Path) -> Path:
+    """Stage the client as a directory; callers upload it without packing."""
+    manifest = json.loads((CODING_AGENTS_DIR / "package.json").read_text(encoding="utf-8"))
+    destination = outdir / f"mnemosight-coding-agents-{manifest['version']}"
+    if destination.exists():
+        shutil.rmtree(destination)
+    destination.mkdir(parents=True)
 
-    with tarfile.open(archive_path, "w:gz") as tf:
-        for fname in ("README.md", "pyproject.toml", "setup.py", "MANIFEST.in"):
-            fpath = API_DIR / fname
-            if fpath.is_file():
-                tf.add(fpath, arcname=f"{archive_name}/{fname}")
+    missing = [name for name in CLIENT_FILES if not (CODING_AGENTS_DIR / name).exists()]
+    if missing:
+        raise FileNotFoundError(f"Coding Agents build is missing: {', '.join(missing)}")
+    for name in CLIENT_FILES:
+        source = CODING_AGENTS_DIR / name
+        if source.is_dir():
+            shutil.copytree(source, destination / name)
+        else:
+            shutil.copy2(source, destination / name)
 
-        pkg_info = f"Metadata-Version: 2.1\nName: {PACKAGE_DIST_NAME}\nVersion: {PACKAGE_VERSION}\n".encode("utf-8")
-        info = tarfile.TarInfo(f"{archive_name}/PKG-INFO")
-        info.size = len(pkg_info)
-        tf.addfile(info, io.BytesIO(pkg_info))
+    if not MAGPIE_DIR.is_dir():
+        raise FileNotFoundError(f"Magpie build is missing: {MAGPIE_DIR}")
+    shutil.copytree(
+        MAGPIE_DIR,
+        destination / "magpie",
+        ignore=shutil.ignore_patterns(".runtime"),
+    )
 
-        pkg_root = API_DIR / "hindsight_api"
-        for item in sorted(pkg_root.rglob("*")):
-            if "__pycache__" in item.parts or item.suffix in excluded_suffixes:
-                continue
-            if item.is_file():
-                rel = item.relative_to(API_DIR).as_posix()
-                tf.add(item, arcname=f"{archive_name}/{rel}")
+    required = (
+        destination / "dist" / "build-id",
+        destination / "dist" / "installer.js",
+        destination / "magpie" / "dist" / "index.js",
+        destination / "magpie" / "page" / "index.html",
+    )
+    absent = [str(path) for path in required if not path.is_file()]
+    if absent:
+        raise FileNotFoundError(f"Client staging is incomplete: {', '.join(absent)}")
+    print(f"Built unpacked client -> {destination}")
+    return destination
 
-    return archive_path
+
+def _copy_server(outdir: Path) -> Path:
+    """Stage the installable server tree; callers upload it without packing."""
+    destination = outdir / f"{PACKAGE_NAME}-{PACKAGE_VERSION}"
+    if destination.exists():
+        shutil.rmtree(destination)
+    destination.mkdir(parents=True)
+
+    for name in SERVER_FILES:
+        source = API_DIR / name
+        if source.is_file():
+            shutil.copy2(source, destination / name)
+
+    (destination / "PKG-INFO").write_text(
+        f"Metadata-Version: 2.1\nName: {PACKAGE_DIST_NAME}\nVersion: {PACKAGE_VERSION}\n",
+        encoding="utf-8",
+    )
+
+    source_package = API_DIR / "hindsight_api"
+    for item in sorted(source_package.rglob("*")):
+        if "__pycache__" in item.parts or item.suffix in EXCLUDED_SUFFIXES:
+            continue
+        relative = item.relative_to(API_DIR)
+        target = destination / relative
+        if item.is_dir():
+            target.mkdir(parents=True, exist_ok=True)
+        elif item.is_file():
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(item, target)
+
+    required = (
+        destination / "hindsight_api" / "ui" / "index.html",
+        destination / "hindsight_api" / "engine" / "dream" / "_pairwise_c.pyx",
+    )
+    absent = [str(path) for path in required if not path.is_file()]
+    if absent:
+        raise FileNotFoundError(f"Server staging is incomplete: {', '.join(absent)}")
+    print(f"Built unpacked server -> {destination}")
+    return destination
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="Build the combined coding-agent/Magpie package, embedded UI, and Python sdist"
+        description="Build the unpacked coding-agent/Magpie client and the embeddable server tree"
     )
     parser.add_argument("--skip-sdk", action="store_true", help="Skip the TypeScript SDK prerequisite build")
-    parser.add_argument("--skip-client", action="store_true", help="Skip the combined coding-agent/Magpie package")
+    parser.add_argument("--skip-client", action="store_true", help="Skip the coding-agent/Magpie client")
+    parser.add_argument("--skip-server", action="store_true", help="Skip the embeddable server tree")
     parser.add_argument("--skip-ui", action="store_true", help="Skip Vite UI build")
-    parser.add_argument("--outdir", default=str(RELEASE_DIR), help="Output directory for release artifacts")
+    parser.add_argument("--outdir", default=str(RELEASE_DIR), help="Directory for the unpacked artifacts")
     args = parser.parse_args()
     outdir = Path(args.outdir)
     outdir.mkdir(parents=True, exist_ok=True)
 
     npm_bin = shutil.which("npm.cmd" if os.name == "nt" else "npm")
-    if (not args.skip_sdk or not args.skip_client) and npm_bin is None:
+    if (not args.skip_sdk or not args.skip_client or not args.skip_ui) and npm_bin is None:
         raise FileNotFoundError("npm is required for JavaScript build artifacts")
 
     if not args.skip_sdk:
@@ -94,61 +142,15 @@ def main() -> int:
             check=True,
         )
 
-    stale_dist_sdk = ROOT / "dist" / "sdk"
-    if stale_dist_sdk.exists():
-        shutil.rmtree(stale_dist_sdk)
-    stale_dist_ui = ROOT / "dist" / "ui"
-    if stale_dist_ui.exists():
-        shutil.rmtree(stale_dist_ui)
-    stale_dist_client = ROOT / "dist" / "client"
-    if stale_dist_client.exists():
-        shutil.rmtree(stale_dist_client)
+    for stale in (ROOT / "dist" / "sdk", ROOT / "dist" / "ui"):
+        if stale.exists():
+            shutil.rmtree(stale)
 
     if not args.skip_client:
         assert npm_bin is not None
         print("Building coding-agent and Magpie integration")
         subprocess.run([npm_bin, "run", "build"], cwd=str(CODING_AGENTS_DIR), check=True)
-
-        coding_agent_required = (
-            CODING_AGENTS_DIR / "dist" / "mcp-server.js",
-            CODING_AGENTS_DIR / "hooks" / "hooks.json",
-            CODING_AGENTS_DIR / "plugin.json",
-        )
-        magpie_required = (
-            MAGPIE_DIR / "dist" / "index.js",
-            MAGPIE_DIR / "page" / "index.html",
-            MAGPIE_DIR / "page" / "pake.global.js",
-            MAGPIE_DIR / "package.json",
-        )
-        missing = [str(path) for path in (*coding_agent_required, *magpie_required) if not path.is_file()]
-        if missing:
-            raise FileNotFoundError(f"Combined client package is missing: {', '.join(missing)}")
-
-        with tempfile.TemporaryDirectory(prefix="mnemosight-client-") as temp_dir:
-            pack_dir = Path(temp_dir) / "pack"
-            magpie_stage = Path(temp_dir) / "magpie"
-            pack_dir.mkdir()
-            magpie_stage.mkdir()
-
-            subprocess.run(
-                [npm_bin, "pack", "--pack-destination", str(pack_dir)],
-                cwd=str(CODING_AGENTS_DIR),
-                check=True,
-            )
-            archives = list(pack_dir.glob("*.tgz"))
-            if len(archives) != 1:
-                raise RuntimeError(f"Expected one coding-agent archive, found {len(archives)}")
-
-            shutil.copytree(MAGPIE_DIR / "dist", magpie_stage / "dist")
-            shutil.copytree(
-                MAGPIE_DIR / "page",
-                magpie_stage / "page",
-                ignore=shutil.ignore_patterns(".runtime"),
-            )
-            for filename in ("package.json", "README.md"):
-                shutil.copy2(MAGPIE_DIR / filename, magpie_stage / filename)
-
-            _bundle_client_archive(archives[0], magpie_stage, outdir / archives[0].name)
+        _copy_client(outdir)
 
     if not args.skip_ui:
         if npm_bin is None:
@@ -158,18 +160,8 @@ def main() -> int:
         print(f"Building API-embedded UI -> {PKG_UI_DIR}")
         subprocess.run(cmd, cwd=str(CP_DIR), check=True)
 
-    try:
-        import setuptools  # noqa: F401
-
-        subprocess.run(
-            [sys.executable, "setup.py", "sdist", "--dist-dir", str(outdir)],
-            cwd=str(API_DIR),
-            check=True,
-        )
-    except ImportError:
-        archive_path = _build_sdist_stdlib(outdir)
-        size_mb = archive_path.stat().st_size / (1024 * 1024)
-        print(f"Built Python sdist -> {archive_path} ({size_mb:.2f} MB)")
+    if not args.skip_server:
+        _copy_server(outdir)
 
     return 0
 

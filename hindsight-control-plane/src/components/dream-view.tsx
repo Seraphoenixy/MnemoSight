@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { useTranslations } from "next-intl";
 import { toast } from "sonner";
 import { useBank } from "@/lib/bank-context";
@@ -9,6 +9,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Spinner } from "@/components/ui/spinner";
 import { UnderlineTabs } from "@/components/ui/underline-tabs";
 import { Check, Moon, Play, RefreshCw, Wrench, X } from "lucide-react";
+import { resolveDataplanePath } from "@/lib/dataplane-route";
 
 interface DreamProposal {
   id: string;
@@ -29,6 +30,9 @@ interface DreamProposal {
     content_markdown?: string;
     target_scope?: "global" | "project";
     project_id?: string | null;
+    source_quote?: string;
+    evidence?: Array<{ claim: string; quotes: Array<{ source_id: string; quote: string }> }>;
+    supersession_evidence?: Array<{ old_id: string; old_quote: string; replacement_quote: string }>;
   };
   rationale: string;
   created_at: string | null;
@@ -47,6 +51,7 @@ interface ManagedSkill {
 }
 
 type DreamTab = "proposals" | "skills";
+const PAGE_SIZE = 50;
 
 const ACTION_COLORS: Record<string, string> = {
   MERGE_OBSERVATIONS: "bg-blue-500/15 text-blue-600 dark:text-blue-400",
@@ -72,6 +77,7 @@ const FACT_TYPE_KEYS = ["world", "experience", "observation"] as const;
 
 export function DreamView() {
   const t = useTranslations("bank.dream");
+  const common = useTranslations("common");
   const { currentBank: bankId } = useBank();
   const [activeTab, setActiveTab] = useState<DreamTab>("proposals");
   const [proposals, setProposals] = useState<DreamProposal[]>([]);
@@ -83,39 +89,68 @@ export function DreamView() {
   const [busyId, setBusyId] = useState<string | null>(null);
   const [rejectingAll, setRejectingAll] = useState(false);
   const [selectedActionType, setSelectedActionType] = useState<string>("ALL");
+  const [offset, setOffset] = useState(0);
+  const [total, setTotal] = useState(0);
+  const [actionCounts, setActionCounts] = useState<Record<string, number>>({});
+  const loadController = useRef<AbortController | null>(null);
 
   const loadAll = useCallback(async () => {
     if (!bankId) return;
+    loadController.current?.abort();
+    const controller = new AbortController();
+    loadController.current = controller;
     setLoading(true);
     try {
       const encoded = encodeURIComponent(bankId);
+      const query = new URLSearchParams({
+        status: "pending",
+        limit: String(PAGE_SIZE),
+        offset: String(offset),
+      });
+      if (selectedActionType !== "ALL") query.set("action_type", selectedActionType);
       const [propRes, skillsRes] = await Promise.all([
-        fetch(`/api/banks/${encoded}/dream/proposals?status=pending&limit=50`),
-        fetch(`/api/banks/${encoded}/skills`),
+        fetch(resolveDataplanePath(`/api/banks/${encoded}/dream/proposals?${query}`), {
+          signal: controller.signal,
+        }),
+        fetch(resolveDataplanePath(`/api/banks/${encoded}/skills?include_all=true`), {
+          signal: controller.signal,
+        }),
       ]);
-      if (propRes.ok) {
-        const d = await propRes.json();
-        setProposals(d.proposals || []);
-      }
-      if (skillsRes.ok) {
-        const d = await skillsRes.json();
-        setSkills(d.skills || []);
+      if (!propRes.ok || !skillsRes.ok) throw new Error("Dream data request failed");
+      const [page, skillPage] = await Promise.all([propRes.json(), skillsRes.json()]);
+      if (controller.signal.aborted) return;
+      const count = Number(page.total ?? page.proposals?.length ?? 0);
+      setTotal(count);
+      setActionCounts(page.action_counts ?? {});
+      setProposals(page.proposals ?? []);
+      setSkills(skillPage.skills ?? []);
+      if (offset > 0 && offset >= count) {
+        setOffset(Math.max(0, Math.floor((count - 1) / PAGE_SIZE) * PAGE_SIZE));
       }
     } catch {
-      toast.error(t("loadError"));
+      if (!controller.signal.aborted) {
+        setProposals([]);
+        setSkills([]);
+        setActionCounts({});
+        setTotal(0);
+        toast.error(t("loadError"));
+      }
     } finally {
-      setLoading(false);
+      if (!controller.signal.aborted) setLoading(false);
     }
-  }, [bankId, t]);
+  }, [bankId, offset, selectedActionType, t]);
 
   useEffect(() => {
-    loadAll();
+    void loadAll();
+    return () => loadController.current?.abort();
   }, [loadAll]);
 
   useEffect(() => {
     if (!operation || operation.bankId !== bankId) return;
     const controller = new AbortController();
-    const url = `/api/banks/${encodeURIComponent(operation.bankId)}/operations/${encodeURIComponent(operation.id)}`;
+    const url = resolveDataplanePath(
+      `/api/banks/${encodeURIComponent(operation.bankId)}/operations/${encodeURIComponent(operation.id)}`
+    );
     let timer: ReturnType<typeof setTimeout>;
     async function checkStatus() {
       try {
@@ -148,16 +183,19 @@ export function DreamView() {
     if (!bankId) return;
     setSubmitting(true);
     try {
-      const res = await fetch(`/api/banks/${encodeURIComponent(bankId)}/dream`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          modes: ["compact", "prune", "promote_rules", "promote_skills"],
-          dry_run: false,
-          auto_apply_high_confidence: false,
-          max_llm_calls: 30,
-        }),
-      });
+      const res = await fetch(
+        resolveDataplanePath(`/api/banks/${encodeURIComponent(bankId)}/dream`),
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            modes: ["compact", "prune", "promote_rules", "promote_skills"],
+            dry_run: false,
+            auto_apply_high_confidence: false,
+            max_llm_calls: 30,
+          }),
+        }
+      );
       if (!res.ok) throw new Error(t("triggerError"));
       const data = await res.json();
       setOperation({ bankId, id: data.operation_id });
@@ -174,7 +212,7 @@ export function DreamView() {
     setBusyId(proposalId);
     try {
       const res = await fetch(
-        `/api/banks/${encodeURIComponent(bankId)}/dream/proposals/${action}`,
+        resolveDataplanePath(`/api/banks/${encodeURIComponent(bankId)}/dream/proposals/${action}`),
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -189,7 +227,7 @@ export function DreamView() {
       }
       toast.success(action === "apply" ? t("applySuccess") : t("rejectSuccess"));
       setProposals((prev) => prev.filter((p) => p.id !== proposalId));
-      if (action === "apply") loadAll();
+      void loadAll();
     } catch (e) {
       toast.error(
         (e instanceof Error && e.message) ||
@@ -205,15 +243,20 @@ export function DreamView() {
     const ids = filteredProposals.map((p) => p.id);
     setRejectingAll(true);
     try {
-      const res = await fetch(`/api/banks/${encodeURIComponent(bankId)}/dream/proposals/reject`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ proposal_ids: ids }),
-      });
+      const res = await fetch(
+        resolveDataplanePath(`/api/banks/${encodeURIComponent(bankId)}/dream/proposals/reject`),
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ proposal_ids: ids }),
+        }
+      );
       if (!res.ok) throw new Error(t("rejectError"));
-      toast.success(t("rejectAllSuccess", { count: ids.length }));
-      const idSet = new Set(ids);
+      const result = await res.json();
+      const idSet = new Set<string>(result.rejected ?? []);
+      toast.success(t("rejectAllSuccess", { count: idSet.size }));
       setProposals((prev) => prev.filter((p) => !idSet.has(p.id)));
+      void loadAll();
     } catch (e) {
       toast.error((e instanceof Error && e.message) || t("rejectError"));
     } finally {
@@ -231,14 +274,12 @@ export function DreamView() {
       ? t(`factTypes.${factType}`)
       : factType;
 
-  const actionCounts = proposals.reduce<Record<string, number>>((acc, p) => {
-    acc[p.action_type] = (acc[p.action_type] || 0) + 1;
-    return acc;
-  }, {});
-  const filteredProposals =
-    selectedActionType === "ALL"
-      ? proposals
-      : proposals.filter((p) => p.action_type === selectedActionType);
+  const filteredProposals = proposals;
+  const allCount = Object.values(actionCounts).reduce((sum, count) => sum + count, 0);
+  const selectAction = (action: string) => {
+    setOffset(0);
+    setSelectedActionType(action);
+  };
 
   if (!bankId) return null;
 
@@ -270,7 +311,7 @@ export function DreamView() {
         value={activeTab}
         onChange={(v) => setActiveTab(v as DreamTab)}
         tabs={[
-          { id: "proposals", label: t("tabProposals", { count: proposals.length }) },
+          { id: "proposals", label: t("tabProposals", { count: allCount }) },
           { id: "skills", label: t("tabSkills", { count: skills.length }) },
         ]}
       />
@@ -284,9 +325,9 @@ export function DreamView() {
                 size="sm"
                 variant={selectedActionType === "ALL" ? "default" : "outline"}
                 className="h-7 px-2.5 text-xs"
-                onClick={() => setSelectedActionType("ALL")}
+                onClick={() => selectAction("ALL")}
               >
-                {t("filterAll", { count: proposals.length })}
+                {t("filterAll", { count: allCount })}
               </Button>
               {ACTION_KEYS.map((key) => {
                 const count = actionCounts[key] || 0;
@@ -297,7 +338,7 @@ export function DreamView() {
                     size="sm"
                     variant={selectedActionType === key ? "default" : "outline"}
                     className="h-7 px-2.5 text-xs"
-                    onClick={() => setSelectedActionType(key)}
+                    onClick={() => selectAction(key)}
                   >
                     {formatActionType(key)} ({count})
                   </Button>
@@ -309,7 +350,7 @@ export function DreamView() {
                 size="sm"
                 variant="outline"
                 className="h-7 text-xs"
-                disabled={rejectingAll || busyId !== null}
+                disabled={loading || rejectingAll || busyId !== null}
                 onClick={handleRejectAll}
               >
                 {rejectingAll ? (
@@ -321,6 +362,30 @@ export function DreamView() {
               </Button>
             )}
           </div>
+
+          {total > PAGE_SIZE && (
+            <nav className="flex flex-wrap items-center justify-end gap-2">
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={loading || offset === 0}
+                onClick={() => setOffset((value) => Math.max(0, value - PAGE_SIZE))}
+              >
+                {common("back")}
+              </Button>
+              <span className="text-sm tabular-nums text-muted-foreground">
+                {offset + 1}–{Math.min(offset + PAGE_SIZE, total)} / {total}
+              </span>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={loading || offset + PAGE_SIZE >= total}
+                onClick={() => setOffset((value) => value + PAGE_SIZE)}
+              >
+                {common("next")}
+              </Button>
+            </nav>
+          )}
 
           {loading ? (
             <div className="py-12 flex justify-center">
@@ -429,6 +494,36 @@ export function DreamView() {
                           </div>
                         )}
                       </div>
+                      {(p.payload.evidence?.length ||
+                        p.payload.supersession_evidence?.length ||
+                        p.payload.source_quote) && (
+                        <details className="rounded-md border p-3 text-xs">
+                          <summary className="cursor-pointer font-semibold">
+                            {t("evidence")}
+                          </summary>
+                          <div className="mt-2 space-y-3 break-words">
+                            {p.payload.source_quote && (
+                              <blockquote>{p.payload.source_quote}</blockquote>
+                            )}
+                            {p.payload.evidence?.map((entry, index) => (
+                              <div key={index}>
+                                <div className="font-medium">{entry.claim}</div>
+                                {entry.quotes?.map(({ source_id, quote }) => (
+                                  <blockquote key={source_id} className="text-muted-foreground">
+                                    {source_id.slice(0, 8)} · {quote}
+                                  </blockquote>
+                                ))}
+                              </div>
+                            ))}
+                            {p.payload.supersession_evidence?.map((entry) => (
+                              <blockquote key={entry.old_id} className="text-muted-foreground">
+                                {entry.old_id.slice(0, 8)} · {entry.old_quote} →{" "}
+                                {entry.replacement_quote}
+                              </blockquote>
+                            ))}
+                          </div>
+                        </details>
+                      )}
                     </CardContent>
                   </Card>
                 );

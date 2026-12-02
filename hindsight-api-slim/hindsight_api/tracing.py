@@ -22,6 +22,7 @@ from opentelemetry.trace import Status, StatusCode
 if TYPE_CHECKING:
     from opentelemetry.context import Context
     from opentelemetry.sdk.trace import Span, SpanProcessor, TracerProvider
+    from opentelemetry.trace import Tracer
 
     from .config import HindsightConfig, StaticConfigProxy
 
@@ -654,14 +655,6 @@ class LLMSpanRecorder:
         except Exception as e:
             logger.warning(f"Failed to extract system instructions: {e}")
         return None
-
-
-class NoOpLLMSpanRecorder:
-    """No-op span recorder for when tracing is disabled."""
-
-    def record_llm_call(self, **kwargs) -> None:
-        """No-op."""
-        pass
 
 
 class CompositeSpanRecorder:

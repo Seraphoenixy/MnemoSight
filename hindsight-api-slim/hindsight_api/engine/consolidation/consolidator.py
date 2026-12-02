@@ -2943,7 +2943,17 @@ async def _process_memory_batch(
     if perf:
         perf.record_timing("recall", time.perf_counter() - t0)
 
-    # 2b. Compute remaining observation slots for this scope (if limit configured).
+    # 2b. State-key anchor recall: ensure mutable state facts always surface observations
+    # backed by earlier facts sharing the same state_key even when wording diverges.
+    await _augment_recalls_with_state_key(
+        pool=pool,
+        bank_id=bank_id,
+        memories=memories,
+        per_fact_recalls=per_fact_recalls,
+        observation_scope_tags=observation_scope_tags,
+    )
+
+    # 2c. Compute remaining observation slots for this scope (if limit configured).
     # The cap is resolved per-scope: an observation_scope_limits rule may override
     # the bank-wide max_observations_per_scope for scopes matching its tag pattern.
     max_obs = _effective_scope_limit(config, fact_tags)
@@ -3579,6 +3589,132 @@ async def _append_observation_history(
         )
 
 
+def _fact_state_key(mem: dict[str, Any]) -> str | None:
+    """Return the normalized ``metadata['state_key']`` on a source memory if present."""
+    meta = mem.get("metadata")
+    if not isinstance(meta, dict):
+        return None
+    raw = meta.get("state_key")
+    return raw.strip() if isinstance(raw, str) and raw.strip() else None
+
+
+def _stored_observation_to_memory_fact(obs: StoredMemory) -> "MemoryFact":
+    """Convert a ``StoredMemory`` observation into a ``MemoryFact`` for the consolidation pool."""
+    from ..response_models import MemoryFact
+
+    return MemoryFact(
+        id=str(obs.unit_id),
+        text=obs.text,
+        fact_type=obs.fact_type,
+        context=obs.context,
+        occurred_start=obs.occurred_start.isoformat() if obs.occurred_start else None,
+        occurred_end=obs.occurred_end.isoformat() if obs.occurred_end else None,
+        mentioned_at=obs.mentioned_at.isoformat() if obs.mentioned_at else None,
+        document_id=obs.document_id,
+        metadata=obs.metadata,
+        tags=obs.tags,
+        source_fact_ids=[str(sid) for sid in obs.source_memory_ids],
+        proof_count=obs.proof_count or len(obs.source_memory_ids),
+    )
+
+
+async def _augment_recalls_with_state_key(
+    *,
+    pool: Any,
+    bank_id: str,
+    memories: list[dict[str, Any]],
+    per_fact_recalls: list["RecallResult"],
+    observation_scope_tags: list[str] | None,
+) -> None:
+    """Prepend existing observations sharing ``state_key`` into each state fact's recall results."""
+    store = get_memories()
+    finder = getattr(store, "find_observations_by_state_key", None)
+    if not callable(finder):
+        return
+
+    queries: list[tuple[int, str, list[str]]] = []
+    for idx, mem in enumerate(memories):
+        state_key = _fact_state_key(mem)
+        if state_key is None:
+            continue
+        scope_tags = observation_scope_tags if observation_scope_tags is not None else (mem.get("tags") or [])
+        queries.append((idx, state_key, list(scope_tags)))
+    if not queries:
+        return
+
+    cache: dict[tuple[str, tuple[str, ...]], list["MemoryFact"]] = {}
+    async with acquire_with_retry(pool) as conn:
+        for _, state_key, scope_tags in queries:
+            cache_key = (state_key, tuple(scope_tags))
+            if cache_key in cache:
+                continue
+            rows = await finder(
+                conn=conn,
+                fq_table=fq_table,
+                bank_id=bank_id,
+                state_key=state_key,
+                scope_tags=scope_tags or None,
+                limit=5,
+            )
+            cache[cache_key] = [_stored_observation_to_memory_fact(row) for row in rows]
+
+    for idx, state_key, scope_tags in queries:
+        extra = cache.get((state_key, tuple(scope_tags)), [])
+        if not extra:
+            continue
+        recall_result = per_fact_recalls[idx]
+        existing_by_id = {str(o.id): o for o in recall_result.results}
+        extra_ids = {str(o.id) for o in extra}
+        # Preserve the full RecallResult observation objects when already present,
+        # but promote state-key matches to the front so they enter `closest`.
+        promoted = [existing_by_id.get(str(o.id), o) for o in extra]
+        remainder = [o for o in recall_result.results if str(o.id) not in extra_ids]
+        recall_result.results = promoted + remainder
+
+
+async def _invalidate_superseded_state_facts(
+    *,
+    conn: Any,
+    store: Any,
+    bank_id: str,
+    source_mems: list[dict[str, Any]],
+    older_than: datetime | None,
+    scope_tags: list[str] | None,
+) -> set[str]:
+    """Archive older live source facts sharing the same ``state_key`` within ``scope_tags``."""
+    state_keys = {key for mem in source_mems if (key := _fact_state_key(mem)) is not None}
+    if not state_keys:
+        return set()
+    finder = getattr(store, "find_superseded_state_facts", None)
+    if not callable(finder):
+        return set()
+
+    exclude_ids = [str(mem["id"]) for mem in source_mems]
+    invalidated_ids: set[str] = set()
+    for key in sorted(state_keys):
+        old_ids = await finder(
+            conn=conn,
+            fq_table=fq_table,
+            bank_id=bank_id,
+            state_key=key,
+            exclude_ids=exclude_ids,
+            older_than=older_than,
+            scope_tags=scope_tags or None,
+        )
+        for old_id in old_ids:
+            if old_id in invalidated_ids:
+                continue
+            if await store.invalidate_memory(
+                conn=conn,
+                fq_table=fq_table,
+                bank_id=bank_id,
+                unit_id=old_id,
+                reason=f"superseded_by_state_key:{key}",
+            ):
+                invalidated_ids.add(old_id)
+    return invalidated_ids
+
+
 async def _apply_update_action(
     conn,
     memory_engine: "MemoryEngine",
@@ -3644,6 +3780,25 @@ async def _apply_update_action(
 
     # Stored ids are strings, fresh ones are UUIDs: normalise before dropping repeats.
     merged = dict.fromkeys(str(s) for s in [*(model.source_fact_ids or []), *live_ids])
+    model_mentioned = (
+        finite_utc(datetime.fromisoformat(model.mentioned_at)) if model.mentioned_at else None
+    )
+    is_not_older_backfill = (
+        source_bounds.mentioned_at is None
+        or model_mentioned is None
+        or source_bounds.mentioned_at >= model_mentioned
+    )
+    if new_text.strip() != (model.text or "").strip() and is_not_older_backfill:
+        superseded_ids = await _invalidate_superseded_state_facts(
+            conn=conn,
+            store=store,
+            bank_id=bank_id,
+            source_mems=prepared.source_mems,
+            older_than=source_bounds.mentioned_at,
+            scope_tags=source_fact_tags,
+        )
+        for old_id in superseded_ids:
+            merged.pop(old_id, None)
     source_ids = [uuid.UUID(s) for s in merged]
 
     # SECURITY: Merge source fact's tags into existing observation tags so all contributors can see it
@@ -3748,6 +3903,14 @@ async def _apply_create_action(
     if new_id:
         record_created_memory_ids([new_id])
         note_observation_written(new_id, [str(s) for s in prepared.source_memory_ids], created=True)
+        await _invalidate_superseded_state_facts(
+            conn=conn,
+            store=get_memories(),
+            bank_id=bank_id,
+            source_mems=prepared.source_mems,
+            older_than=prepared.agg.mentioned_at,
+            scope_tags=prepared.source_fact_tags,
+        )
     logger.debug(f"Created observation from {len(prepared.source_memory_ids)} source memories")
     return created["action"]
 

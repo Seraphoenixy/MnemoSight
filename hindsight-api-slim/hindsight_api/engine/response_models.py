@@ -569,19 +569,6 @@ class ChunkInfo(BaseModel):
     truncated: bool = Field(default=False, description="Whether the chunk was truncated due to token limits")
 
 
-class ObservationResult(BaseModel):
-    """An observation result from recall (consolidated knowledge synthesized from facts)."""
-
-    id: str = Field(description="Unique observation ID")
-    text: str = Field(description="The observation text")
-    proof_count: int = Field(description="Number of facts supporting this observation")
-    relevance: float = Field(default=0.0, description="Relevance score to the query")
-    tags: list[str] | None = Field(default=None, description="Tags for visibility scoping")
-    source_memory_ids: list[str] = Field(
-        default_factory=list, description="IDs of facts that contribute to this observation"
-    )
-
-
 class KnowledgeDocumentHit(BaseModel):
     """A passage from a knowledge bank the memory bank links: an authoritative document.
 

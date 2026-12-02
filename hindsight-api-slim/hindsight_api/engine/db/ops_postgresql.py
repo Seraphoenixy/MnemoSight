@@ -1713,14 +1713,14 @@ class PostgreSQLOps(DataAccessOps):
                 FROM {table} o
                 WHERE {claimable}
                   AND o.bank_id > $1
-                ORDER BY o.bank_id
+                ORDER BY o.bank_id, (o.operation_type = 'refresh_mental_model') ASC, o.created_at
                 LIMIT 1
             ), fifo AS (
                 SELECT o.operation_id, 1 AS tier, o.created_at
                 FROM {table} o
                 WHERE {claimable}
                   AND NOT EXISTS (SELECT 1 FROM rot WHERE rot.operation_id = o.operation_id)
-                ORDER BY o.created_at
+                ORDER BY (o.operation_type = 'refresh_mental_model') ASC, o.created_at
                 LIMIT ${idx}
             ), cand AS (
                 SELECT * FROM rot UNION ALL SELECT * FROM fifo
@@ -1730,7 +1730,7 @@ class PostgreSQLOps(DataAccessOps):
             FROM cand c
             JOIN {table} o ON o.operation_id = c.operation_id
             WHERE {claimable}
-            ORDER BY c.tier, c.created_at
+            ORDER BY c.tier, (o.operation_type = 'refresh_mental_model') ASC, c.created_at
             LIMIT ${idx}
             FOR UPDATE OF o SKIP LOCKED
             """,

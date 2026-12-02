@@ -5,12 +5,13 @@
  * here would leave SDK callers on the first page of a long-lived document.
  */
 
+import type { MockedFunction } from "vitest";
 import { HindsightClient } from "../src";
 import * as sdk from "../generated/sdk.gen";
 
-jest.mock("../generated/sdk.gen");
+vi.mock("../generated/sdk.gen");
 
-const mockedHistory = sdk.getDocumentHistory as jest.MockedFunction<typeof sdk.getDocumentHistory>;
+const mockedHistory = sdk.getDocumentHistory as MockedFunction<typeof sdk.getDocumentHistory>;
 
 describe("document history mapping", () => {
   let client: HindsightClient;

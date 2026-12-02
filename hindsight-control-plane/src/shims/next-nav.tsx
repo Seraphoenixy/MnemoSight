@@ -131,11 +131,3 @@ export function Link({ href, onClick, replace, children, ...rest }: LinkProps) {
 }
 
 export default Link;
-
-export function Image(
-  props: React.ImgHTMLAttributes<HTMLImageElement> & { unoptimized?: boolean }
-) {
-  const { unoptimized: _u, src, ...rest } = props;
-  const resolvedSrc = typeof src === "string" && src.startsWith("/") ? withBasePath(src) : src;
-  return <img src={resolvedSrc} {...rest} />;
-}

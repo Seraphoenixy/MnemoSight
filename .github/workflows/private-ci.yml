@@ -21,94 +21,101 @@ jobs:
     name: Python Lint & Typecheck
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
-      - uses: astral-sh/setup-uv@v7
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.1
         with:
           enable-cache: true
+          python-version: "3.11"
       - name: Sync Python workspace
-        run: uv sync --frozen --package mnemosight-api --package mnemosight-embed
+        run: uv sync --locked --package mnemosight-api
       - name: Ruff check & format (hindsight-api-slim)
         working-directory: hindsight-api-slim
         run: |
-          uv run ruff check .
-          uv run ruff format --check .
+          uv run --no-sync ruff check .
+          uv run --no-sync ruff format --check .
       - name: Typecheck (hindsight-api-slim)
         working-directory: hindsight-api-slim
-        run: uv run ty check hindsight_api/
-      - name: Ruff check & format (hindsight-embed)
-        working-directory: hindsight-embed
-        run: |
-          uv run ruff check .
-          uv run ruff format --check .
+        run: uv run --no-sync ty check hindsight_api/
 
   python-api-tests:
     name: Python API Tests
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:0.8.7-pg18-trixie
+        env:
+          POSTGRES_PASSWORD: test
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     steps:
-      - uses: actions/checkout@v5
-      - uses: astral-sh/setup-uv@v7
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.1
         with:
           enable-cache: true
+          python-version: "3.11"
       - name: Sync mnemosight-api
-        run: uv sync --frozen --package mnemosight-api --extra embedded-db
+        run: uv sync --locked --package mnemosight-api
       - name: Run targeted API regression tests
         working-directory: hindsight-api-slim
         env:
-          HINDSIGHT_API_LLM_API_KEY: test-key
+          HINDSIGHT_TEST_POSTGRES_URL: postgresql://postgres:test@127.0.0.1:${{ job.services.postgres.ports[5432] }}/postgres
         run: |
-          uv run pytest \
+          uv run --no-sync pytest \
             tests/test_migration_shape.py \
+            tests/test_externally_owned_routines.py \
             tests/test_maintenance_loop.py \
             tests/test_audit_log.py \
             tests/test_audit_per_bank.py \
             tests/test_hierarchical_config.py \
             tests/test_bank_template_configurable_fields.py \
-            tests/test_sync_audit_log_codec.py \
+            tests/test_pake_auth.py \
+            tests/test_main_module.py \
+            tests/test_dotenv_loading.py \
+            tests/test_dotenv_wins_over_early_config_build.py \
             tests/test_admin_backup_restore.py \
             tests/test_store_table_boundary.py \
             tests/test_config_is_the_only_env_reader.py \
             tests/test_curation_http.py \
-            -q
-
-  python-embed-tests:
-    name: Python Embed Tests
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v5
-      - uses: astral-sh/setup-uv@v7
-        with:
-          enable-cache: true
-      - name: Sync mnemosight-embed
-        run: uv sync --frozen --package mnemosight-embed --package mnemosight-api --extra embedded-db
-      - name: Run hindsight-embed tests
-        working-directory: hindsight-embed
-        env:
-          HINDSIGHT_API_LLM_API_KEY: test-key
-        run: uv run --no-sync pytest tests/ -q
+            tests/test_dream_engine.py \
+            tests/test_memory_curation.py \
+            tests/test_bank_storage_bytes.py \
+            tests/test_invalidated_memory_retention.py \
+            -n 4 -q
 
   node-build-and-check:
     name: Node Build & Check
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v6
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
-          node-version: "22"
+          node-version: "24"
           cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            hindsight-integrations/coding-agents/package-lock.json
       - name: Install root workspace dependencies
         run: npm ci
       - name: Build @mnemosight/client
         run: npm run build -w @mnemosight/client
+      - name: Test @mnemosight/client
+        run: npm test -w @mnemosight/client
       - name: Typecheck, lint, test & build Control Plane
         working-directory: hindsight-control-plane
         run: |
           npm run typecheck
-          npm run lint
-          npm test
-          npm run build
+          npm run lint -- --max-warnings=0
+          npm test --ignore-scripts
+          npm run build --ignore-scripts
       - name: Install, build & check coding-agents + magpie
         working-directory: hindsight-integrations/coding-agents
         run: |
           npm ci
-          npm run prepublishOnly
-          node --check ../magpie/page/boot.js
+          npm run build
+          npm test -- src/magpie.test.ts src/core/magpie-process.test.ts src/core/magpie-hosts.test.ts src/installer.test.ts
+          node --check magpie/page/boot.js

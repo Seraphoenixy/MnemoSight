@@ -245,18 +245,18 @@ describe("pageTriggerPatch", () => {
 });
 
 describe("page trigger config resolution", () => {
-  // The default: hourly, each page on its own hashed minute. Auto-refresh — one LLM synthesis per
-  // page per consolidation — is now opt-in.
-  it("schedules an unconfigured repo's pages hourly and staggered", () => {
+  // The default: daily at 03:MM, each page on its own hashed minute. Auto-refresh — one LLM
+  // synthesis per page per consolidation — is opt-in.
+  it("schedules an unconfigured repo's pages daily at 03:MM and staggered", () => {
     expect(resolveConfig({}).pageTriggerType).toBe("cron");
     expect(resolveConfig({}).pageTriggerCron).toBe(DEFAULT_PAGE_TRIGGER_CRON);
-    expect(DEFAULT_PAGE_TRIGGER_CRON).toBe("H * * * *");
+    expect(DEFAULT_PAGE_TRIGGER_CRON).toBe("H 3 * * *");
     const trigger = buildPageTrigger(resolveConfig({}));
     expect(trigger.refresh_cron).toBe(DEFAULT_PAGE_TRIGGER_CRON);
     expect(trigger.refresh_after_consolidation).toBeUndefined();
     // And the `H` is resolved per page before it is sent — see "hashed cron fields" above.
     expect(pageTriggerFor(trigger, "repo-a", "Component map").refresh_cron).toMatch(
-      /^(?:[0-9]|[1-5][0-9]) \* \* \* \*$/
+      /^(?:[0-9]|[1-5][0-9]) 3 \* \* \*$/
     );
   });
 
@@ -515,6 +515,7 @@ describe("codingBankManifest (#3927)", () => {
     const upgraded = codingBankManifest(settled, "concise", {}, true)!.bank;
     expect(upgraded.observations_mission).toContain("not a fact log");
     expect(upgraded.observations_mission).toContain("file edits, commands, tool activity");
+    expect(upgraded.observations_mission).toContain("a new observation would only paraphrase it");
     expect(upgraded.consolidation_group_by_conclusion).toBe(true);
     expect(upgraded).not.toHaveProperty("reflect_mission");
     expect(upgraded).not.toHaveProperty("retain_mission");
@@ -534,6 +535,40 @@ describe("codingBankManifest (#3927)", () => {
     expect(codingBankManifest(undefined)?.bank).not.toHaveProperty(
       "consolidation_group_by_conclusion"
     );
+  });
+
+  it("upgrades deployed admission prompts once without replacing other strategy settings", () => {
+    const current = RETAIN_STRATEGIES.conversation;
+    const previous = {
+      ...current,
+      retain_mission: current.retain_mission.split(" Apply the retention criteria")[0],
+      retain_custom_instructions: current.retain_custom_instructions.split(
+        " Apply the retention criteria"
+      )[0],
+    };
+    const observationMission = codingBankManifest(undefined, "concise", {}, true)!.bank
+      .observations_mission as string;
+    const overrides = {
+      reflect_mission: "Owner reflect policy",
+      observations_mission: observationMission.split(" Leave a source fact on its own")[0],
+      retain_strategies: {
+        ...RETAIN_STRATEGIES,
+        conversation: previous,
+        custom: { retain_chunk_size: 750 },
+      },
+    };
+    const updated = codingBankManifest(overrides, "concise", {}, true)!.bank;
+    expect(updated.observations_mission).toBe(observationMission);
+    expect(updated.retain_strategies).toEqual({
+      ...overrides.retain_strategies,
+      conversation: current,
+    });
+    expect(current.retain_custom_instructions).toContain("the product with");
+    expect(current.retain_custom_instructions).toContain(
+      "A diagnosed cause requires confirming evidence"
+    );
+    const applied = codingBankManifest({ ...overrides, ...updated }, "concise", {}, true);
+    expect(applied).toBeUndefined();
   });
 
   it("re-syncs the extraction mode of the plugin's own strategies to the configured one (#4560)", () => {

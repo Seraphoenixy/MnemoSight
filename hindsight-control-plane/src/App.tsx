@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { lazy, Suspense, useEffect, useState } from "react";
 import { NextIntlClientProvider } from "@/shims/next-intl";
 import { usePathname, useRouter } from "@/shims/next-nav";
 import { BankProvider } from "@/lib/bank-context";
@@ -10,12 +10,27 @@ import { Toaster } from "@/components/ui/sonner";
 import { Spinner } from "@/components/ui/spinner";
 import { getPakeSession, type PakeSessionStatus } from "@/lib/pake-client";
 import { PakeLoginPage } from "@/pages/login-page";
-import { DashboardPage } from "@/pages/dashboard-page";
-import BankPage from "@/app/[locale]/banks/[bankId]/page";
-import { WorkingRulesView } from "@/components/working-rules-view";
-import KnowledgeBanksPage from "@/app/[locale]/knowledge-banks/page";
-import KnowledgeBankDetailPage from "@/app/[locale]/knowledge-banks/[bankId]/page";
-import { SettingsPage } from "@/pages/settings-page";
+
+const DashboardPage = lazy(() =>
+  import("@/pages/dashboard-page").then((module) => ({ default: module.DashboardPage }))
+);
+const BankPage = lazy(() => import("@/pages/memory-bank-page"));
+const WorkingRulesView = lazy(() =>
+  import("@/components/working-rules-view").then((module) => ({ default: module.WorkingRulesView }))
+);
+const KnowledgeBanksPage = lazy(() => import("@/pages/knowledge-banks-page"));
+const KnowledgeBankDetailPage = lazy(() => import("@/pages/knowledge-bank-page"));
+const SettingsPage = lazy(() =>
+  import("@/pages/settings-page").then((module) => ({ default: module.SettingsPage }))
+);
+
+function PageLoading() {
+  return (
+    <div className="min-h-dvh bg-background flex items-center justify-center">
+      <Spinner className="h-6 w-6 text-muted-foreground" />
+    </div>
+  );
+}
 
 function SessionGate() {
   const pathname = usePathname();
@@ -59,11 +74,7 @@ function SessionGate() {
     );
   }
   if (!session) {
-    return (
-      <div className="min-h-dvh bg-background flex items-center justify-center">
-        <Spinner className="h-6 w-6 text-muted-foreground" />
-      </div>
-    );
+    return <PageLoading />;
   }
   if (isLogin && session.pake_enabled) {
     return (
@@ -77,7 +88,9 @@ function SessionGate() {
   return (
     <BankProvider>
       <FeaturesProvider pakeEnabled={session.pake_enabled}>
-        <RouteContent />
+        <Suspense fallback={<PageLoading />}>
+          <RouteContent />
+        </Suspense>
       </FeaturesProvider>
     </BankProvider>
   );

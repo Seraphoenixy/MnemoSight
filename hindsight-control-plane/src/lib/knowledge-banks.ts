@@ -20,7 +20,7 @@ import type {
   KnowledgeTimeseriesBucket,
   KnowledgeTraceBudgetStep,
 } from "@mnemosight/client";
-import { withBasePath } from "./base-path";
+import { resolveDataplanePath } from "./dataplane-route";
 
 /** What a document or passage is. "document" covers PDF, Office and HTML files. */
 export type MediaType = KnowledgeDocumentResponse["media_type"];
@@ -65,8 +65,6 @@ interface FileUploadOptions {
   tags: string[];
 }
 
-const API_PREFIX = "/v1/default/knowledge-banks";
-
 /** Fired by the header's "Add Document" on a knowledge bank page; the documents view opens its upload dialog. */
 export const KNOWLEDGE_UPLOAD_EVENT = "hindsight:knowledge-upload";
 
@@ -74,18 +72,6 @@ export const KNOWLEDGE_UPLOAD_EVENT = "hindsight:knowledge-upload";
 export function knowledgeApi(...segments: string[]): string {
   const suffix = segments.map(encodeURIComponent).join("/");
   return `/api/knowledge-banks${suffix ? `/${suffix}` : ""}`;
-}
-
-/**
- * The API hands out `passage_url`/`document_url` as dataplane paths
- * (`/v1/default/knowledge-banks/...`); the browser reaches them through the control plane's
- * routes, which sit at the same paths under `/api/knowledge-banks`.
- */
-export function proxiedMediaUrl(apiPath: string): string {
-  const path = apiPath.startsWith(API_PREFIX)
-    ? `/api/knowledge-banks${apiPath.slice(API_PREFIX.length)}`
-    : apiPath;
-  return withBasePath(path);
 }
 
 /** Page route of a knowledge bank. */
@@ -204,7 +190,7 @@ export function uploadKnowledgeFiles(
 ): Promise<KnowledgeIngestResponse> {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
-    xhr.open("POST", withBasePath(knowledgeApi(bankId, "files", "ingest")));
+    xhr.open("POST", resolveDataplanePath(knowledgeApi(bankId, "files", "ingest")));
     xhr.upload.onprogress = (e) => {
       if (e.lengthComputable) onProgress(e.loaded / e.total);
     };

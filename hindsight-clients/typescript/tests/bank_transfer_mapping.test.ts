@@ -12,18 +12,19 @@
  * are expected to expose the same surface.
  */
 
+import type { Mock, MockedFunction } from "vitest";
 import { HindsightClient } from "../src";
 import * as sdk from "../generated/sdk.gen";
 
-jest.mock("../generated/sdk.gen");
+vi.mock("../generated/sdk.gen");
 
-const mockedExport = sdk.exportBankTransfer as jest.MockedFunction<typeof sdk.exportBankTransfer>;
-const mockedExportDocuments = sdk.exportDocuments as jest.MockedFunction<
+const mockedExport = sdk.exportBankTransfer as MockedFunction<typeof sdk.exportBankTransfer>;
+const mockedExportDocuments = sdk.exportDocuments as MockedFunction<
   typeof sdk.exportDocuments
 >;
-const mockedImport = sdk.importBankTransfer as jest.MockedFunction<typeof sdk.importBankTransfer>;
-const mockedStatus = sdk.getOperationStatus as jest.MockedFunction<typeof sdk.getOperationStatus>;
-const mockedClone = sdk.cloneBank as jest.MockedFunction<typeof sdk.cloneBank>;
+const mockedImport = sdk.importBankTransfer as MockedFunction<typeof sdk.importBankTransfer>;
+const mockedStatus = sdk.getOperationStatus as MockedFunction<typeof sdk.getOperationStatus>;
+const mockedClone = sdk.cloneBank as MockedFunction<typeof sdk.cloneBank>;
 
 const OPERATION_ID = "029110c8-a2b2-464c-a206-52c99b76cbf1";
 const DOWNLOAD_URL = "/v1/default/files/download/banks/my-bank/exports/x/transfer.zip";
@@ -43,7 +44,7 @@ describe("exportBank mapping", () => {
     } as any);
     // The archive is fetched from the server-provided URL, not through the
     // templated download route — stub that one call.
-    (client as any).client.get = jest.fn().mockResolvedValue({ data: ARCHIVE.buffer });
+    (client as any).client.get = vi.fn().mockResolvedValue({ data: ARCHIVE.buffer });
   });
 
   test("submits, polls and downloads the archive the operation names", async () => {
@@ -91,14 +92,14 @@ describe("signed export archive downloads", () => {
     "%s uses the signed URL without forwarding API credentials",
     async (method) => {
       const originalFetch = globalThis.fetch;
-      const fetchMock = jest.fn().mockResolvedValue({
+      const fetchMock = vi.fn().mockResolvedValue({
         ok: true,
         arrayBuffer: async () => ARCHIVE.buffer,
       });
       globalThis.fetch = fetchMock as typeof fetch;
       try {
         const client = new HindsightClient({ baseUrl: "http://localhost:8888", apiKey: "secret" });
-        (client as any).client.get = jest.fn();
+        (client as any).client.get = vi.fn();
         mockedExport.mockResolvedValue({ data: { operation_id: OPERATION_ID } } as any);
         mockedExportDocuments.mockResolvedValue({ data: { operation_id: OPERATION_ID } } as any);
         mockedStatus.mockResolvedValue({
@@ -119,7 +120,7 @@ describe("signed export archive downloads", () => {
 
 test("exportDocuments keeps API-relative downloads on the authenticated client", async () => {
   const client = new HindsightClient({ baseUrl: "http://localhost:8888", apiKey: "secret" });
-  const clientGet = jest.fn().mockResolvedValue({ data: ARCHIVE.buffer });
+  const clientGet = vi.fn().mockResolvedValue({ data: ARCHIVE.buffer });
   (client as any).client.get = clientGet;
   mockedExportDocuments.mockResolvedValue({ data: { operation_id: OPERATION_ID } } as any);
   mockedStatus.mockResolvedValue({
@@ -134,14 +135,14 @@ test("exportDocuments keeps API-relative downloads on the authenticated client",
 
 describe("export timeoutMs bounds the whole polling phase", () => {
   let client: HindsightClient;
-  let clientGet: jest.Mock;
+  let clientGet: Mock;
   let lateReply: ReturnType<typeof setTimeout> | undefined;
 
   afterEach(() => clearTimeout(lateReply));
 
   beforeEach(() => {
     client = new HindsightClient({ baseUrl: "http://localhost:8888" });
-    clientGet = jest.fn().mockResolvedValue({ data: ARCHIVE.buffer });
+    clientGet = vi.fn().mockResolvedValue({ data: ARCHIVE.buffer });
     (client as any).client.get = clientGet;
     mockedStatus.mockReset();
     mockedExport.mockResolvedValue({ data: { operation_id: OPERATION_ID } } as any);

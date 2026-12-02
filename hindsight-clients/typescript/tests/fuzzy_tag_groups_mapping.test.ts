@@ -6,13 +6,14 @@
  * fuzzy tag matching (#4026) is usable through the wrapper and not only over raw HTTP.
  */
 
+import type { MockedFunction } from "vitest";
 import { HindsightClient } from "../src";
 import * as sdk from "../generated/sdk.gen";
 
-jest.mock("../generated/sdk.gen");
+vi.mock("../generated/sdk.gen");
 
-const mockedRecall = sdk.recallMemories as jest.MockedFunction<typeof sdk.recallMemories>;
-const mockedReflect = sdk.reflect as jest.MockedFunction<typeof sdk.reflect>;
+const mockedRecall = sdk.recallMemories as MockedFunction<typeof sdk.recallMemories>;
+const mockedReflect = sdk.reflect as MockedFunction<typeof sdk.reflect>;
 
 const FUZZY_GROUP = {
   tags: ["typsecript"],

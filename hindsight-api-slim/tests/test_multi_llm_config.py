@@ -260,8 +260,6 @@ def test_build_llm_members_without_strategy_stays_plain(clean_llm_env):
 # ── vertexai member build path (_member_to_llm) ─────────────────────────────────
 
 
-
-
 # ── per-member request policy (timeout / max_retries) ─────────────────────────
 
 

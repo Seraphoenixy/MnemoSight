@@ -97,10 +97,6 @@ BACKUP_TABLES = [
     "llm_requests",
     "graph_maintenance_queue",
     "entity_maintenance_queue",
-    "sync_object_state",
-    "sync_change_log",
-    "sync_cursors",
-    "sync_conflicts",
 ]
 
 MANIFEST_VERSION = "2"

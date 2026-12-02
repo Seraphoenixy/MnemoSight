@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import os
 import uuid
 
 import asyncpg
@@ -11,27 +10,17 @@ import pytest
 
 from hindsight_api.engine.memories.pg.counts import bank_storage_bytes
 from hindsight_api.engine.memories.postgres import fq_store_table
-from hindsight_api.migrations import run_migrations
 
 
 @pytest.mark.asyncio
 async def test_bank_storage_bytes_includes_audit_logs_and_invalidated_memories(pg0_db_url):
     """``audit_log`` and ``invalidated_memory_units`` rows (including TOASTed bodies) are counted."""
-    db_url = os.getenv("HINDSIGHT_API_DATABASE_URL") or pg0_db_url
-
-    if db_url.startswith("pg0://"):
-        from hindsight_api.pg0 import resolve_database_url
-
-        db_url = await resolve_database_url(db_url)
-
-    run_migrations(db_url)
-
     bank_id = f"storage_audit_test_{uuid.uuid4().hex[:8]}"
     log_id = uuid.uuid4()
     invalidated_id = uuid.uuid4()
     large_payload = json.dumps({"blob": "x" * 6000})
 
-    conn = await asyncpg.connect(db_url)
+    conn = await asyncpg.connect(pg0_db_url)
     try:
         empty = await bank_storage_bytes(conn=conn, fq_table=fq_store_table, bank_id=bank_id)
         assert empty["audit_logs"] == 0

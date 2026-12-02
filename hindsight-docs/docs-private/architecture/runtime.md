@@ -6,35 +6,15 @@
 | --- | --- | --- |
 | coding-agents | 编码代理记忆采集、检索与 stdio MCP 工具 | `hindsight-integrations/coding-agents/src/` |
 | Magpie 插件 | 状态显示、启动、停止、重启、打开管理界面 | `src/magpie.ts`、`src/core/magpie-process.ts`、`hindsight-integrations/magpie/page/` |
-| 控制平面 | 记忆库、Dream、Working Rules 及 `/local` 本地设置 | `hindsight-control-plane/` |
-| embed CLI | Profile、配置和进程生命周期的统一实现 | `hindsight-embed/hindsight_embed/` |
-| API | retain、recall、reflect、知识库及后台任务 | `hindsight-api-slim/` |
-| Linux 同步中继 | v3 对象级同步中继，维护因果对象日志、SHA-256 附件与设备凭据 | `hindsight-sync-server/` |
+| 控制平面 | 记忆库、知识库、Dream、Working Rules 与服务端设置 | hindsight-control-plane/ |
+| API | retain、recall、reflect、知识库、后台任务与静态管理界面 | hindsight-api-slim/ |
 
-启用多端同步后，每台设备继续使用本地 PostgreSQL。Linux 中继与记忆 API 独立部署，后台调度器与
-`hindsight-admin sync` 按对象级增量日志与内容寻址附件同步变更。部署和冲突处理见 [Linux 记忆库同步服务](../maintenance/linux-sync.md)。
+## 管理界面与本地进程
 
-表中 `src/` 与 `magpie/` 简写相对于 coding-agents 包。
-
-## 本地管理调用链
-
-1. Magpie 页面通过 options bridge 传递显式操作，宿主调用 embed CLI。
-2. 完整控制平面在系统浏览器打开；Magpie 沙箱页面保留进程状态与控制按钮。
-3. 控制平面 `/local` 通过服务端 `src/lib/ops.ts` 调用 `hindsight-embed ops`，不在 Node 中重写平台进程管理；页面读模型用一次 `ops snapshot` 按 section 分组取回（诊断类后置），写操作仍逐条调用。
-4. 本地运维路由验证 loopback Host、Origin 与 ops token；令牌不能通过公开 GET 接口获取。
-5. 多端同步的配置入口是 `/sync`：登录由运行中的 daemon 完成，状态目录/自动同步/检查间隔由 `ops sync-settings` 写入 profile `.env`；`/local` 不再包含同步标签页。
-
-常用本地配置为 API `9077`、控制平面 `19077`、Profile `coding-agent`。这些是本地集成常用值，具体实例仍以插件选项、Profile 与进程状态为准，不与通用 API 开发端口混淆。
-
-## 生命周期
-
-- 管理进程独立于 Magpie，宿主退出或重载后继续运行。
-- 插件重新加载时只观察状态，不自动撤销用户的停止操作。
-- Windows Job Object 环境下，由 embed 的 `_ui_broker.py` 经本机同用户 WMI 创建一次性启动器；不安装服务或计划任务。
-- DSH 只保留原生记忆集成，不再提供管理侧栏、客户端 bundle 或管理启动入口。
-- 编码代理会话启动不自动启动管理界面。
-
-设计理由见 [ADR-006](decisions/006-local-ops-control-plane.md) 与 [ADR-007](decisions/007-magpie-management.md)。
+控制平面由 Vite 构建，FastAPI 在同一端口的 /ui/ 下提供静态页面。
+浏览器使用同源 API 请求。服务端设置由 FastAPI 处理。
+Magpie 通过 Coding Agents 管理本地 API 进程，并在系统浏览器打开控制平面。
+编码代理会话启动不自动打开管理界面。DSH 保留原生记忆集成。
 
 ## 默认配置与依赖
 
@@ -88,9 +68,7 @@ Coding Agents 的自动注入只走检索路径：`autoInject` 默认 `recall`�
 保存在结论中；发生时间不等于规则有效期，也不凭较新的记录时间自动归档旧事实。
 
 实体列表、详情、关系图和实体时间线统一从当前可见记忆统计：包含直接关联的事实，以及通过
-来源事实继承实体的 Observation。没有可见关联的注册实体不计入页面总数。对象同步拉取、
-重建基线、冲突应用和冲突恢复会在事务内按每批受影响库重建本地实体计数与共现缓存；
-这些内部缓存保留直接 postings 的口径，页面不再将缓存当作实时统计。
+来源事实继承实体的 Observation。没有可见关联的注册实体不计入页面总数。
 
 工程共享库默认启用按结论合并 Observation。后台合并在当前项目范围内比较已有结论，
 把支持同一决策、约束或排障经验的事实合成一条，后续同主题补充更新原条目。
@@ -104,14 +82,14 @@ Coding Agents 的自动注入只走检索路径：`autoInject` 默认 `recall`�
 
 Dream 在 `hindsight-api-slim/hindsight_api/engine/dream/` 中扫描当前记忆库，以 LLM 对候选进行判定，并把结果保存为待审核提案。默认覆盖库内各项目；手动触发接口 `POST /v1/default/banks/{bank_id}/dream` 可传入 `project_id` 限定来源范围。后台维护每小时检查过去 24 小时的全库运行记录。默认四阶段为 `compact`、`prune`、`promote_rules` 和 `promote_skills`。请求中的 `modes` 选择阶段，`max_llm_calls` 限制模型调用次数。
 
-- `compact` 在同一记忆作用域和事实类型内比较重复或被替代的条目。扫描使用有界窗口，完成后记录下一批的位置。
+- `compact` 从新增和更新的记忆出发，在同一记忆作用域和事实类型内评估重复或替代。它从状态键、Observation 来源、记忆链接和向量近邻选取有界候选，随后加载候选正文。判定缓存使用候选及证据版本、模型和策略版本。扫描按阶段记录进度，并定期回查旧记录。
 - `prune` 独立扫描较早且未被召回的低显著性记忆，生成待审核清理提案。
-- `promote_rules` 从记忆中提取跨工作区适用的行为准则，采纳后写入全局规则池。
-- `promote_skills` 根据流程的适用条件生成或细化托管 `SKILL.md`。单个项目和多个项目的来源都可以支持全局 Skill。依赖特定项目的 Skill 记录所属项目。
+- `promote_rules` 提取有原文依据、适用于多个工作区的行为准则，采纳后写入全局规则池。
+- `promote_skills` 从独立完成的案例生成或细化托管 `SKILL.md`，并保存关键步骤的证据引用。全局 Skill 要求不同来源项目验证同一核心流程。共享标签用于检索，案例的来源项目用于晋升判定。
 
-提案保存在 `dream_proposals`，默认有效期为 14 天。拒绝后的默认冷却期为 30 天。应用时检查提案有效期、来源是否仍与审核快照一致，以及合并或删除的作用域。控制平面轮询任务到达终态后刷新提案。`auto_apply_high_confidence` 只允许文本、上下文和标签一致的高置信度重复合并自动应用。`dry_run` 记录运行结果而不写入提案。
+提案保存在 `dream_proposals`，默认有效期为 14 天。拒绝后的默认冷却期为 30 天。应用时检查提案有效期、来源是否仍与审核快照一致，以及操作的作用域。合并 Observation 时迁移来源关系、更新证明数并记录合并历史。旧状态被替代后移入失效归档。控制平面支持按操作筛选和分页，并在任务到达终态后刷新提案。`auto_apply_high_confidence` 只允许文本、上下文和标签一致的高置信度重复合并自动应用。`dry_run` 记录运行结果而不写入提案。
 
-Coding Agents 在 SessionStart 查询全局和当前项目的已批准 Skill，并同步到对应的宿主技能目录。采纳全局 Skill 时保留来源记忆。缺少项目归属的历史项目 Skill 可以在控制平面查看，客户端不会将其自动写入当前项目。项目归属列由迁移 `q2b3c4d5e6f7` 添加。
+Coding Agents 在 SessionStart 查询全局和当前项目的已批准 Skill，并同步到对应的宿主技能目录。客户端使用文件归属和上次同步摘要识别可更新的文件。同名本地文件或修改过的托管文件保留原内容，冲突记录到客户端诊断日志。采纳全局 Skill 时保留来源记忆。缺少项目归属的历史项目 Skill 可以在控制平面查看，项目归属列由迁移 `q2b3c4d5e6f7` 添加。
 
 ## 工作准则（Working Rules）
 

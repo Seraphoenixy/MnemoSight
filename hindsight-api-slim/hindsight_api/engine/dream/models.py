@@ -36,6 +36,19 @@ class DreamScanCursor(BaseModel):
     id: str
 
 
+class DreamNeighborhood(BaseModel):
+    seeds: list[DreamScanCursor] = Field(default_factory=list)
+    neighbors: dict[str, dict[str, list[str]]] = Field(default_factory=dict)
+
+
+class DreamPhaseProgress(BaseModel):
+    cursor: DreamScanCursor | None = None
+    last_sweep_at: datetime | None = None
+    policy: str | None = None
+    attempts: dict[str, int] = Field(default_factory=dict)
+    partial_judgments: list[str] = Field(default_factory=list)
+
+
 class DreamMode(StrEnum):
     """Selectable phases of a Dream consolidation run."""
 
@@ -79,10 +92,20 @@ class ScannedUnit:
     entity_names: list[str] = field(default_factory=list)
     project_id: str | None = None
     observation_scopes: list[list[str]] | None = None
+    state_key: str | None = None
+    document_id: str | None = None
+    updated_at: datetime | None = None
 
     @property
     def scope(self) -> str | None:
         return memory_scope(self.tags, self.project_id, self.observation_scopes)
+
+    @property
+    def origin_project(self) -> str | None:
+        if self.project_id:
+            return self.project_id
+        scope = self.scope or ""
+        return scope.removeprefix("project:") if scope.startswith("project:") else None
 
     def to_snapshot(self) -> dict[str, Any]:
         """Compact plain-text snapshot for short-TTL audit & UI diffing (no embedding)."""
@@ -96,6 +119,9 @@ class ScannedUnit:
             "recall_count": self.recall_count,
             "created_at": self.created_at.isoformat() if self.created_at else None,
             "scope": self.scope,
+            "state_key": self.state_key,
+            "source_memory_ids": sorted(self.source_memory_ids),
+            "updated_at": self.updated_at.isoformat() if self.updated_at else None,
         }
 
 
@@ -203,6 +229,17 @@ class DreamRunStats(BaseModel):
     """Aggregate metrics for a single Dream run."""
 
     scanned_units: int = 0
+    compact_seeds: int = 0
+    compact_neighbor_pairs: int = 0
+    compact_cache_hits: int = 0
+    compact_cursor: DreamScanCursor | None = None
+    compact_rescan_at: datetime | None = None
+    compact_judgments: list[str] = Field(default_factory=list)
+    phase_llm_calls: dict[str, int] = Field(default_factory=dict)
+    candidate_read_ms: int = 0
+    llm_ms: int = 0
+    phase_windows: dict[str, DreamScanCursor | None] = Field(default_factory=dict)
+    phase_progress: dict[str, DreamPhaseProgress] = Field(default_factory=dict)
     redundant_clusters: int = 0
     decay_candidates: int = 0
     procedural_clusters: int = 0
@@ -228,6 +265,12 @@ class DreamRunStats(BaseModel):
 # ---------------------------------------------------------------------------
 
 
+class SupersessionEvidence(BaseModel):
+    old_id: str
+    old_quote: str
+    replacement_quote: str
+
+
 class MergeDecision(BaseModel):
     """LLM decision for a redundant/conflicting cluster."""
 
@@ -244,13 +287,14 @@ class MergeDecision(BaseModel):
     )
     absorb_or_purge_ids: list[str] = Field(
         default_factory=list,
-        description="IDs of redundant or superseded units to physically purge after updating survivor_id.",
+        description="IDs of redundant or superseded units to remove from active recall after rewriting the survivor.",
     )
     merged_text: str | None = Field(
         default=None,
         description="High-density rewritten text for survivor_id (include brief evolution note if supersede).",
     )
     rationale: str = Field(description="Concise evidence-backed explanation.")
+    supersession_evidence: list[SupersessionEvidence] = Field(default_factory=list)
 
 
 class DecayDecisionItem(BaseModel):
@@ -276,7 +320,21 @@ class RulePromotionCandidate(BaseModel):
     scope: Literal["project", "global"] = "global"
     rule_content: str = Field(default="", description="Concise single-rule imperative markdown (< 400 chars).")
     source_ids: list[str] = Field(default_factory=list)
+    source_quote: str = ""
     rationale: str = ""
+
+
+class SkillEvidenceQuote(BaseModel):
+    source_id: str
+    quote: str
+
+
+class SkillEvidence(BaseModel):
+    """A consequential procedure claim and the experience supporting it."""
+
+    claim: str
+    source_ids: list[str]
+    quotes: list[SkillEvidenceQuote] = Field(default_factory=list)
 
 
 class SkillEvolutionDecision(BaseModel):
@@ -294,8 +352,10 @@ class SkillEvolutionDecision(BaseModel):
         description="Full SKILL.md content (including YAML frontmatter with name and description) for create or refine.",
     )
     target_scope: Literal["project", "global"] = Field(
-        description="Global if portable across workspaces, project if the procedure requires one project."
+        description="Global when the core workflow is independently verified across projects."
     )
+    cases: list[list[str]] = Field(default_factory=list, description="Independent completed cases by source IDs.")
+    evidence: list[SkillEvidence] = Field(default_factory=list)
     absorb_source_ids: list[str] = Field(
         default_factory=list,
         description="IDs of procedural experience units that are fully captured by this skill and can be purged.",

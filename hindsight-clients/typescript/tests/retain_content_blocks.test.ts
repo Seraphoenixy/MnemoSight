@@ -10,12 +10,13 @@
  * tests/test_retain_content_blocks.py; the two must stay in step.
  */
 
+import type { MockedFunction } from "vitest";
 import { HindsightClient, type ContentBlock } from "../src";
 import * as sdk from "../generated/sdk.gen";
 
-jest.mock("../generated/sdk.gen");
+vi.mock("../generated/sdk.gen");
 
-const mockedRetain = sdk.retainMemories as jest.MockedFunction<typeof sdk.retainMemories>;
+const mockedRetain = sdk.retainMemories as MockedFunction<typeof sdk.retainMemories>;
 
 const IMAGE_BLOCK: ContentBlock = {
   type: "image",

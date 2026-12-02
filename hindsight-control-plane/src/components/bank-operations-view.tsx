@@ -46,8 +46,14 @@ import {
 } from "lucide-react";
 import { Spinner } from "@/components/ui/spinner";
 import { DocumentChunkModal } from "./document-chunk-modal";
-import { withBasePath } from "@/lib/base-path";
+import { resolveDataplanePath } from "@/lib/dataplane-route";
 import { formatDurationMs, formatWatermark, operationDurationMs } from "@/lib/relative-time";
+
+interface OperationRuntimeState {
+  stage: string;
+  stage_started_at?: string | null;
+  worker_id?: string | null;
+}
 
 interface Operation {
   id: string;
@@ -60,8 +66,10 @@ interface Operation {
   completed_at?: string | null;
   status: string;
   error_message: string | null;
+  retry_count?: number | null;
   next_retry_at?: string | null;
   progress?: OperationProgress | null;
+  runtime?: OperationRuntimeState | null;
 }
 
 interface ChildOperationStatus {
@@ -90,8 +98,10 @@ type OperationDetails =
       started_at?: string | null;
       completed_at: string | null;
       error_message: string | null;
+      retry_count?: number | null;
       next_retry_at?: string | null;
       progress?: OperationProgress | null;
+      runtime?: OperationRuntimeState | null;
       result_metadata?: {
         items_count?: number;
         total_tokens?: number;
@@ -114,8 +124,10 @@ type OperationDetails =
       started_at?: never;
       completed_at?: never;
       error_message?: never;
+      retry_count?: never;
       next_retry_at?: never;
       progress?: never;
+      runtime?: never;
       result_metadata?: never;
       details?: never;
       child_operations?: never;
@@ -360,6 +372,46 @@ export function BankOperationsView({
     </TableCell>
   );
 
+  const renderRuntimeStage = (
+    runtime: OperationRuntimeState | null | undefined,
+    opts?: { compact?: boolean }
+  ) => {
+    if (!runtime?.stage) return null;
+    const stageMs = runtime.stage_started_at
+      ? operationDurationMs(runtime.stage_started_at, null, nowMs)
+      : null;
+    const elapsed = stageMs !== null ? formatDurationMs(stageMs) : null;
+    const title = [
+      runtime.stage,
+      elapsed ? `(${elapsed})` : null,
+      runtime.worker_id ? `@ ${runtime.worker_id}` : null,
+    ]
+      .filter(Boolean)
+      .join(" ");
+
+    if (opts?.compact) {
+      return (
+        <span
+          className="text-[11px] font-mono text-muted-foreground truncate max-w-[170px]"
+          title={title}
+        >
+          {runtime.stage}
+          {elapsed ? ` · ${elapsed}` : ""}
+        </span>
+      );
+    }
+
+    return (
+      <div className="rounded-lg border bg-muted/30 px-3 py-2 text-xs flex flex-wrap items-center gap-x-3 gap-y-1">
+        <span className="font-mono text-foreground">{runtime.stage}</span>
+        {elapsed && <span className="text-muted-foreground tabular-nums">{elapsed}</span>}
+        {runtime.worker_id && (
+          <span className="text-muted-foreground font-mono">{runtime.worker_id}</span>
+        )}
+      </div>
+    );
+  };
+
   // Render the last-known progress snapshot for a running operation. The worker writes
   // it per LLM batch / sub-batch; a snapshot that keeps advancing (and a heartbeat that
   // stays fresh) means a healthy long-running job, a frozen one means it may be stuck.
@@ -568,7 +620,7 @@ export function BankOperationsView({
       }
       const qs = before ? `?before=${encodeURIComponent(before)}` : "";
       const res = await fetch(
-        withBasePath(`/api/operations/${encodeURIComponent(currentBank)}${qs}`),
+        resolveDataplanePath(`/api/operations/${encodeURIComponent(currentBank)}${qs}`),
         { method: "DELETE" }
       );
       if (!res.ok) throw new Error("Failed");
@@ -834,11 +886,21 @@ export function BankOperationsView({
                       >
                         {op.updated_at ? formatHeartbeat(op.updated_at) : "—"}
                       </TableCell>
-                      <TableCell className="w-[300px]">
+                      <TableCell className="w-[340px]">
                         <div className="flex items-center gap-2 whitespace-nowrap">
                           {renderStatusBadge(op.status, op.error_message, op.next_retry_at)}
+                          {typeof op.retry_count === "number" && op.retry_count > 0 && (
+                            <span
+                              className="text-[11px] font-mono text-amber-600 dark:text-amber-400"
+                              title={op.error_message ?? undefined}
+                            >
+                              #{op.retry_count}
+                            </span>
+                          )}
                           {op.status === "processing" &&
                             renderProgress(op.progress, { compact: true })}
+                          {op.status === "processing" &&
+                            renderRuntimeStage(op.runtime, { compact: true })}
                         </div>
                       </TableCell>
                       <TableCell className="w-[150px] whitespace-nowrap">
@@ -1053,6 +1115,13 @@ export function BankOperationsView({
                     )}
                   </div>
 
+                  {selectedOperation.status === "processing" && selectedOperation.runtime && (
+                    <div>
+                      <div className="text-sm font-medium text-muted-foreground mb-1">Stage</div>
+                      {renderRuntimeStage(selectedOperation.runtime)}
+                    </div>
+                  )}
+
                   {/* Progress snapshot — only meaningful while the operation is in
                       flight. For a terminal operation the status badge + completed_at are
                       the truth; a leftover heartbeat would misleadingly read as in-progress. */}
@@ -1146,20 +1215,19 @@ export function BankOperationsView({
                           {t("viewDocument")}
                         </Button>
                       )}
-                      {/* Export archives are downloadable straight from the completed
-                          operation — the stored file is proxied through the CP so the
-                          browser gets an attachment. */}
                       {typeof selectedOperation.result_metadata?.download_url === "string" && (
                         <Button
                           variant="outline"
                           size="sm"
                           className="text-xs"
                           onClick={() => {
-                            const url = withBasePath(
-                              `/api/files/download?path=${encodeURIComponent(
-                                String(selectedOperation.result_metadata?.download_url)
-                              )}`
-                            );
+                            const url = selectedOperation.result_metadata?.download_url;
+                            if (
+                              typeof url !== "string" ||
+                              (!url.startsWith("/v1/default/files/download/") &&
+                                !/^https?:\/\//i.test(url))
+                            )
+                              return;
                             const a = document.createElement("a");
                             a.href = url;
                             a.download = String(

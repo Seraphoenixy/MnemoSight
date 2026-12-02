@@ -27,7 +27,11 @@ const eslintConfig = [
     rules: { "@typescript-eslint/no-require-imports": "off" },
   },
   {
-    ignores: [".next*/", "out/", "build/", "standalone/", "coverage/", "next-env.d.ts"],
+    files: ["src/shims/next-image.tsx"],
+    rules: { "@next/next/no-img-element": "off" },
+  },
+  {
+    ignores: [".next*/", "dist/", "out/", "build/", "standalone/", "coverage/", "next-env.d.ts"],
   },
 ];
 

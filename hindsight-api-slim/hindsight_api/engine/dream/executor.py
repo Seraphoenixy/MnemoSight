@@ -27,11 +27,13 @@ async def _encode_one(embeddings: Any, text: str) -> list[float] | None:
     return [float(x) for x in res[0]]
 
 
-async def _rewrite_unit_text(memory_engine: Any, conn: Any, bank_id: str, unit_id: str, new_text: str) -> None:
+async def _rewrite_unit_text(
+    memory_engine: Any, conn: Any, bank_id: str, unit_id: str, new_text: str, absorbed_ids: list[str]
+) -> None:
     """Update a memory unit's text and refresh its embedding via the memories store."""
     emb = await _encode_one(memory_engine.embeddings, new_text)
     await get_memories().rewrite_dream_unit_text(
-        conn=conn, bank_id=bank_id, unit_id=unit_id, new_text=new_text, embedding=emb
+        conn=conn, bank_id=bank_id, unit_id=unit_id, new_text=new_text, embedding=emb, absorbed_ids=absorbed_ids
     )
 
 
@@ -56,6 +58,7 @@ async def apply_dream_proposals(
     applied: list[str] = []
     skipped: list[dict[str, str]] = []
     total_purged = 0
+    total_archived = 0
     touched_observations = False
 
     if request_context is not None:
@@ -94,6 +97,12 @@ async def apply_dream_proposals(
                 }
                 scope_set = set(scopes.values())
                 skill_action = action_type in (DreamActionType.CREATE_SKILL, DreamActionType.REFINE_SKILL)
+                origins = {
+                    unit["project_id"]
+                    or (scope.removeprefix("project:") if scope and scope.startswith("project:") else None)
+                    for unit in locked
+                    for scope in (scopes[unit["id"]],)
+                }
                 cross_project = len(scope_set) > 1
                 global_skill = skill_action and payload.get("target_scope") == "global"
                 reason = None
@@ -101,12 +110,22 @@ async def apply_dream_proposals(
                     reason = "proposal_expired"
                 elif not source_ids or set(source_ids) != current.keys() or current.keys() != snapshots.keys():
                     reason = "sources_missing"
-                elif None in scope_set or (cross_project and (not global_skill or "" in scope_set)):
+                elif None in scope_set or (cross_project and not skill_action):
                     reason = "scope_changed"
                 elif any(
                     any(unit[field] != snapshots[uid].get(field) for field in ("text", "context", "fact_type"))
                     or sorted(unit["tags"]) != sorted(snapshots[uid].get("tags", []))
                     or ("scope" in snapshots[uid] and scopes[uid] != snapshots[uid]["scope"])
+                    or ("state_key" in snapshots[uid] and unit["state_key"] != snapshots[uid]["state_key"])
+                    or (
+                        "source_memory_ids" in snapshots[uid]
+                        and sorted(str(source_id) for source_id in (unit["source_memory_ids"] or []))
+                        != snapshots[uid]["source_memory_ids"]
+                    )
+                    or (
+                        snapshots[uid].get("updated_at") is not None
+                        and unit["updated_at"].isoformat() != snapshots[uid]["updated_at"]
+                    )
                     for uid, unit in current.items()
                 ):
                     reason = "sources_changed"
@@ -128,6 +147,11 @@ async def apply_dream_proposals(
                     survivor_id = str(payload.get("survivor_id") or "")
                     purge_ids = [str(x) for x in (payload.get("absorb_or_purge_ids") or []) if str(x) != survivor_id]
                     merged_text = str(payload.get("merged_text") or "").strip()
+                    if action_type == DreamActionType.SUPERSEDE_AND_PURGE and {
+                        item.get("old_id") for item in payload.get("supersession_evidence", [])
+                    } != set(purge_ids):
+                        skipped.append({"id": pid, "reason": "requires_reassessment"})
+                        continue
                     if (
                         survivor_id not in current
                         or not purge_ids
@@ -138,13 +162,28 @@ async def apply_dream_proposals(
                         skipped.append({"id": pid, "reason": "invalid_payload"})
                         continue
 
-                    await _rewrite_unit_text(memory_engine, conn, bank_id, survivor_id, merged_text)
-                    if purge_ids:
+                    is_observation = current[survivor_id]["fact_type"] == "observation"
+                    await _rewrite_unit_text(
+                        memory_engine, conn, bank_id, survivor_id, merged_text, purge_ids if is_observation else []
+                    )
+                    if action_type == DreamActionType.SUPERSEDE_AND_PURGE or not is_observation:
+                        for unit_id in purge_ids:
+                            archived = await memories.invalidate_memory(
+                                conn=conn,
+                                fq_table=fq_table,
+                                bank_id=bank_id,
+                                unit_id=unit_id,
+                                reason=f"dream_superseded:{pid}:{survivor_id}",
+                            )
+                            if not archived:
+                                raise RuntimeError(f"Failed to archive reviewed Dream source {unit_id}")
+                            total_archived += 1
+                    else:
                         deleted = await memories.delete_memories(
                             conn=conn, ops=ops, fq_table=fq_table, bank_id=bank_id, unit_ids=purge_ids
                         )
                         total_purged += int(deleted or 0)
-                    if current[survivor_id]["fact_type"] == "observation":
+                    if is_observation:
                         touched_observations = True
 
                 elif action_type == DreamActionType.DECAY_PURGE:
@@ -162,7 +201,13 @@ async def apply_dream_proposals(
 
                 elif action_type == DreamActionType.PROMOTE_RULE:
                     rule_content = str(payload.get("rule_content") or "").strip()
-                    if not rule_content or payload.get("scope") != "global":
+                    quote = str(payload.get("source_quote") or "").strip()
+                    if (
+                        not rule_content
+                        or payload.get("scope") != "global"
+                        or not quote
+                        or not any(quote in unit["text"] for unit in locked)
+                    ):
                         skipped.append({"id": pid, "reason": "invalid_rule_payload"})
                         continue
                     await wr_service.add_dream_rule(conn, content=rule_content)
@@ -173,12 +218,14 @@ async def apply_dream_proposals(
                     trigger_desc = str(payload.get("trigger_description") or "").strip()
                     content_md = str(payload.get("content_markdown") or "").strip()
                     target_scope = "global" if global_skill else "project"
-                    if global_skill:
-                        project_id = None
+                    project_id = next(iter(origins)) if not global_skill and len(origins) == 1 else None
                     absorb_ids = [str(x) for x in (payload.get("absorb_source_ids") or [])]
                     if (
                         not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", slug)
                         or not content_md
+                        or len(payload.get("cases", [])) < 2
+                        or not payload.get("evidence")
+                        or (global_skill and (None in origins or len(origins) < 2))
                         or (not global_skill and project_id is None)
                         or payload.get("project_id", project_id) != project_id
                         or not set(absorb_ids).issubset(current)
@@ -256,7 +303,13 @@ async def apply_dream_proposals(
                             skipped.append({"id": pid, "reason": "skill_already_exists"})
                             continue
 
-                    if purge_promoted_sources and absorb_ids and not global_skill:
+                    if (
+                        purge_promoted_sources
+                        and absorb_ids
+                        and not global_skill
+                        and not cross_project
+                        and scope != "scope:shared"
+                    ):
                         deleted = await memories.delete_memories(
                             conn=conn, ops=ops, fq_table=fq_table, bank_id=bank_id, unit_ids=absorb_ids
                         )
@@ -280,13 +333,15 @@ async def apply_dream_proposals(
                 )
                 applied.append(pid)
 
-        if hasattr(memory_engine, "notify_sync_local_write"):
-            memory_engine.notify_sync_local_write()
-
     if touched_observations and hasattr(memory_engine, "submit_async_refresh_mental_model"):
         logger.debug("Dream applied observation updates on bank=%s", bank_id)
 
-    return {"applied": applied, "skipped": skipped, "purged_memories": total_purged}
+    return {
+        "applied": applied,
+        "skipped": skipped,
+        "purged_memories": total_purged,
+        "archived_memories": total_archived,
+    }
 
 
 async def reject_dream_proposals(

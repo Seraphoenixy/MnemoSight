@@ -13,13 +13,14 @@
  * tests/test_list_time_window_mapping.py; the two must stay in step.
  */
 
+import type { MockedFunction } from "vitest";
 import { HindsightClient } from "../src";
 import * as sdk from "../generated/sdk.gen";
 
-jest.mock("../generated/sdk.gen");
+vi.mock("../generated/sdk.gen");
 
-const mockedListMemories = sdk.listMemories as jest.MockedFunction<typeof sdk.listMemories>;
-const mockedListDocuments = sdk.listDocuments as jest.MockedFunction<typeof sdk.listDocuments>;
+const mockedListMemories = sdk.listMemories as MockedFunction<typeof sdk.listMemories>;
+const mockedListDocuments = sdk.listDocuments as MockedFunction<typeof sdk.listDocuments>;
 
 describe("list time window mapping", () => {
   let client: HindsightClient;

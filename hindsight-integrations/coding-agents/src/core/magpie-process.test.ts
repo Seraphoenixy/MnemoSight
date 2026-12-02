@@ -8,7 +8,7 @@ import { sessionRetainBlocked } from "./session-cache";
 import { ensureControlPlaneStarted } from "./control-plane";
 import { isServerHealthy } from "./daemon";
 import { openManagementPage } from "./management-browser";
-import { runHostInstaller } from "./magpie-hosts";
+import { runHostInstaller, updateInjectionRuntime } from "./magpie-hosts";
 
 const state = vi.hoisted(() => ({ home: "" }));
 vi.mock("node:os", async (original) => ({
@@ -21,6 +21,7 @@ vi.mock("./management-browser", () => ({ openManagementPage: vi.fn() }));
 vi.mock("./magpie-hosts", async (original) => ({
   ...(await original<typeof import("./magpie-hosts")>()),
   runHostInstaller: vi.fn(),
+  updateInjectionRuntime: vi.fn(),
 }));
 const cfg = resolveConfig({ serverMode: "daemon" });
 const initialConfigPath = process.env.HINDSIGHT_CONFIG;
@@ -56,6 +57,19 @@ it("reports API health and its UI URL", async () => {
     url: "http://127.0.0.1:8888/ui/",
   });
   expect(readFileSync(file, "utf8")).toContain("window.hindsightProcessState = ");
+});
+
+it("updates the shared runtime once without running a host installer", async () => {
+  const updateRequest = request("injection-update");
+  vi.mocked(updateInjectionRuntime).mockResolvedValue("0.9.1");
+  expect(await executeProcessRequest(cfg, 8888, updateRequest, file)).toBe(true);
+  expect(await executeProcessRequest(cfg, 8888, updateRequest, file)).toBe(false);
+  expect(updateInjectionRuntime).toHaveBeenCalledTimes(1);
+  expect(runHostInstaller).not.toHaveBeenCalled();
+  expect((await publishProcessState(cfg, 8888, file, updateRequest)).operation).toMatchObject({
+    phase: "done",
+    message: "共享注入运行时已更新至 0.9.1，校验码一致",
+  });
 });
 it.each(["start", "open"] as const)("runs %s once across request replays", async (action) => {
   await executeProcessRequest(cfg, 8888, request(action), file);
@@ -212,6 +226,7 @@ it("toggles global host injection in coding-agent.json while preserving existing
       host: "claude-code",
     };
     vi.mocked(runHostInstaller).mockResolvedValueOnce({
+      version: "0.9.1",
       warnings: [
         "codex: add `hooks = true` under your existing [features] section in ~/.codex/config.toml",
       ],

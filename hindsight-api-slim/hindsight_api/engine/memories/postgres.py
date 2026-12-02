@@ -446,6 +446,46 @@ class PostgresMemories(MemoriesExtension):
             conn=conn, fq_table=fq_store_table, bank_id=bank_id, fact_types=fact_types, scopes=scopes, limit=limit
         )
 
+    async def find_observations_by_state_key(
+        self,
+        *,
+        conn,
+        fq_table,
+        bank_id: str,
+        state_key: str,
+        scope_tags: list[str] | None = None,
+        limit: int = 5,
+    ) -> list[StoredMemory]:
+        return await reads.find_observations_by_state_key(
+            conn=conn,
+            fq_table=fq_store_table,
+            bank_id=bank_id,
+            state_key=state_key,
+            scope_tags=scope_tags,
+            limit=limit,
+        )
+
+    async def find_superseded_state_facts(
+        self,
+        *,
+        conn,
+        fq_table,
+        bank_id: str,
+        state_key: str,
+        exclude_ids: list[str],
+        older_than: datetime | None,
+        scope_tags: list[str] | None = None,
+    ) -> list[str]:
+        return await reads.find_superseded_state_facts(
+            conn=conn,
+            fq_table=fq_store_table,
+            bank_id=bank_id,
+            state_key=state_key,
+            exclude_ids=exclude_ids,
+            older_than=older_than,
+            scope_tags=scope_tags,
+        )
+
     async def mark_consolidated(
         self,
         *,
@@ -1807,12 +1847,26 @@ class PostgresMemories(MemoriesExtension):
         )
 
     async def record_recall_hits(self, *, conn, fq_table, bank_id: str, unit_ids: list[str]) -> None:
-        await pg_writes.record_recall_hits(conn=conn, fq_table=fq_store_table, bank_id=bank_id, unit_ids=unit_ids)
+        await writes.record_recall_hits(conn=conn, fq_table=fq_store_table, bank_id=bank_id, unit_ids=unit_ids)
 
     async def load_dream_units(self, *, conn, bank_id: str, **kwargs: Any) -> list[dict[str, Any]]:
         from .pg import dream as pg_dream
 
         return await pg_dream.load_dream_units(conn, bank_id=bank_id, **kwargs)
+
+    async def load_dream_neighborhood(
+        self, *, conn, bank_id: str, project_id: str | None, cursor, limit: int, fact_type: str | None = None
+    ):
+        from .pg import dream as pg_dream
+
+        return await pg_dream.load_dream_neighborhood(
+            conn,
+            bank_id=bank_id,
+            project_id=project_id,
+            cursor=cursor,
+            limit=limit,
+            fact_type=fact_type,
+        )
 
     async def lock_dream_sources(self, *, conn, bank_id: str, unit_ids: list[str]) -> list[Any]:
         from .pg import dream as pg_dream
@@ -1827,11 +1881,17 @@ class PostgresMemories(MemoriesExtension):
         unit_id: str,
         new_text: str,
         embedding: list[float] | None = None,
+        absorbed_ids: list[str] | None = None,
     ) -> None:
         from .pg import dream as pg_dream
 
         await pg_dream.rewrite_dream_unit_text(
-            conn, bank_id=bank_id, unit_id=unit_id, new_text=new_text, embedding=embedding
+            conn,
+            bank_id=bank_id,
+            unit_id=unit_id,
+            new_text=new_text,
+            embedding=embedding,
+            absorbed_ids=absorbed_ids,
         )
 
     async def expand_memories(self, *, conn, fq_table, bank_id: str, unit_ids: list[uuid.UUID]) -> list:

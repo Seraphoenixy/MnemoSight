@@ -512,7 +512,11 @@ def create_llm_provider(
         return providers.AnthropicLLM(*args, timeout=timeout, default_headers=default_headers, extra_body=extra_body)
     if provider == "openai-responses":
         return providers.OpenAIResponsesLLM(
-            *args, timeout=timeout, openai_service_tier=openai_service_tier, default_headers=default_headers, extra_body=extra_body
+            *args,
+            timeout=timeout,
+            openai_service_tier=openai_service_tier,
+            default_headers=default_headers,
+            extra_body=extra_body,
         )
     if provider == "openai" and base_url == MANAGED_LLAMA_CPP_URL:
         from ..config import get_config
@@ -535,7 +539,8 @@ def create_llm_provider(
         )
     assert provider == "openai"
     return providers.OpenAICompatibleLLM(
-        *args, timeout=timeout,
+        *args,
+        timeout=timeout,
         openai_service_tier=openai_service_tier,
         extra_body=extra_body,
         default_headers=default_headers,

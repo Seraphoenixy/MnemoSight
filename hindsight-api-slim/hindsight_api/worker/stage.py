@@ -16,6 +16,7 @@ import time
 from collections.abc import Callable
 from contextvars import ContextVar
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 
 
 @dataclass
@@ -24,6 +25,7 @@ class StageHolder:
 
     stage: str = "init"
     updated_at: float = field(default_factory=time.monotonic)
+    wall_updated_at: datetime = field(default_factory=lambda: datetime.now(UTC))
     #: Optional callback fired on every stage change, used by the poller to push
     #: back an *idle* wall-clock ceiling (see ``_WallCeiling.extends_on_progress``).
     #: Push, not polling: a stage change is exactly the progress signal, so there
@@ -59,6 +61,7 @@ def set_stage(name: str) -> None:
         return
     holder.stage = name
     holder.updated_at = time.monotonic()
+    holder.wall_updated_at = datetime.now(UTC)
     if holder.on_progress is not None:
         holder.on_progress()
 

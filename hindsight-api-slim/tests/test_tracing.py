@@ -13,7 +13,6 @@ from hindsight_api.tracing import (
     PROVIDER_NAME_MAPPING,
     GenAIAttributes,
     LLMSpanRecorder,
-    NoOpLLMSpanRecorder,
     _truncate_content,
     create_operation_span,
     initialize_tracing,
@@ -42,22 +41,6 @@ def test_truncate_content_long():
     assert len(result) < len(content)
     assert "[TRUNCATED:" in result
     assert result.startswith("x" * 100)
-
-
-def test_noop_span_recorder():
-    """Test that NoOpLLMSpanRecorder doesn't raise errors."""
-    recorder = NoOpLLMSpanRecorder()
-    # Should not raise any errors
-    recorder.record_llm_call(
-        provider="openai",
-        model="gpt-4",
-        scope="test",
-        messages=[{"role": "user", "content": "test"}],
-        response_content="test response",
-        input_tokens=10,
-        output_tokens=5,
-        duration=1.0,
-    )
 
 
 def test_llm_span_recorder_format_messages():

@@ -41,7 +41,6 @@
  * This is the only opencode2-specific file besides the entrypoint; everything it uses is in ../core.
  */
 import { z } from "zod";
-import type { Plugin } from "@opencode/plugin";
 
 import { resolveHostMemory } from "../core/host-client";
 import { describeError } from "../core/log";
@@ -49,14 +48,37 @@ import { diag } from "../core/diag";
 import { RuntimeCore } from "../core/runtime";
 import type { ToolSpec } from "../core/page-tools";
 import { readOpencode2Messages, type Oc2Message } from "../core/transcript-opencode2";
-import { readPackagedSkills } from "../core/skill-sync";
+import { readPackagedSkills, type PackagedSkill } from "../core/skill-sync";
 import { resolveProjectDirectory } from "./plugin-entry";
 
-/** The v2 SDK exports its plugin surface as a namespace (`export * as Plugin`), so the interface a
- *  default export must satisfy is `Plugin.Plugin`. */
-type Opencode2Plugin = Plugin.Plugin;
-/** The setup context the host hands a plugin — the half of it this adapter uses. */
-type Opencode2Context = Parameters<Opencode2Plugin["setup"]>[0];
+interface Opencode2Registry<Entry> {
+  transform(callback: (draft: { add(entry: Entry): void }) => void): Promise<unknown>;
+}
+
+export interface Opencode2Context {
+  location?: { directory?: string; project?: { directory?: string } };
+  session: {
+    context(request: { sessionID: string }): Promise<unknown>;
+    hook(
+      name: "prompt",
+      callback: (input: { sessionID: string; prompt?: { text?: string } }) => Promise<void>
+    ): Promise<unknown>;
+    synthetic(request: {
+      sessionID: string;
+      text: string;
+      description: string;
+      resume: false;
+    }): Promise<unknown>;
+  };
+  event: { subscribe(options: { signal: AbortSignal }): AsyncIterable<Oc2Event> };
+  tool: Opencode2Registry<ReturnType<typeof toOpencode2Tool>>;
+  skill: Opencode2Registry<PackagedSkill & { id: string }>;
+}
+
+interface Opencode2Plugin {
+  id: string;
+  setup(context: Opencode2Context): Promise<(() => void) | undefined>;
+}
 
 /**
  * Events that mean "the assistant has finished and the completed exchange is readable" — the
@@ -131,7 +153,7 @@ function toOpencode2Tool(spec: ToolSpec) {
 async function registerCompanionSkill(ctx: Opencode2Context, harness: string): Promise<void> {
   for (const { name, ...skill } of readPackagedSkills()) {
     try {
-      await ctx.skill.transform((draft) => draft.add({ id: name, name, ...skill } as never));
+      await ctx.skill.transform((draft) => draft.add({ id: name, name, ...skill }));
       diag(harness, "skill_registered", { id: name });
     } catch (e) {
       diag(harness, "skill_register_failed", { id: name, error: describeError(e) });
@@ -214,16 +236,15 @@ export async function wireOpencode2Runtime(
   const events = new AbortController();
   void (async () => {
     for await (const event of ctx.event.subscribe({ signal: events.signal })) {
-      const e = event as Oc2Event;
-      const sessionID = e.data?.sessionID;
+      const sessionID = event.data?.sessionID;
       if (!sessionID || !ownSessions.has(sessionID)) continue;
       // A compaction counts as a new session start (#6527): the next prompt delivers memory again.
-      if (e.type === "session.compaction.ended") {
+      if (event.type === "session.compaction.ended") {
         core.onCompacted(sessionID);
         continue;
       }
-      if (!e.type || !IDLE_EVENTS.has(e.type)) continue;
-      diag(harness, "idle_signal", { signal: e.type, session: sessionID });
+      if (!event.type || !IDLE_EVENTS.has(event.type)) continue;
+      diag(harness, "idle_signal", { signal: event.type, session: sessionID });
       // Deliberately NOT awaited: a retain must never stall delivery of the next event.
       void core.onSessionIdle(sessionID);
     }

@@ -47,6 +47,7 @@ def test_openai_compatible_provider_impl_receives_timeout():
     llm = LLMConfig(provider="openai", api_key="k", base_url="", model="gpt-4o-mini", timeout=250.0)
     assert llm._provider_impl.timeout == 250.0
 
+
 def test_anthropic_passes_the_resolved_timeout_to_its_sdk_client():
     """Anthropic silently used its own 300 s default because none was threaded."""
     llm = LLMConfig(provider="anthropic", api_key="k", base_url="", model="claude-sonnet-4-20250514", timeout=45.0)
@@ -60,8 +61,6 @@ def test_anthropic_timeout_falls_back_when_unconfigured():
 
     llm = LLMConfig(provider="anthropic", api_key="k", base_url="", model="claude-sonnet-4-20250514")
     assert llm._provider_impl._client.timeout.read == _DEFAULT_ANTHROPIC_TIMEOUT
-
-
 
 
 def test_timeout_none_falls_back_to_provider_default(monkeypatch):

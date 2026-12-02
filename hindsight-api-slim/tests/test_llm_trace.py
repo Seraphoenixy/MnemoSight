@@ -522,10 +522,6 @@ async def test_retain_extract_success_records_usage_once(registered_recorder):
 # ── real provider: litellm tool-call arg-parse failure keeps usage (#2387) ────
 
 
-
-
-
-
 @pytest.mark.asyncio
 async def test_configured_provider_binds_bank_context(registered_recorder):
     llm = LLMProvider(provider="mock", api_key="", base_url="", model="mock")
