@@ -6,7 +6,7 @@ is already billed for the overall operation; sub-recalls are implementation
 details that should not generate additional billing events.
 """
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -23,7 +23,6 @@ class _FakeRequestContext:
     api_key_id: str | None = None
     tenant_id: str | None = None
     internal: bool = False
-    mcp_authenticated: bool = False
     user_initiated: bool = False
 
 

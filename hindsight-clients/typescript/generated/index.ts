@@ -92,6 +92,7 @@ export {
   importDocuments,
   ingestKnowledgeFiles,
   ingestKnowledgeTexts,
+  issueAgentTokenV1AuthPakeAgentTokenPost,
   listAuditLogs,
   listBankAliases,
   listBanks,
@@ -159,6 +160,7 @@ export {
   updateWorkingRule,
 } from "./sdk.gen";
 export type {
+  AgentTokenResponse,
   AddBackgroundRequest,
   AddBankBackgroundData,
   AddBankBackgroundError,
@@ -717,6 +719,9 @@ export type {
   LabelGroupInput,
   LabelGroupOutput,
   LabelValue,
+  IssueAgentTokenV1AuthPakeAgentTokenPostData,
+  IssueAgentTokenV1AuthPakeAgentTokenPostResponse,
+  IssueAgentTokenV1AuthPakeAgentTokenPostResponses,
   ListAuditLogsData,
   ListAuditLogsError,
   ListAuditLogsErrors,

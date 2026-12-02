@@ -24,7 +24,6 @@ class RequestContext:
     api_key_id: str | None = None  # UUID of the API key used for authentication
     tenant_id: str | None = None  # Tenant identifier (set by extension after auth)
     internal: bool = False  # True for background/internal operations (skips extension auth)
-    mcp_authenticated: bool = False  # True when MCP transport auth already validated (skips tenant re-auth)
     user_initiated: bool = False  # True for async operations that originated from a user request
     # True when this operation runs as a sub-step of a larger operation the caller is already
     # accounted for — e.g. a search a reflect issues against a linked bank on the caller's behalf.
@@ -66,7 +65,6 @@ class RequestContext:
     # re-running the tenant extension for each would bill a deployment two or
     # three identity lookups per request for a single caller. Scoped to this
     # object, which the transports build per request; `internal` and
-    # `mcp_authenticated` contexts skip authentication entirely and never set it.
     authenticated_schema: str | None = None
 
     def raise_if_cancelled(self) -> None:

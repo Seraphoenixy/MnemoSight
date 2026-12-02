@@ -81,7 +81,7 @@ sys.exit(9 if os.path.basename(sys.argv[0]) == 'uv' else 0)
     assert all(call.cwd == str(root) for call in npm_calls)
     dev_call = next(call for call in npm_calls if "dev" in call.args)
     assert dev_call.port == "19999"
-    assert dev_call.dataplane == ("http://localhost:18888" if entrypoint == "start.sh" else "http://localhost:8888")
+    assert dev_call.dataplane == ("http://localhost:18888" if entrypoint == "start.sh" else "http://127.0.0.1:8888")
     if entrypoint == "start.sh":
         assert result.returncode == 1  # The stubbed API exits; the real cleanup path is retained.
         api_call = next(call for call in records if call.command == "uv")

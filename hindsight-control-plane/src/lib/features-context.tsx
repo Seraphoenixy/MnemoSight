@@ -11,7 +11,7 @@ interface Features {
   worker: boolean;
   bank_config_api: boolean;
   bank_llm_health: boolean;
-  access_key_auth: boolean;
+  pake_enabled: boolean;
   document_export_api: boolean;
   document_import_api: boolean;
   knowledge_banks: boolean;
@@ -34,7 +34,7 @@ const defaultFeatures: Features = {
   worker: false,
   bank_config_api: false,
   bank_llm_health: false,
-  access_key_auth: false,
+  pake_enabled: false,
   document_export_api: false,
   document_import_api: false,
   knowledge_banks: false,
@@ -48,7 +48,13 @@ const defaultFeatures: Features = {
 
 const FeaturesContext = createContext<FeaturesContextType | undefined>(undefined);
 
-export function FeaturesProvider({ children }: { children: React.ReactNode }) {
+export function FeaturesProvider({
+  children,
+  pakeEnabled = false,
+}: {
+  children: React.ReactNode;
+  pakeEnabled?: boolean;
+}) {
   const pathname = usePathname();
   const skipFetch = shouldDeferDataplaneFetch(pathname);
   const [features, setFeatures] = useState<Features | null>(null);
@@ -61,29 +67,29 @@ export function FeaturesProvider({ children }: { children: React.ReactNode }) {
     try {
       const response = await client.getVersion();
       loadedRef.current = true;
-      setFeatures({ ...defaultFeatures, ...response.features });
+      setFeatures({ ...defaultFeatures, ...response.features, pake_enabled: pakeEnabled });
       setError(null);
     } catch (err) {
       console.error("Error loading features:", err);
       setError("Failed to load feature flags");
       // Use defaults on error
-      setFeatures(defaultFeatures);
+      setFeatures({ ...defaultFeatures, pake_enabled: pakeEnabled });
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [pakeEnabled]);
 
   useEffect(() => {
     if (skipFetch) {
       if (!loadedRef.current) {
-        setFeatures((prev) => prev ?? defaultFeatures);
+        setFeatures((prev) => prev ?? { ...defaultFeatures, pake_enabled: pakeEnabled });
         setLoading(false);
       }
       return;
     }
     if (loadedRef.current) return;
     void loadFeatures();
-  }, [skipFetch, loadFeatures]);
+  }, [skipFetch, loadFeatures, pakeEnabled]);
 
   return (
     <FeaturesContext.Provider value={{ features, loading, error, refreshFeatures: loadFeatures }}>

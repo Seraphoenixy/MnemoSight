@@ -524,11 +524,11 @@ and reinterpreting them would be guesswork. Bank naming changes too: this packag
 
 Three modes, chosen once when you install (`install` asks on a terminal; pass `--server` to script it):
 
-| mode          | what runs                                 | needs                                    |
-| ------------- | ----------------------------------------- | ---------------------------------------- |
-| `cloud`       | Hindsight Cloud (default)                 | an API token                             |
-| `self-hosted` | a Hindsight server you already run        | its URL                                  |
-| `daemon`      | a local `hindsight-embed` on this machine | `uv` on PATH + an LLM key for extraction |
+| mode          | what runs                               | needs                      |
+| ------------- | --------------------------------------- | -------------------------- |
+| `cloud`       | Hindsight Cloud (default)               | an API token               |
+| `self-hosted` | a Hindsight server you already run      | its URL                    |
+| `daemon`      | a local `hindsight-api` on this machine | `mnemosight-api` installed |
 
 ```bash
 npx @vectorize-io/hindsight-coding-agents install claude-code --server daemon
@@ -540,48 +540,19 @@ Re-running `install` never re-asks: a config that already names a server is left
 
 ### Local daemon mode
 
-Nothing to sign up for and nothing to host — memory runs on your machine. The plugin starts
-`hindsight-embed` on demand at `127.0.0.1:9077` and points every agent at it.
+Install `mnemosight-api` so `hindsight-api` is on PATH, or set `HINDSIGHT_API_COMMAND` to its executable path. In daemon mode, the plugin starts `hindsight-api --daemon` on the configured `apiPort` (default 8888). The API serves memory and `/ui/` on that one port. A healthy API already on the port is reused. Cold starts run in a detached process so hooks keep responding.
 
-- **A server already on the port is adopted, never restarted** — so one daemon serves every agent
-  and every repo, and your own `hindsight-embed` is reused if you already run one.
-- **Cold starts happen in the background.** The first start downloads the daemon and loads models,
-  which takes longer than any hook is allowed to run, so it is launched detached at session start.
-  Foreground hooks give the local health check up to 500 ms. While it is unavailable, they skip
-  memory requests for that event and keep recording local usage and any applicable transcript.
-- **It keeps running** until you stop it. There is deliberately no stop-on-exit: one daemon is
-  shared, so ending one session must not cut memory out from under another agent still working.
-- **macOS additionally needs a current Rust toolchain.** `litellm` (a transitive dependency of the
-  API) publishes wheels only for Linux and Windows, so a Mac compiles it from source through
-  maturin and its crates pin a recent `rustc`. Install from [rustup.rs](https://rustup.rs) and keep
-  it updated — an out-of-date toolchain fails as surely as a missing one. Linux and Windows install
-  from wheels and need none of this.
-- **Fact extraction runs locally**, so it needs an LLM. `HINDSIGHT_API_LLM_PROVIDER` wins if set;
-  otherwise the first of `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `GROQ_API_KEY`;
-  otherwise the Claude Code CLI, which needs no key. `install` tells you which it found.
+The daemon stores settings in `~/.hindsight/server.env` by default. Set `HINDSIGHT_API_ENV_FILE` to use another path. Configure the model and restart in the authenticated `/ui/settings` page. Use Magpie's PAKE form to put a Bearer token into the Coding Agents config when MCP authentication is enabled.
 
 <!-- skill:begin skill="setup" title="Local daemon settings (daemon mode)" -->
 
-Daemon settings keep the names the old per-agent Claude Code plugin used, so an existing
-environment carries over unchanged:
+| field             | env                           | default       | meaning                                                              |
+| ----------------- | ----------------------------- | ------------- | -------------------------------------------------------------------- |
+| `serverMode`      | `HINDSIGHT_SERVER_MODE`       | `self-hosted` | `cloud`, `self-hosted`, or `daemon`                                  |
+| `apiPort`         | `HINDSIGHT_API_PORT`          | `8888`        | local API port in daemon mode                                        |
+| `daemonAutoStart` | `HINDSIGHT_DAEMON_AUTO_START` | `true`        | start the API at session start; `false` only uses an existing server |
 
-| field               | env                             | default        | meaning                                                                        |
-| ------------------- | ------------------------------- | -------------- | ------------------------------------------------------------------------------ |
-| `serverMode`        | `HINDSIGHT_SERVER_MODE`         | `daemon`       | `cloud` \| `self-hosted` \| `daemon`                                           |
-| `apiPort`           | `HINDSIGHT_API_PORT`            | `9077`         | port the local daemon listens on                                               |
-| `daemonIdleTimeout` | `HINDSIGHT_DAEMON_IDLE_TIMEOUT` | —              | deprecated, ignored: the daemon no longer exits on its own                     |
-| `daemonProfile`     | `HINDSIGHT_DAEMON_PROFILE`      | `coding-agent` | which local database it uses                                                   |
-| `daemonAutoStart`   | `HINDSIGHT_DAEMON_AUTO_START`   | `true`         | start the daemon on session start; `false` only uses an already-running server |
-| `embedVersion`      | `HINDSIGHT_EMBED_VERSION`       | `latest`       | which `hindsight-embed` release to run                                         |
-| `embedPackagePath`  | `HINDSIGHT_EMBED_PACKAGE_PATH`  | —              | run a local checkout instead (development)                                     |
-
-Auto-start only ever reuses a profile that already exists; a host opening a session never creates
-one. Configure the profile once — the management panel's Local settings page, or
-`hindsight-embed profile create` — and every later session starts the same daemon. Set
-`daemonAutoStart: false` to leave the daemon's lifecycle entirely to that explicit surface.
-
-Any `HINDSIGHT_API_*` variable you export is forwarded to the daemon, so server-side settings need
-no equivalent here.
+Any `HINDSIGHT_API_*` variables exported to the plugin are forwarded to the daemon.
 
 <!-- skill:end -->
 

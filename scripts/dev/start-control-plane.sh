@@ -18,24 +18,14 @@ npm run build -w @mnemosight/client
 echo "✅ SDK built successfully"
 echo ""
 
-echo "🚀 Starting Control Plane (Next.js dev server)..."
-# Save caller-provided values before .env can overwrite them
-_CALLER_PORT="${PORT:-}"
-_CALLER_DATAPLANE_URL="${HINDSIGHT_CP_DATAPLANE_API_URL:-}"
-
+echo "🚀 Starting Control Plane (Vite)..."
+ENV_ARGS=()
 if [ -f "$ROOT_DIR/.env" ]; then
-  echo "📄 Loading environment from $ROOT_DIR/.env"
-  # Load env vars from root .env file
-  set -a
-  source "$ROOT_DIR/.env"
-  set +a
+  ENV_ARGS=("--env-file=$ROOT_DIR/.env")
 fi
 
-# Map prefixed env vars to Next.js standard vars
-export HOSTNAME="${HINDSIGHT_CP_HOSTNAME:-0.0.0.0}"
-# Caller-provided values take priority over .env
-export PORT="${_CALLER_PORT:-${HINDSIGHT_CP_PORT:-9999}}"
-export HINDSIGHT_CP_DATAPLANE_API_URL="${_CALLER_DATAPLANE_URL:-${HINDSIGHT_CP_DATAPLANE_API_URL:-http://localhost:8888}}"
+export PORT="$(node "${ENV_ARGS[@]}" -p "process.env.PORT || process.env.HINDSIGHT_CP_PORT || 9999")"
+export HINDSIGHT_CP_DATAPLANE_API_URL="$(node "${ENV_ARGS[@]}" -p "process.env.HINDSIGHT_CP_DATAPLANE_API_URL || 'http://127.0.0.1:8888'")"
 
 # Run dev server
 npm run dev -w @mnemosight/control-plane

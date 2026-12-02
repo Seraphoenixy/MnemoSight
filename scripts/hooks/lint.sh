@@ -167,9 +167,8 @@ if changed uv.lock package-lock.json pyproject.toml package.json .python-version
     LINT_ALL=1
 fi
 
-# The Python packages import each other (hindsight-dev and hindsight-embed use
-# hindsight_api), so a change to any of them type-checks all three.
-PYTHON_PACKAGES=(hindsight-api-slim/ hindsight-dev/ hindsight-embed/)
+# hindsight-dev imports hindsight_api, so changes to either package check both.
+PYTHON_PACKAGES=(hindsight-api-slim/ hindsight-dev/)
 RUFF_CHECK_MODE=(--fix)
 RUFF_FORMAT_MODE=(format)
 TY_SEARCH_PATHS=()
@@ -259,11 +258,6 @@ if changed "${PYTHON_PACKAGES[@]}"; then
     run_task "ruff-dev-check" "$SOURCE_ROOT/hindsight-dev" "$VENV_BIN/ruff" check "${RUFF_CHECK_MODE[@]}" .
     format_package "ruff-dev-format" "$SOURCE_ROOT/hindsight-dev" python ruff_format
     run_task "ty-dev" "$SOURCE_ROOT/hindsight-dev" "$VENV_BIN/ty" check "${TY_SEARCH_PATHS[@]}" hindsight_dev benchmarks
-
-    # Python hindsight-embed tasks
-    run_task "ruff-embed-check" "$SOURCE_ROOT/hindsight-embed" "$VENV_BIN/ruff" check "${RUFF_CHECK_MODE[@]}" .
-    format_package "ruff-embed-format" "$SOURCE_ROOT/hindsight-embed" python ruff_format
-    run_task "ty-embed" "$SOURCE_ROOT/hindsight-embed" "$VENV_BIN/ty" check "${TY_SEARCH_PATHS[@]}" hindsight_embed
 fi
 
 # Python integrations use shared ruff.toml; Node integrations use shared .prettierrc.json.

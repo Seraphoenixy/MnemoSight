@@ -77,7 +77,7 @@ describe("retainLiveSession", () => {
     expect(parsed[1]).toEqual({ role: "user", content: "hi", timestamp: "2026-01-01T00:00:00Z" });
     expect(context).toBe(DEFAULT_RETAIN_CONTEXT);
     expect(documentId).toBe("conversation:s2");
-    expect(tags).toEqual(["source:chat"]);
+    expect(tags).toEqual([]);
     expect(strategy).toBe("conversation");
     expect(opts).toMatchObject({ timestamp: "2026-01-01T00:00:00Z" });
     expect(opts.metadata).toMatchObject({
@@ -139,7 +139,7 @@ describe("ingestChats", () => {
 
     expect(retain).toHaveBeenCalledTimes(1);
     const [, , , tags, , opts] = retain.mock.calls[0];
-    expect(tags).toEqual(["project:repo-a", "session:s-import", "source:chat"]);
+    expect(tags).toEqual(["project:repo-a", "session:s-import"]);
     expect(opts.metadata).toMatchObject({
       project: "repo-a",
       source: "chat",
@@ -712,12 +712,7 @@ describe("retainLiveSession — incremental write-back", () => {
       cursors: memoryCursorStore(),
       stamp: { tags: ["project:acme-api", "env:work"], metadata: { repo: "acme-api" } },
     });
-    expect(retain.mock.calls[0][3]).toEqual([
-      "project:acme-api",
-      "env:work",
-      "source:chat",
-      "harness:codex",
-    ]);
+    expect(retain.mock.calls[0][3]).toEqual(["project:acme-api", "env:work", "harness:codex"]);
     expect(retain.mock.calls[0][5].metadata).toMatchObject({
       repo: "acme-api",
       source: "chat",
@@ -726,18 +721,18 @@ describe("retainLiveSession — incremental write-back", () => {
   });
 
   it("keeps built-in metadata authoritative and does not double a tag", async () => {
-    // The documents list filters on `source:chat` and draws its agent logo from `metadata.harness`,
+    // The documents list draws its agent logo from `metadata.harness`,
     // so the built-ins are written last and win. (retainTags entries in those namespaces are
     // dropped earlier, at the source — see retain-stamp.test.ts.)
     const { retain, client } = stubClient();
     await retainLiveSession(client, "s1", turns(2), "2026-01-01T00:00:00Z", "codex", {
       cursors: memoryCursorStore(),
       stamp: {
-        tags: ["source:chat", "env:work"],
+        tags: ["harness:codex", "env:work"],
         metadata: { harness: "not-codex", source: "elsewhere", session_id: "spoofed" },
       },
     });
-    expect(retain.mock.calls[0][3]).toEqual(["source:chat", "env:work", "harness:codex"]);
+    expect(retain.mock.calls[0][3]).toEqual(["harness:codex", "env:work"]);
     expect(retain.mock.calls[0][5].metadata).toMatchObject({
       harness: "codex",
       source: "chat",

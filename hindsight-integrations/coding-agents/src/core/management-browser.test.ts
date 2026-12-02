@@ -39,7 +39,7 @@ it("opens only for an explicit request and consumes it across host reloads", asy
   const request = "1795380000000-abcdefghij";
   await openManagementPage(19077, request);
   expect(spawn).toHaveBeenCalledTimes(1);
-  expect(vi.mocked(spawn).mock.calls[0][1]).toContain("http://127.0.0.1:19077");
+  expect(vi.mocked(spawn).mock.calls[0][1]).toContain("http://127.0.0.1:19077/ui/");
   expect(vi.mocked(spawn).mock.calls[0][2]).toMatchObject({ detached: true, stdio: "ignore" });
   await openManagementPage(19077, request);
   expect(spawn).toHaveBeenCalledTimes(1);

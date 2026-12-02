@@ -9,6 +9,7 @@ import { useBank } from "@/lib/bank-context";
 import { bankRoute } from "@/lib/bank-url";
 import { hoistCurrentBank } from "@/lib/bank-order";
 import { withBasePath } from "@/lib/base-path";
+import { logoutPake } from "@/lib/pake-client";
 import { client } from "@/lib/api";
 import type { RetainContentBlock as ContentBlock } from "@/lib/api";
 import {
@@ -621,9 +622,10 @@ function BankSelectorInner({ kind = "memory", knowledgeBankId }: BankSelectorPro
 
   const logout = async () => {
     try {
-      await fetch(withBasePath("/api/auth/logout"), { method: "POST" });
-    } finally {
-      window.location.href = withBasePath("/login");
+      await logoutPake();
+      window.location.replace(withBasePath("/login"));
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Unable to sign out.");
     }
   };
 
@@ -1018,22 +1020,9 @@ function BankSelectorInner({ kind = "memory", knowledgeBankId }: BankSelectorPro
           <span className="text-sm font-medium">{tWorkingRules("title")}</span>
         </Link>
 
-        {/* Global Sync management page */}
+        {/* Server settings page */}
         <Link
-          href="/sync"
-          className="hidden md:flex items-center gap-2 px-3 py-2 rounded-lg hover:bg-accent transition-colors text-muted-foreground hover:text-foreground"
-          title={syncLabel}
-        >
-          <RefreshCw className="h-5 w-5" />
-          <span className="text-sm font-medium">{syncLabel}</span>
-        </Link>
-
-        {/* Local management: this machine's profiles, their .env and their
-            daemon. A separate page rather than a bank view because it is not
-            about one bank — it is about the stack serving all of them, and it is
-            where the retired embed control center's settings now live. */}
-        <Link
-          href="/local"
+          href="/settings"
           className="hidden md:flex items-center gap-2 px-3 py-2 rounded-lg hover:bg-accent transition-colors text-muted-foreground hover:text-foreground"
           title={tLocal("title")}
         >
@@ -1072,13 +1061,7 @@ function BankSelectorInner({ kind = "memory", knowledgeBankId }: BankSelectorPro
               </Link>
             </DropdownMenuItem>
             <DropdownMenuItem asChild>
-              <Link href="/sync">
-                <RefreshCw className="h-4 w-4 mr-2" />
-                {syncLabel}
-              </Link>
-            </DropdownMenuItem>
-            <DropdownMenuItem asChild>
-              <Link href="/local">
+              <Link href="/settings">
                 <ServerCog className="h-4 w-4 mr-2" />
                 {tLocal("title")}
               </Link>
@@ -1108,7 +1091,7 @@ function BankSelectorInner({ kind = "memory", knowledgeBankId }: BankSelectorPro
                 ))}
               </DropdownMenuSubContent>
             </DropdownMenuSub>
-            {features?.access_key_auth && (
+            {features?.pake_enabled && (
               <>
                 <DropdownMenuSeparator />
                 <DropdownMenuItem onClick={logout}>
@@ -1149,7 +1132,7 @@ function BankSelectorInner({ kind = "memory", knowledgeBankId }: BankSelectorPro
 
           <LanguageSwitcher />
 
-          {features?.access_key_auth && (
+          {features?.pake_enabled && (
             <>
               <div className="h-8 w-px bg-border" />
               <Button

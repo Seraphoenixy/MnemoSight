@@ -132,10 +132,11 @@ def _http_server(app: Callable[..., Any], host: str, port: int) -> "uvicorn.Serv
 
 def create_worker_app(poller: WorkerPoller, memory):
     """Create a minimal FastAPI app for worker metrics and health."""
-    from fastapi import FastAPI
+    from fastapi import FastAPI, Request
     from fastapi.responses import JSONResponse, Response
     from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 
+    from ..api.pake_auth import require_metrics_access
     from ..liveness import WorkerLivenessResponse, worker_liveness_response
     from ..metrics import create_metrics_collector, get_metrics_collector, initialize_metrics
 
@@ -163,10 +164,8 @@ def create_worker_app(poller: WorkerPoller, memory):
     async def _readiness_response() -> JSONResponse:
         """Shared body of /health and /health/ready: 200 if healthy, 503 if not."""
         health = await memory.health_check()
-        health["worker_id"] = poller.worker_id
-        health["is_shutdown"] = poller.is_shutdown
         status_code = 200 if health.get("status") == "healthy" else 503
-        return JSONResponse(content=health, status_code=status_code)
+        return JSONResponse(content={"status": health.get("status", "unhealthy")}, status_code=status_code)
 
     @app.get(
         "/health",
@@ -218,8 +217,12 @@ def create_worker_app(poller: WorkerPoller, memory):
         description="Exports metrics in Prometheus format for scraping",
         tags=["Monitoring"],
     )
-    async def metrics_endpoint():
+    async def metrics_endpoint(request: Request):
         """Return Prometheus metrics."""
+        config = get_config()
+        require_metrics_access(
+            request, sensitive_labels=config.metrics_include_tenant or config.metrics_include_bank_id
+        )
         # Render off the event loop, same as the API's /metrics: generate_latest() is synchronous
         # and its cost scales with registry size. Inline, a large scrape freezes this loop -- and
         # this app also serves /health/live, so a stalled probe gets the worker restarted and its

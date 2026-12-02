@@ -379,9 +379,6 @@ class MCPToolsConfig:
     # How to resolve api_key_id for usage metering (set by MCP middleware after auth)
     api_key_id_resolver: Callable[[], str | None] | None = None
 
-    # How to resolve mcp_authenticated flag (set when MCP_AUTH_TOKEN validates)
-    mcp_authenticated_resolver: Callable[[], bool] | None = None
-
     # Whether to include bank_id as a parameter on tools (for multi-bank support)
     include_bank_id_param: bool = False
 
@@ -541,13 +538,11 @@ def _get_request_context(config: MCPToolsConfig) -> RequestContext:
     api_key = config.api_key_resolver() if config.api_key_resolver else None
     tenant_id = config.tenant_id_resolver() if config.tenant_id_resolver else None
     api_key_id = config.api_key_id_resolver() if config.api_key_id_resolver else None
-    mcp_authenticated = config.mcp_authenticated_resolver() if config.mcp_authenticated_resolver else False
     extra_headers = config.extra_headers_resolver() if config.extra_headers_resolver else {}
     return RequestContext(
         api_key=api_key,
         tenant_id=tenant_id,
         api_key_id=api_key_id,
-        mcp_authenticated=mcp_authenticated,
         extra_headers=extra_headers,
     )
 
@@ -940,8 +935,8 @@ def _apply_bank_tool_filtering(mcp: FastMCP, memory: MemoryEngine, config: MCPTo
             try:
                 filtered = await validator.filter_mcp_tools(bank_id, request_context, candidate)
             except Exception:
-                logger.warning("filter_mcp_tools raised, returning unfiltered tools", exc_info=True)
-                filtered = candidate
+                logger.warning("filter_mcp_tools raised, denying tool access", exc_info=True)
+                return lambda name: False
             if filtered != candidate:
                 # Validator can only narrow, never expand beyond the bank config ceiling.
                 if bank_tools is not None:

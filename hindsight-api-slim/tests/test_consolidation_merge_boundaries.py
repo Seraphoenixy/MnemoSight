@@ -23,10 +23,10 @@ def test_merge_rejected_when_observation_exceeds_length_cap():
     assert _is_observation_merge_compatible(fact, obs) is False
 
 
-def test_merge_rejected_for_disjoint_knowledge_categories():
+def test_merge_allowed_across_knowledge_categories():
     fact = {"id": "f1", "tags": ["project:mnemosight", "knowledge:decision"]}
     obs = _obs("Component details.", ["project:mnemosight", "knowledge:component"])
-    assert _is_observation_merge_compatible(fact, obs) is False
+    assert _is_observation_merge_compatible(fact, obs) is True
 
 
 def test_merge_allowed_when_either_side_lacks_knowledge_tag():

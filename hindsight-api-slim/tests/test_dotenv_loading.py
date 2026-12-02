@@ -55,6 +55,7 @@ def test_entrypoint_dotenv_loading_is_authoritative(tmp_path: Path, monkeypatch)
     child_dir = tmp_path / "child"
     child_dir.mkdir()
     monkeypatch.chdir(child_dir)
+    monkeypatch.delenv("HINDSIGHT_API_ENV_FILE", raising=False)
     monkeypatch.setenv("HINDSIGHT_TEST_OVERRIDDEN", "from-process")
     monkeypatch.delenv("HINDSIGHT_TEST_FILLED", raising=False)
 
@@ -70,6 +71,20 @@ def test_entrypoint_dotenv_loading_is_authoritative(tmp_path: Path, monkeypatch)
     # Don't leak the .env-loaded key into the rest of the session; monkeypatch
     # cannot undo it because load_dotenv set it directly.
     monkeypatch.delenv("HINDSIGHT_TEST_FILLED", raising=False)
+
+
+def test_entrypoint_uses_explicit_env_file_instead_of_project_dotenv(tmp_path: Path, monkeypatch) -> None:
+    (tmp_path / ".env").write_text("HINDSIGHT_TEST_SOURCE=project\n")
+    settings = tmp_path / "server.env"
+    settings.write_text("HINDSIGHT_TEST_SOURCE=server\n")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("HINDSIGHT_API_ENV_FILE", str(settings))
+
+    from hindsight_api.config import load_dotenv_for_entrypoint
+
+    load_dotenv_for_entrypoint()
+    assert os.environ["HINDSIGHT_TEST_SOURCE"] == "server"
+    monkeypatch.delenv("HINDSIGHT_TEST_SOURCE", raising=False)
 
 
 def test_server_entrypoint_loads_dotenv_before_engine_semaphores(tmp_path: Path) -> None:

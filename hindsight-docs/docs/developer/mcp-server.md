@@ -27,16 +27,22 @@ export HINDSIGHT_API_MCP_ENABLED=false
 
 ## Authentication
 
-By default, the MCP endpoint is **open** (no authentication required).
-
-To enable authentication, configure the API key tenant extension:
+MCP is disabled by default. Enable it and configure a PAKE verifier or tenant authentication extension. For example:
 
 ```bash
+export HINDSIGHT_API_MCP_ENABLED=true
 export HINDSIGHT_API_TENANT_EXTENSION=hindsight_api.extensions.builtin.tenant:ApiKeyTenantExtension
 export HINDSIGHT_API_TENANT_API_KEY=your-secret-key
 ```
 
-When authentication is enabled, include your API key in the `Authorization` header:
+Include your API key in the `Authorization` header:
+
+With the default tenant or the built-in API key tenant extension, the Magpie plugin can obtain a
+30-day Coding Agent Bearer after a PAKE administrator login. Enter the UI password
+in Magpie's **Coding Agent credential** form. The plugin saves the issued token in
+`~/.hindsight/coding-agent.json` or `HINDSIGHT_CONFIG`. The token expires when the
+UI password changes. Log in again to renew it. Custom tenant extensions continue
+to issue and validate their own credentials.
 
 ### Claude Code
 

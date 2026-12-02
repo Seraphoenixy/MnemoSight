@@ -205,18 +205,28 @@ const PRE_TRANSIENT_OPS_ENGINEERING_OBSERVATIONS_MISSION =
   "applicability. Distinguish required behavior from observed behavior, and mark a conclusion superseded " +
   "only when later information confirms the change.";
 
-const ENGINEERING_OBSERVATIONS_MISSION =
+const PREVIOUS_ENGINEERING_OBSERVATIONS_MISSION =
   PRE_TRANSIENT_OPS_ENGINEERING_OBSERVATIONS_MISSION +
   " Never create an observation for a one-off git commit, amend, push, hash rewrite, clean-tree check, " +
   "or routine deployment/test log unless it establishes a lasting constraint or reusable lesson.";
 
+const ENGINEERING_OBSERVATIONS_MISSION =
+  PREVIOUS_ENGINEERING_OBSERVATIONS_MISSION +
+  " When evidence spans multiple projects or contexts (such as OS, shell, packaging, proxy, or database " +
+  "constraints), generalize the shared underlying rule rather than keeping isolated per-fact repeats. " +
+  "Every claim must stay strictly grounded in the input facts — never fabricate details, extrapolate " +
+  "unstated causes, or invent a broad rule without direct evidence; better to omit an ungrounded " +
+  "fragment than to invent a conclusion.";
+
 export const OBSERVATIONS_MISSION =
-  "Consolidate durable knowledge about THIS codebase — recurring patterns, conventions, module " +
-  "responsibilities, and how components relate — from the ingested commits and conversations. " +
-  "Favor stable structural understanding over one-off details. When a new fact contradicts or " +
-  "supersedes an existing observation, UPDATE that observation to reflect the current state rather " +
-  "than creating a sibling alongside it; note that the rule was revised and when, so the superseded " +
-  "version is visible as history rather than as a competing claim.";
+  "Synthesize durable engineering knowledge — recurring patterns, conventions, module responsibilities, " +
+  "decisions, and verified troubleshooting lessons — from the ingested commits and conversations rather " +
+  "than repeating individual facts 1-to-1. When multiple facts across contexts or repositories establish " +
+  "the same underlying rule, generalize it accurately while preserving its real applicability scope. " +
+  "When a new fact contradicts or supersedes an existing observation, UPDATE that observation to reflect " +
+  "the current state rather than creating a sibling alongside it. Every claim must be strictly grounded " +
+  "in the input facts — never fabricate details or extrapolate beyond the evidence; better not to form " +
+  "an observation than to invent one.";
 
 /** Extraction modes the plugin can run its own strategies under (`custom` needs instructions the
  *  plugin does not have, so it is not offered). */
@@ -337,18 +347,7 @@ const PREVIOUS_PAGE_LABELS: EntityLabelGroup = {
   ],
 };
 
-export const PAGE_LABELS: EntityLabelGroup = {
-  ...PREVIOUS_PAGE_LABELS,
-  values: [
-    ...PREVIOUS_PAGE_LABELS.values,
-    {
-      value: "experience",
-      description:
-        "A verified troubleshooting method, diagnostic order, proven workaround, or operating playbook — " +
-        "what symptom or condition triggers it, what to check first, and why it works.",
-    },
-  ],
-};
+export const PAGE_LABELS: EntityLabelGroup = PREVIOUS_PAGE_LABELS;
 
 // PAGES (OKF pages = mental models) = a developer's durable mental model of the codebase,
 // CONSOLIDATED from the ingested MEMORY (commit history + past conversations) — NOT mirrored from the
@@ -362,6 +361,7 @@ export interface PageSpec {
   name: string;
   source_query: string;
   tags: string[];
+  fact_types?: string[];
 }
 
 /**
@@ -462,7 +462,8 @@ const PAGE_TAXONOMY: readonly PageSpec[] = [
     source_query:
       "Which troubleshooting and operating methods have been verified? Include the symptom, cause " +
       "where known, applicable conditions, and the reason.",
-    tags: ["knowledge:experience"],
+    tags: [],
+    fact_types: ["experience"],
   },
 ];
 
@@ -793,11 +794,18 @@ export function buildPageTrigger(cfg: PageTriggerConfig = {}): PageTrigger {
 
 /** A page's refresh policy as the tree reports it — the EFFECTIVE one, defaults filled in. */
 export interface CurrentPageTrigger {
+  fact_types?: string[];
   tags_match?: string;
   refresh_after_consolidation?: boolean;
   refresh_cron?: string | null;
   /** Weekly full-mode refresh clears delta-mode drift and enforces max_tokens compaction. */
   full_refresh_cron?: string | null;
+}
+
+function sameFactTypes(a?: string[] | null, b?: string[] | null): boolean {
+  const sa = [...(a ?? [])].sort();
+  const sb = [...(b ?? [])].sort();
+  return sa.length === sb.length && sa.every((v, i) => v === sb[i]);
 }
 
 /**
@@ -813,6 +821,7 @@ export interface CurrentPageTrigger {
  */
 export function pageTriggerDrifted(current: CurrentPageTrigger, desired: PageTrigger): boolean {
   return (
+    (current.fact_types != null && !sameFactTypes(current.fact_types, desired.fact_types)) ||
     current.tags_match !== desired.tags_match ||
     (current.refresh_cron ?? null) !== (desired.refresh_cron ?? null) ||
     (current.full_refresh_cron ?? null) !== (desired.full_refresh_cron ?? null) ||
@@ -969,7 +978,8 @@ export function codingBankManifest(
   } else if (
     engineering &&
     (current.observations_mission === LEGACY_ENGINEERING_OBSERVATIONS_MISSION ||
-      current.observations_mission === PRE_TRANSIENT_OPS_ENGINEERING_OBSERVATIONS_MISSION)
+      current.observations_mission === PRE_TRANSIENT_OPS_ENGINEERING_OBSERVATIONS_MISSION ||
+      current.observations_mission === PREVIOUS_ENGINEERING_OBSERVATIONS_MISSION)
   ) {
     // Upgrade only the exact mission this plugin previously seeded. A bank owner who rewrote it
     // keeps their wording, following the same additive rule as the rest of the manifest.
@@ -1051,15 +1061,15 @@ export function codingBankManifest(
     const existing = labels[existingKnowledgeIdx] as
       | { description?: unknown; values?: Array<{ value?: unknown }> }
       | undefined;
-    const prevValues = PREVIOUS_PAGE_LABELS.values.map((v) => v.value);
+    const withExperienceValues = [...PAGE_LABELS.values.map((v) => v.value), "experience"];
     const haveValues = Array.isArray(existing?.values)
       ? existing.values.map((v) => v?.value)
       : undefined;
     if (
-      existing?.description === PREVIOUS_PAGE_LABELS.description &&
+      existing?.description === PAGE_LABELS.description &&
       haveValues &&
-      haveValues.length === prevValues.length &&
-      haveValues.every((v, idx) => v === prevValues[idx])
+      haveValues.length === withExperienceValues.length &&
+      haveValues.every((v, idx) => v === withExperienceValues[idx])
     ) {
       bank.entity_labels = labels.map((g, idx) =>
         idx === existingKnowledgeIdx ? knowledgeGroup : g

@@ -210,6 +210,18 @@ describe("pageTriggerDrifted", () => {
   it("still sees the tags_match drift it was originally written for", () => {
     const desired = settled("Component map");
     expect(pageTriggerDrifted({ ...desired, tags_match: "all_strict" }, desired)).toBe(true);
+    expect(
+      pageTriggerDrifted(
+        { ...desired, fact_types: ["world", "experience", "observation"] },
+        { ...desired, fact_types: ["experience"] }
+      )
+    ).toBe(true);
+    expect(
+      pageTriggerDrifted(
+        { ...desired, fact_types: ["experience"] },
+        { ...desired, fact_types: ["experience"] }
+      )
+    ).toBe(false);
   });
 });
 
@@ -593,7 +605,10 @@ describe("codingBankManifest (#3927)", () => {
         entity_labels: [
           {
             ...PAGE_LABELS,
-            values: PAGE_LABELS.values.filter((v) => v.value !== "experience"),
+            values: [
+              ...PAGE_LABELS.values,
+              { value: "experience", description: "old experience label" },
+            ],
           },
         ],
       })?.bank.entity_labels

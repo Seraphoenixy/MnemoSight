@@ -1236,16 +1236,12 @@ def _is_observation_merge_compatible(
     *,
     max_chars: int = _MAX_OBSERVATION_MERGE_CHARS,
 ) -> bool:
-    """Return True if ``fact`` may be merged into ``obs`` without bloating or mixing categories.
+    """Return True if ``fact`` may be merged into ``obs`` without bloating.
 
-    Prevents unbounded observation growth (>= ``max_chars``) and avoids merging
-    facts into observations that carry disjoint ``knowledge:*`` tags.
+    Prevents unbounded observation growth (>= ``max_chars``) while allowing
+    related facts across categories to synthesize into one cohesive observation.
     """
     if len(obs.text or "") >= max_chars:
-        return False
-    fact_knowledge = {t for t in (fact.get("tags") or []) if isinstance(t, str) and t.startswith("knowledge:")}
-    obs_knowledge = {t for t in (obs.tags or []) if isinstance(t, str) and t.startswith("knowledge:")}
-    if fact_knowledge and obs_knowledge and fact_knowledge.isdisjoint(obs_knowledge):
         return False
     return True
 

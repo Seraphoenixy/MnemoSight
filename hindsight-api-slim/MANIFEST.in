@@ -1,5 +1,6 @@
 include README.md pyproject.toml setup.py
 recursive-include hindsight_api *.py *.pyx *.mako *.png
+recursive-include hindsight_api/ui *
 prune tests
 recursive-exclude * __pycache__
 global-exclude *.py[cod] *.pyd *.so

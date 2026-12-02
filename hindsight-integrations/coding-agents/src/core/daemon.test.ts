@@ -40,9 +40,9 @@ describe("connection modes", () => {
     );
   });
 
-  it("defaults to daemon when serverMode is unset", () => {
+  it("defaults to the local self-hosted API when serverMode is unset", () => {
     const cfg = resolveConfig({});
-    expect(cfg.serverMode).toBe("daemon");
+    expect(cfg.serverMode).toBe("self-hosted");
     expect(cfg.apiUrl).toBe("http://127.0.0.1:8888");
   });
 
@@ -78,18 +78,7 @@ describe("detectLlm", () => {
 });
 
 describe("daemonEnv", () => {
-  const cfg = resolveConfig({ serverMode: "daemon", daemonIdleTimeout: 42 });
-
-  it("passes the idle timeout through under the daemon's own env name", () => {
-    expect(daemonEnv(cfg, {} as NodeJS.ProcessEnv).HINDSIGHT_EMBED_DAEMON_IDLE_TIMEOUT).toBe("42");
-  });
-
-  // It used to send 300 whether or not anyone asked, quietly retiring a SHARED daemon out from
-  // under an idle session — while every other Hindsight integration ships 0 (never exits).
-  it("says nothing about the idle timeout when it is unset, leaving the daemon its own default", () => {
-    const env = daemonEnv(resolveConfig({ serverMode: "daemon" }), {} as NodeJS.ProcessEnv);
-    expect(env).not.toHaveProperty("HINDSIGHT_EMBED_DAEMON_IDLE_TIMEOUT");
-  });
+  const cfg = resolveConfig({ serverMode: "daemon" });
 
   // Forwarding the whole HINDSIGHT_API_* namespace means a new server-side knob needs no change
   // here to reach the daemon.
@@ -150,7 +139,7 @@ describe("ensureDaemon", () => {
     expect(spawnFn).not.toHaveBeenCalled();
   });
 
-  it("does not invent a profile when none has been configured", async () => {
+  it("can start an unconfigured API so its settings UI is available", async () => {
     const home = mkdtempSync(join(tmpdir(), "hs-daemon-empty-"));
     vi.stubEnv("HOME", home);
     vi.stubEnv("USERPROFILE", home);
@@ -166,7 +155,7 @@ describe("ensureDaemon", () => {
       spawnFn: spawnFn as unknown as typeof import("node:child_process").spawn,
     });
 
-    expect(spawnFn).not.toHaveBeenCalled();
+    expect(spawnFn).toHaveBeenCalledTimes(1);
   });
 
   it("leaves the lifecycle alone when daemonAutoStart is off", async () => {
@@ -342,20 +331,5 @@ describe("startDaemonDetached", () => {
     // An async spawn 'error' event would otherwise crash the hook process.
     expect(child.on).toHaveBeenCalledWith("error", expect.any(Function));
     expect(child.unref).toHaveBeenCalled();
-  });
-
-  // #4964: tsup inlines @vectorize-io/hindsight-all into dist/daemon-start.js, so its spawns ship
-  // as ours. Before 0.9.2 they lacked windowsHide, and each opened a console window on Windows
-  // that killed the daemon when closed.
-  it("bundles a hindsight-all whose spawns hide the console window", () => {
-    const bundled = readFileSync(
-      fileURLToPath(
-        new URL("../../node_modules/@vectorize-io/hindsight-all/dist/index.js", import.meta.url)
-      ),
-      "utf8"
-    );
-    const spawns = bundled.match(/\bspawn\([^)]*\)/g) ?? [];
-    expect(spawns.length).toBeGreaterThan(0);
-    for (const call of spawns) expect(call).toContain("windowsHide: true");
   });
 });

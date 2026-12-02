@@ -54,7 +54,6 @@ const CONFIG_PATH =
 /** Daemon-mode defaults. The port matches the old per-agent Claude Code plugin so a machine that
  *  already ran that daemon keeps using the same one. */
 export const DEFAULT_DAEMON_PORT = 8888;
-export const DEFAULT_DAEMON_PROFILE = "default";
 
 /** Incremental git-sync settings (see core/sync.ts). */
 /** The config file's shape — every field optional; omitted fields take the documented default. */
@@ -62,7 +61,7 @@ export interface RawConfig {
   /** Where memory lives. All three modes speak the same HTTP API; they differ only in who runs it:
    *   "cloud"       — Hindsight Cloud (the default `apiUrl`)
    *   "self-hosted" — a Hindsight server you run; set `apiUrl` to it
-   *   "daemon"      — a local `hindsight-embed` daemon this plugin starts on demand, at
+   *   "daemon"      — a local `hindsight-api` daemon this plugin starts on demand, at
    *                   127.0.0.1:{apiPort}. `apiUrl` is ignored in this mode.
    * Omitted, this distribution defaults to "daemon". Select "cloud" or "self-hosted"
    * explicitly to use an external API URL. */
@@ -81,25 +80,11 @@ export interface RawConfig {
   /** Daemon mode: port the local daemon listens on (default 8888).
    *  A healthy server already on this port is adopted rather than restarted. */
   apiPort?: number;
-  /** Daemon mode: seconds of inactivity before the daemon exits. Unset means it never exits on
-   *  its own — `hindsight-embed`'s own default, which every other Hindsight integration also
-   *  ships. This used to default to 300 here, which made the plugin the only thing on the machine
-   *  opting a shared daemon into an auto-exit nobody asked for. There is deliberately no
-   *  stop-on-session-end either: one daemon is shared by every agent and repo on the machine, so
-   *  ending one session must not cut memory out from under another. */
-  daemonIdleTimeout?: number;
-  /** Daemon mode: `hindsight-embed` profile name, i.e. which local database is used (default
-   *  "default"). Separate profiles keep unrelated setups from sharing memory. */
-  daemonProfile?: string;
   /** Daemon mode: whether a host session may START the daemon when it is down (default true).
    *  Set false to keep memory working against an already-running server while leaving the
    *  backend's lifecycle to an explicit action (the management panel's Local settings page).
    *  This never stops or configures anything; it only suppresses the automatic cold start. */
   daemonAutoStart?: boolean;
-  /** Daemon mode: which `hindsight-embed` release to run via uvx (default "latest"). */
-  embedVersion?: string;
-  /** Daemon mode: local `hindsight-embed` checkout to run instead of a published release (dev). */
-  embedPackagePath?: string;
   bankMode?: "shared" | "project";
   importChatHistory?: boolean;
   bankId?: string; // destination bank name
@@ -378,12 +363,7 @@ export interface Config {
   apiToken?: string;
   apiHeaders: Record<string, string>;
   apiPort: number;
-  /** Undefined = never told the daemon to auto-exit; see RawConfig above. */
-  daemonIdleTimeout?: number;
-  daemonProfile: string;
   daemonAutoStart: boolean;
-  embedVersion?: string;
-  embedPackagePath?: string;
   bankMode?: "shared" | "project";
   projectScope?: ProjectScope;
   importChatHistory?: boolean;
@@ -689,7 +669,7 @@ export function resolveConfig(raw: RawConfig = {}): Config {
   const shared = raw.bankMode === "shared";
   const serverMode = ["cloud", "self-hosted", "daemon"].includes(raw.serverMode as string)
     ? (raw.serverMode as "cloud" | "self-hosted" | "daemon")
-    : "daemon";
+    : "self-hosted";
   const apiPort = raw.apiPort || DEFAULT_DAEMON_PORT;
   const pageTrigger = resolvePageTrigger(raw);
   return {
@@ -697,15 +677,14 @@ export function resolveConfig(raw: RawConfig = {}): Config {
     // Daemon mode resolves the URL HERE rather than at each call site: every entry point already
     // builds its client from cfg.apiUrl, so collapsing the mode into that one field means the
     // daemon needs no plumbing through eight separate constructors.
-    apiUrl: serverMode === "daemon" ? `http://127.0.0.1:${apiPort}` : (raw.apiUrl ?? CLOUD_URL),
+    apiUrl:
+      serverMode === "daemon"
+        ? `http://127.0.0.1:${apiPort}`
+        : (raw.apiUrl ?? (serverMode === "cloud" ? CLOUD_URL : "http://127.0.0.1:8888")),
     apiToken: raw.apiToken || undefined,
     apiHeaders: resolveApiHeaders(raw.apiHeaders),
     apiPort,
-    daemonIdleTimeout: raw.daemonIdleTimeout,
-    daemonProfile: raw.daemonProfile || DEFAULT_DAEMON_PROFILE,
     daemonAutoStart: raw.daemonAutoStart ?? true,
-    embedVersion: raw.embedVersion || undefined,
-    embedPackagePath: raw.embedPackagePath || undefined,
     bankMode: raw.bankMode,
     importChatHistory: raw.importChatHistory ?? !shared,
     bankId: raw.bankId,
@@ -901,10 +880,6 @@ const ENV_KEYS = {
   // These four keep the names the old per-agent Claude Code plugin used, so a user migrating from
   // it can carry their existing environment over unchanged.
   apiPort: "HINDSIGHT_API_PORT",
-  daemonIdleTimeout: "HINDSIGHT_DAEMON_IDLE_TIMEOUT",
-  embedVersion: "HINDSIGHT_EMBED_VERSION",
-  embedPackagePath: "HINDSIGHT_EMBED_PACKAGE_PATH",
-  daemonProfile: "HINDSIGHT_DAEMON_PROFILE",
   daemonAutoStart: "HINDSIGHT_DAEMON_AUTO_START",
   bankMode: "HINDSIGHT_BANK_MODE",
   bankId: "HINDSIGHT_BANK_ID",
@@ -976,7 +951,6 @@ const ENV_LISTS = new Set<keyof RawConfig>([
 ]);
 const ENV_NUMBERS = new Set<keyof RawConfig>([
   "apiPort",
-  "daemonIdleTimeout",
   "maxParallelRetains",
   "reflectTimeoutMs",
   "reflectToolTimeoutMs",
@@ -1040,7 +1014,6 @@ export function loadConfig(opts: LoadOptions | string = {}): Config {
       apiUrl: global.apiUrl,
       apiToken: global.apiToken,
       apiPort: global.apiPort,
-      daemonProfile: global.daemonProfile,
       serverMode: global.serverMode,
     });
   }
@@ -1154,7 +1127,6 @@ function applyOverrides(
         "apiUrl",
         "apiPort",
         "apiToken",
-        "daemonProfile",
         "bank",
         "manageBankConfig",
         "defaultBankConfig",

@@ -1073,6 +1073,54 @@ export class HindsightClient {
   }
 
   /**
+   * Every chat document_id currently in the bank, matched by `chat:` ID prefix or
+   * `document_metadata.source === "chat"` (without requiring a `source:chat` tag).
+   */
+  async listChatDocumentIds(timeoutMs?: number): Promise<Set<string>> {
+    const ids = new Set<string>();
+    const limit = 500;
+    const prefix = this.documentId("");
+    for (let offset = 0; ; offset += limit) {
+      const query = new URLSearchParams({
+        limit: String(limit),
+        offset: String(offset),
+      });
+      if (this.projectTag) {
+        query.set("tags", this.projectTag);
+        query.set("tags_match", "all_strict");
+      }
+      const r = await this.req(
+        "GET",
+        this.bankUrl(`/documents?${query}`),
+        undefined,
+        [],
+        timeoutMs
+      );
+      let items: { id?: string; document_metadata?: { source?: unknown } | null }[] = [];
+      let total = 0;
+      try {
+        const j = (await r.json()) as {
+          items?: { id?: string; document_metadata?: { source?: unknown } | null }[];
+          total?: number;
+        };
+        items = j.items || [];
+        total = j.total ?? 0;
+      } catch {
+        break;
+      }
+      for (const it of items) {
+        if (!it.id?.startsWith(prefix)) continue;
+        const bareId = it.id.slice(prefix.length);
+        if (bareId.startsWith("chat:") || it.document_metadata?.source === "chat") {
+          ids.add(bareId);
+        }
+      }
+      if (items.length < limit || offset + items.length >= total) break;
+    }
+    return ids;
+  }
+
+  /**
    * The tags on one document, or undefined when the bank holds none with that id. Read from the
    * document LISTING narrowed by `q` (a substring match on the id, so the exact id is picked out of
    * the page) rather than GET /documents/{id}, which also sends the document's full text: the
@@ -1644,6 +1692,9 @@ export class HindsightClient {
     let updated = 0;
     let vanished = 0; // deleted under us mid-run — neither re-synced nor unchanged
     for (const { page, hit, tags, pageParentId } of specs) {
+      const pagePolicy = page.fact_types
+        ? { ...pageTrigger, fact_types: page.fact_types }
+        : pageTrigger;
       const body = {
         name: page.name,
         source_query: page.source_query,
@@ -1652,7 +1703,7 @@ export class HindsightClient {
         max_tokens: PAGE_MAX_TOKENS,
         // Resolved HERE, not in `buildPageTrigger`: a hashed cron (`H`) needs the page's identity,
         // and one trigger is built per session for all of them.
-        trigger: this.scopedPageTrigger(pageTrigger, page.name),
+        trigger: this.scopedPageTrigger(pagePolicy, page.name),
       };
       if (!hit) {
         // 409 = another deepen run seeded this name between our tree read and this POST. That is
@@ -1700,7 +1751,10 @@ export class HindsightClient {
           );
         }
         // The page's OWN resolved trigger (a hashed cron differs per page), not the shared one.
-        if (triggerDrift) patch.trigger = pageTriggerPatch(body.trigger);
+        if (triggerDrift) {
+          patch.trigger = pageTriggerPatch(body.trigger);
+          if (page.fact_types) patch.tags = body.tags;
+        }
         const r = await this.pagesReq("PATCH", `/nodes/${encodeURIComponent(hit.id)}`, patch);
         if (!r) {
           this.log(`[bank] pages unavailable on ${this.apiUrl}; continuing without them`);

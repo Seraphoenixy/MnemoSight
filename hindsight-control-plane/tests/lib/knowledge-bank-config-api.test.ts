@@ -15,7 +15,7 @@ const ok = () =>
 afterEach(() => vi.restoreAllMocks());
 
 describe("knowledge bank config client", () => {
-  it("reads, patches and resets /api/knowledge-banks/{bank}/config", async () => {
+  it("reads, patches and resets /v1/default/knowledge-banks/{bank}/config", async () => {
     const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async () => ok());
 
     await client.getKnowledgeBankConfig("a b");
@@ -28,13 +28,13 @@ describe("knowledge bank config client", () => {
       body: init?.body,
     }));
     expect(calls).toEqual([
-      { url: "/api/knowledge-banks/a%20b/config", method: "GET", body: undefined },
+      { url: "/v1/default/knowledge-banks/a%20b/config", method: "GET", body: undefined },
       {
-        url: "/api/knowledge-banks/a%20b/config",
+        url: "/v1/default/knowledge-banks/a%20b/config",
         method: "PATCH",
         body: JSON.stringify({ updates: { text_passage_tokens: 512, image_tokens: null } }),
       },
-      { url: "/api/knowledge-banks/a%20b/config", method: "DELETE", body: undefined },
+      { url: "/v1/default/knowledge-banks/a%20b/config", method: "DELETE", body: undefined },
     ]);
   });
 

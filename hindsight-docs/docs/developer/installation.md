@@ -289,38 +289,7 @@ hindsight-api --log-level debug    # Verbose logging
 
 ### Control Plane
 
-The Control Plane (Web UI) can be run standalone using npx:
-
-```bash
-npx @vectorize-io/hindsight-control-plane --api-url http://localhost:8888
-```
-
-This connects to your running API server and provides a visual interface for managing memory banks, exploring entities, and testing queries.
-
-#### Options
-
-| Option | Environment Variable | Default | Description |
-|--------|---------------------|---------|-------------|
-| `-p, --port` | `PORT` | 9999 | Port to listen on |
-| `-H, --hostname` | `HOSTNAME` | 0.0.0.0 | Hostname to bind to |
-| `-a, --api-url` | `HINDSIGHT_CP_DATAPLANE_API_URL` | http://localhost:8888 | Hindsight API URL |
-| | `HINDSIGHT_CP_ACCESS_KEY` | *(none)* | Access key to protect the Control Plane UI. When set, users must enter this key to log in. |
-
-#### Examples
-
-```bash
-# Run on custom port
-npx @vectorize-io/hindsight-control-plane --port 9999 --api-url http://localhost:8888
-
-# Using environment variables
-export HINDSIGHT_CP_DATAPLANE_API_URL=http://api.example.com
-npx @vectorize-io/hindsight-control-plane
-
-# Production deployment
-PORT=80 HINDSIGHT_CP_DATAPLANE_API_URL=https://api.hindsight.io npx @vectorize-io/hindsight-control-plane
-```
-
----
+The bundled server serves the browser UI at `/ui/`. For a source checkout, run `npm run build -w @mnemosight/control-plane` and start the API from the same checkout. Run `hindsight-admin ui-auth init` before opening server settings or allowing remote UI access. Remote browser access requires HTTPS.
 
 ## Windows
 

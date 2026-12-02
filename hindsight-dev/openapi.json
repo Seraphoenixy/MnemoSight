@@ -11857,6 +11857,27 @@
           }
         }
       }
+    },
+    "/v1/auth/pake/agent-token": {
+      "post": {
+        "tags": [
+          "UI Auth"
+        ],
+        "summary": "Issue Agent Token",
+        "operationId": "issue_agent_token_v1_auth_pake_agent_token_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentTokenResponse"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -27088,6 +27109,24 @@
         ],
         "title": "WorkingRulesUsage",
         "description": "UTF-8 byte and pinned character usage for an active Working Rules pool."
+      },
+      "AgentTokenResponse": {
+        "properties": {
+          "token": {
+            "type": "string",
+            "title": "Token"
+          },
+          "expires_at": {
+            "type": "integer",
+            "title": "Expires At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "token",
+          "expires_at"
+        ],
+        "title": "AgentTokenResponse"
       }
     }
   }

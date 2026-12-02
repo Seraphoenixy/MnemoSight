@@ -1,52 +1,11 @@
 # MnemoSight for Magpie
 
-Build with npm run build in ../coding-agents.
-Install with: `magpie plugin add <repo-root>/hindsight-integrations/magpie`
+Build both plugins with `npm run build` in `../coding-agents`, then register this directory with `magpie plugin add <repo-root>/hindsight-integrations/magpie`.
 
-For a release build, extract the portable archive and register its `magpie`
-directory with `magpie plugin add <portable-root>/magpie`. Keep that directory
-alongside `bin`, `runtime`, and `control-plane`. If installing the separate
-Magpie npm package, set `MNEMOSIGHT_PORTABLE_ROOT` to the absolute path of the
-matching extracted bundle in the environment that launches Magpie.
+Magpie's Hindsight page reports the API's `/health` status and opens its bundled management UI at `/ui/`. The UI and memory API share one process and one port. The plugin can start a local `hindsight-api --daemon`; for a remote or separately managed API it only checks health. Install `mnemosight-api` so `hindsight-api` is on PATH, or set `HINDSIGHT_API_COMMAND` to its executable path. The default port is 8888; keep the Magpie `port` option aligned with `apiPort` in the Coding Agents config when changing it.
 
-Open Plugins → Hindsight. The page shows the management UI's live health, profile,
-port, URL, backend health and last check. It refreshes every three seconds.
-Start, stop and restart control the management UI through hindsight-embed.
-Open management starts it if needed and opens the full UI in the system browser.
-Both the management UI and the memory service have independent lifecycles.
+Configure the model and restart the service in the authenticated `/ui/settings` page. The retired `hindsight-embed ops` profile and independent UI controls are no longer used.
 
-The page also connects Hindsight's LLM to Magpie. When the plugin loads, it reads
-the model Magpie installed in Codex's config and, if that profile has no manual
-LLM settings, writes the Magpie gateway URL, token and model to the profile.
-The profile's own LLM settings win; automatic sync never overwrites them. The
-first takeover records the replaced values in ~/.hindsight/magpie/llm.json.
+To configure Coding Agent access, initialize the server's PAKE password and enable MCP, then enter the password in the Magpie page's “Coding Agent 凭证” form. The page completes PAKE without sending the password to the plugin host. After it verifies the server proof, the host saves a 30-day Bearer token to `~/.hindsight/coding-agent.json` (or `HINDSIGHT_CONFIG`). The token is tied to the current PAKE verifier and expires on password rotation. The API URL must use HTTPS or a loopback address. Log in again to renew it.
 
-Use the model list to follow Magpie's current model or pin one model. Following
-re-applies the model whenever Codex's config changes. A running backend picks
-up a change with "sync and apply"; otherwise the page reports that a restart is
-needed. Automatic sync never restarts a backend.
-
-Loading the plugin only observes state: it does not undo an explicit stop.
-Changing the port option (default 18888) requires the host to reload.
-The host uses coding-agents configuration, including daemon profile and embed
-package paths. Keep each profile's management port distinct.
-
-The full control plane cannot run inside Magpie's sandbox: navigating its frame
-retains an opaque origin and breaks storage and API calls. The entry stays in
-Magpie, and lifecycle actions use its options bridge. The host publishes only
-process metadata through a generated script in the plugin's own asset directory;
-no additional HTTP server, CORS exception or ops token is involved.
-
-The generated state script lives in page/.runtime, a hidden directory excluded
-from Magpie's source watcher. Updating status therefore does not reload the host.
-On Windows, embed uses the existing local WMI process provider when called from
-a job-bound plugin host, so the UI survives Magpie's process-tree cleanup. The
-broker runs under the current user; no service or scheduled task is installed.
-Its one-use environment document is deleted before the UI is launched.
-
-Each click has an exclusive receipt under ~/.hindsight/magpie/requests to prevent
-replaying commands after host reloads. Progress and errors appear on the page.
-An interrupted host is reported so a new request can be made. Closing Magpie
-does not stop the shared Hindsight services. Local desktop / local magpie web only.
-
-DSH provides memory hooks and tools without a sidebar or UI warm-up.
+The page communicates with Magpie's options bridge; the plugin host publishes status through `page/.runtime/state.js`. Each click has an exclusive receipt under `~/.hindsight/magpie/requests` to prevent replay after host reloads. Closing Magpie does not stop the shared API service.

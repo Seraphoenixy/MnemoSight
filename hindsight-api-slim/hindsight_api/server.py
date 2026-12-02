@@ -84,6 +84,7 @@ app = create_app(
     mcp_api_enabled=config.mcp_enabled,
     mcp_mount_path="/mcp",
     initialize_memory=True,
+    enforce_network_auth=True,
 )
 
 

@@ -51,7 +51,7 @@ const SLIDE_MS = 7000;
 // Hindsight palette (globals.css): navy page, brand blue → teal.
 const NAVY = "#080C17";
 // logo.png is the mark (x 0–185) followed by the wordmark, 139px tall.
-const LOGO_SRC = "/logo.png";
+const LOGO_SRC = withBasePath("/logo.png");
 const MARK_W = 185;
 const MARK_H = 139;
 

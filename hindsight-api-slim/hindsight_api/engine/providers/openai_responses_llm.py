@@ -36,6 +36,7 @@ from contextlib import AbstractAsyncContextManager, nullcontext
 from typing import Any, Callable
 from urllib.parse import parse_qs, urlparse, urlunparse
 
+import openai
 from openai import APIConnectionError, APIStatusError, AsyncOpenAI
 
 from hindsight_api.config import get_config
@@ -237,7 +238,7 @@ class OpenAIResponsesLLM(LLMInterface):
                 client_kwargs["base_url"] = self.base_url
         if self.timeout:
             # Per-phase so the connect leg is capped independently (issue #3881).
-            client_kwargs["timeout"] = build_sdk_timeout(self.timeout)
+            client_kwargs["timeout"] = build_sdk_timeout(self.timeout, openai.Timeout)
 
         self._client = AsyncOpenAI(**client_kwargs)
         logger.info(

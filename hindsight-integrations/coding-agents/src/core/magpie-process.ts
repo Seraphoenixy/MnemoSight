@@ -1,16 +1,18 @@
-import { mkdirSync, readFileSync, writeFileSync, renameSync } from "node:fs";
+import {
+  mkdirSync,
+  readFileSync,
+  writeFileSync,
+  renameSync,
+  unlinkSync,
+  readdirSync,
+  statSync,
+} from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import type { Config } from "./config";
-import {
-  ensureControlPlaneStarted,
-  isControlPlaneHealthy,
-  stopControlPlane,
-} from "./control-plane";
+import { ensureControlPlaneStarted } from "./control-plane";
 import { isServerHealthy } from "./daemon";
-import { runEmbedOps } from "./embed-ops";
 import { openManagementPage } from "./management-browser";
-import { inspectMagpieLlm, syncMagpieLlm, type LlmState } from "./magpie-llm";
 import {
   inspectHosts,
   runHostInstaller,
@@ -21,33 +23,36 @@ import { clearRetainBlocked } from "./session-cache";
 
 export type ProcessAction =
   | "start"
-  | "stop"
-  | "restart"
   | "open"
-  | "sync-llm"
-  | "daemon-start"
-  | "daemon-stop"
-  | "daemon-restart"
+  | "set-api-url"
   | "injection-enable"
   | "injection-disable"
   | "host-enable"
   | "host-disable"
   | "host-install"
-  | "host-uninstall";
+  | "host-uninstall"
+  | "pake-start"
+  | "pake-verify"
+  | "pake-finalize";
 
 export interface ProcessRequest {
   id: string;
   action: ProcessAction;
-  /** Page-selected model for `sync-llm`; omitted follows the host's current model. */
-  model?: string | null;
+  /** Target API base URL for `set-api-url`. */
+  apiUrl?: string;
   /** Target harness name for `host-*` actions. */
   host?: string;
+  clientPublic?: string;
+  challengeId?: string;
+  clientProof?: string;
+  verifyRequestId?: string;
 }
 
 interface Operation extends ProcessRequest {
   ownerPid: number;
   phase: "running" | "done" | "failed";
   message: string;
+  pake?: Record<string, unknown>;
 }
 
 export interface InjectionState {
@@ -57,12 +62,13 @@ export interface InjectionState {
 }
 
 export interface ProcessState {
-  profile: string;
   port: number;
   url: string;
+  apiUrl: string;
+  serverMode: Config["serverMode"];
+  agentAuthConfigured: boolean;
   running: boolean;
   daemonHealthy: boolean;
-  llm: LlmState;
   injection: InjectionState;
   checkedAt: number;
   operation: Operation | null;
@@ -70,20 +76,90 @@ export interface ProcessState {
 
 const VALID_ACTIONS = new Set<ProcessAction>([
   "start",
-  "stop",
-  "restart",
   "open",
-  "sync-llm",
-  "daemon-start",
-  "daemon-stop",
-  "daemon-restart",
+  "set-api-url",
   "injection-enable",
   "injection-disable",
   "host-enable",
   "host-disable",
   "host-install",
   "host-uninstall",
+  "pake-start",
+  "pake-verify",
+  "pake-finalize",
 ]);
+
+const PAKE_REQUEST_ID = /^\d{13}-[a-z0-9]{6,16}$/;
+const PAKE_BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
+
+function authStatePath(id: string): string {
+  if (!PAKE_REQUEST_ID.test(id)) throw new Error("Invalid authentication request");
+  return join(homedir(), ".hindsight", "magpie", "auth", id + ".json");
+}
+
+function removeExpiredAuthState(): void {
+  const directory = dirname(authStatePath("0000000000000-aaaaaa"));
+  let files: string[];
+  try {
+    files = readdirSync(directory);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
+    throw error;
+  }
+  for (const name of files) {
+    if (!/^\d{13}-[a-z0-9]{6,16}\.json$/.test(name)) continue;
+    const path = join(directory, name);
+    try {
+      if (Date.now() - statSync(path).mtimeMs > 120000) unlinkSync(path);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    }
+  }
+}
+
+function agentApiUrl(cfg: Config): string {
+  const url = new URL(cfg.apiUrl);
+  const loopback = ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname);
+  if (
+    url.username ||
+    url.password ||
+    url.search ||
+    url.hash ||
+    (url.protocol !== "https:" && !(loopback && url.protocol === "http:"))
+  ) {
+    throw new Error("PAKE requires HTTPS or a loopback API address");
+  }
+  return url.origin + url.pathname.replace(/\/+$/, "");
+}
+
+async function authJson(
+  url: string,
+  path: string,
+  body?: object,
+  cookie?: string
+): Promise<{
+  data: Record<string, unknown>;
+  cookie: string | null;
+}> {
+  const response = await fetch(url + path, {
+    method: body ? "POST" : "GET",
+    redirect: "error",
+    headers: {
+      ...(body ? { "Content-Type": "application/json" } : {}),
+      ...(cookie ? { Cookie: cookie } : {}),
+    },
+    body: body ? JSON.stringify(body) : undefined,
+    signal: AbortSignal.timeout(10000),
+  });
+  if (!response.ok)
+    throw new Error(
+      response.status === 401 ? "PAKE 登录失败" : `认证服务返回 HTTP ${response.status}`
+    );
+  return {
+    data: (await response.json()) as Record<string, unknown>,
+    cookie: response.headers.get("set-cookie"),
+  };
+}
 
 function codingAgentConfigPath(): string {
   return process.env.HINDSIGHT_CONFIG || join(homedir(), ".hindsight", "coding-agent.json");
@@ -155,13 +231,42 @@ function writeHostEnabled(host: string, enabled: boolean): void {
 }
 
 function receiptPath(request: ProcessRequest): string {
-  if (!/^\d{13}-[a-z0-9]{6,16}$/.test(request.id)) throw new Error("Invalid process request");
+  if (!PAKE_REQUEST_ID.test(request.id)) throw new Error("Invalid process request");
   if (!VALID_ACTIONS.has(request.action)) throw new Error("Invalid process action");
   if (
     request.action.startsWith("host-") &&
     (!request.host || !VALID_HOST_NAMES.has(request.host))
   ) {
     throw new Error("Invalid host");
+  }
+  if (request.action === "set-api-url") {
+    if (typeof request.apiUrl !== "string" || request.apiUrl.length > 512) {
+      throw new Error("Invalid API URL");
+    }
+  }
+  if (
+    request.action === "pake-start" &&
+    (!request.clientPublic ||
+      request.clientPublic.length > 512 ||
+      !PAKE_BASE64.test(request.clientPublic))
+  ) {
+    throw new Error("Invalid PAKE public value");
+  }
+  if (
+    request.action === "pake-verify" &&
+    (!request.challengeId ||
+      !/^[a-f0-9]{64}$/.test(request.challengeId) ||
+      !request.clientProof ||
+      request.clientProof.length > 64 ||
+      !PAKE_BASE64.test(request.clientProof))
+  ) {
+    throw new Error("Invalid PAKE proof");
+  }
+  if (
+    request.action === "pake-finalize" &&
+    (!request.verifyRequestId || !PAKE_REQUEST_ID.test(request.verifyRequestId))
+  ) {
+    throw new Error("Invalid authentication request");
   }
   return join(homedir(), ".hindsight", "magpie", "requests", request.id + ".json");
 }
@@ -173,11 +278,19 @@ export async function publishProcessState(
   file: string,
   request?: ProcessRequest
 ): Promise<ProcessState> {
-  const [running, daemonHealthy] = await Promise.all([
-    isControlPlaneHealthy(port),
-    isServerHealthy(cfg.apiUrl),
-  ]);
-  const llm = await inspectMagpieLlm(cfg, { daemonHealthy });
+  removeExpiredAuthState();
+  const rawCfg = readRawConfig();
+  const configuredApiUrl = typeof rawCfg.apiUrl === "string" ? rawCfg.apiUrl.trim() : "";
+  const effectiveServerMode: Config["serverMode"] =
+    rawCfg.serverMode === "cloud" || rawCfg.serverMode === "self-hosted"
+      ? rawCfg.serverMode
+      : "self-hosted";
+  const effectiveApiUrl = configuredApiUrl || cfg.apiUrl;
+  const agentAuthConfigured = Boolean(
+    (typeof rawCfg.apiToken === "string" && rawCfg.apiToken.trim()) || cfg.apiToken
+  );
+  const daemonHealthy = effectiveApiUrl ? await isServerHealthy(effectiveApiUrl) : false;
+  const running = daemonHealthy;
   let operation: Operation | null = null;
   if (request) {
     try {
@@ -197,12 +310,13 @@ export async function publishProcessState(
     }
   }
   const state: ProcessState = {
-    profile: cfg.daemonProfile,
     port,
-    url: `http://127.0.0.1:${port}`,
+    url: effectiveApiUrl ? `${effectiveApiUrl.replace(/\/+$/, "")}/ui/` : "",
+    apiUrl: effectiveApiUrl,
+    serverMode: effectiveServerMode,
+    agentAuthConfigured,
     running,
     daemonHealthy,
-    llm,
     injection: readInjectionState(),
     checkedAt: Date.now(),
     operation,
@@ -252,37 +366,102 @@ export async function executeProcessRequest(
   if (!INSTANT_ACTIONS.has(request.action)) {
     await publishProcessState(cfg, port, stateFile, request);
   }
+  const rawCfgForExec = readRawConfig();
+  const liveApiUrl = typeof rawCfgForExec.apiUrl === "string" ? rawCfgForExec.apiUrl.trim() : "";
+  const liveCfg: Config = liveApiUrl
+    ? { ...cfg, apiUrl: liveApiUrl }
+    : cfg.serverMode === "daemon"
+      ? cfg
+      : { ...cfg, apiUrl: "" };
   try {
-    if (request.action === "sync-llm") {
-      const llm = await syncMagpieLlm(cfg, {
-        mode: request.model ? "fixed" : "follow",
-        model: request.model ?? null,
-        force: true,
-        restart: true,
-        noCache: true,
-      });
-      if (!["synced", "updated"].includes(llm.status)) throw new Error(llm.message);
-      operation.message = llm.message;
-    } else if (
-      request.action === "daemon-start" ||
-      request.action === "daemon-stop" ||
-      request.action === "daemon-restart"
-    ) {
-      // Cold daemon startup + stale-port clearing + pg0 init can exceed the 30s
-      // default ops timeout; match boot.js's 120s operation budget.
-      const stdout = await runEmbedOps(cfg, [request.action, "--profile", cfg.daemonProfile], {
-        timeoutMs: 120_000,
-      });
-      // The CLI can exit successfully while reporting a failed daemon action in its JSON body.
-      const res = JSON.parse(stdout) as { ok: boolean; message?: string; message_zh?: string };
-      if (res.ok === false) {
-        throw new Error(res.message_zh || res.message || "记忆服务操作失败");
+    if (request.action === "pake-start") {
+      if (!liveCfg.apiUrl) throw new Error("请先填写并保存记忆服务地址");
+      const url = agentApiUrl(liveCfg);
+      const { data: config } = await authJson(url, "/v1/auth/pake/config");
+      if (
+        config.protocol !== "srp6a-sha256-3072-v1" ||
+        config.pbkdf2_iterations !== 600000 ||
+        !config.initialized ||
+        !config.access_salt ||
+        !config.srp_salt
+      ) {
+        throw new Error("PAKE 配置不可用");
       }
-      operation.message = {
-        "daemon-start": "记忆服务已启动",
-        "daemon-stop": "记忆服务已停止",
-        "daemon-restart": "记忆服务已重启",
-      }[request.action];
+      const { data: challenge } = await authJson(url, "/v1/auth/pake/login/challenge", {
+        client_public: request.clientPublic,
+      });
+      operation.pake = {
+        access_salt: config.access_salt,
+        srp_salt: config.srp_salt,
+        challenge_id: challenge.challenge_id,
+        server_public: challenge.server_public,
+      };
+      operation.message = "等待验证密码";
+    } else if (request.action === "pake-verify") {
+      if (!liveCfg.apiUrl) throw new Error("请先填写并保存记忆服务地址");
+      const url = agentApiUrl(liveCfg);
+      const { data, cookie } = await authJson(url, "/v1/auth/pake/login/verify", {
+        challenge_id: request.challengeId,
+        client_proof: request.clientProof,
+      });
+      const session = cookie?.match(/(?:^|[, ]+)hindsight_ui_session=([a-f0-9]{64})(?:;|$)/)?.[1];
+      if (!data.authenticated || !data.server_proof || !session) throw new Error("PAKE 会话无效");
+      const path = authStatePath(request.id);
+      mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+      writeFileSync(
+        path,
+        JSON.stringify({ cookie: `hindsight_ui_session=${session}`, url, createdAt: Date.now() }),
+        {
+          flag: "wx",
+          mode: 0o600,
+        }
+      );
+      operation.pake = { server_proof: data.server_proof };
+      operation.message = "等待确认服务端证明";
+    } else if (request.action === "pake-finalize") {
+      const path = authStatePath(request.verifyRequestId!);
+      const pending = JSON.parse(readFileSync(path, "utf8")) as {
+        cookie: string;
+        url: string;
+        createdAt: number;
+      };
+      unlinkSync(path);
+      if (!liveCfg.apiUrl) throw new Error("请先填写并保存记忆服务地址");
+      const url = agentApiUrl(liveCfg);
+      if (
+        pending.url !== url ||
+        Date.now() - pending.createdAt > 120000 ||
+        !/^hindsight_ui_session=[a-f0-9]{64}$/.test(pending.cookie)
+      ) {
+        throw new Error("PAKE 会话已过期");
+      }
+      const { data } = await authJson(url, "/v1/auth/pake/agent-token", {}, pending.cookie);
+      if (typeof data.token !== "string" || !/^hca_[a-f0-9]{64}$/.test(data.token)) {
+        throw new Error("认证服务返回了无效凭证");
+      }
+      writeRawConfig((raw) => {
+        raw.apiToken = data.token;
+        raw.apiUrl = liveCfg.apiUrl;
+        raw.serverMode = "self-hosted";
+      });
+      operation.message = "Coding Agent 凭证已保存";
+    } else if (request.action === "set-api-url") {
+      const trimmed = request.apiUrl!.trim();
+      if (!trimmed) {
+        writeRawConfig((raw) => {
+          delete raw.apiUrl;
+        });
+        operation.message = "已清空服务地址";
+      } else {
+        const normalized = agentApiUrl({ ...cfg, apiUrl: trimmed });
+        writeRawConfig((raw) => {
+          raw.apiUrl = normalized;
+          raw.serverMode = "self-hosted";
+        });
+        cfg.apiUrl = normalized;
+        cfg.serverMode = "self-hosted";
+        operation.message = `服务地址已保存：${normalized}`;
+      }
     } else if (request.action === "injection-enable" || request.action === "injection-disable") {
       const enabled = request.action === "injection-enable";
       writeInjectionEnabled(enabled);
@@ -301,19 +480,23 @@ export async function executeProcessRequest(
         ? `${base}（注意：${result.warnings.join("；")}）`
         : base;
     } else {
-      if (request.action === "stop" || request.action === "restart") {
-        await stopControlPlane(cfg, { port });
-        if (await isControlPlaneHealthy(port)) throw new Error("管理界面仍在运行，停止未成功");
+      if (!liveCfg.apiUrl) {
+        throw new Error("请先填写并保存记忆服务地址");
       }
-      if (request.action !== "stop") {
-        const started = await ensureControlPlaneStarted(cfg, "magpie", { port });
-        if (!started.running) throw new Error("管理界面未能启动，请查看 profile 日志");
+      const started = await ensureControlPlaneStarted(liveCfg, "magpie", {
+        openBrowser: true,
+        port,
+      });
+      if (!started.running) {
+        throw new Error(
+          liveCfg.serverMode === "daemon"
+            ? "Hindsight API 未能启动，请检查服务日志"
+            : `无法连接记忆服务 (${liveCfg.apiUrl})，请确认服务端已运行或检查服务地址`
+        );
       }
-      if (request.action === "open") await openManagementPage(port, request.id);
+      if (request.action === "open") await openManagementPage(port, request.id, liveCfg.apiUrl);
       operation.message = {
-        start: "管理界面已启动",
-        stop: "管理界面已停止",
-        restart: "管理界面已重启",
+        start: liveCfg.serverMode === "daemon" ? "Hindsight 服务已启动" : "记忆服务连接正常",
         open: "已在系统浏览器打开",
       }[request.action];
     }

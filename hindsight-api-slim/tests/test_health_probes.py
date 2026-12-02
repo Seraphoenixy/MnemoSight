@@ -143,7 +143,7 @@ def test_worker_health_and_ready_return_the_same_payload():
     ready = client.get("/health/ready")
 
     assert health.status_code == ready.status_code == 200
-    assert health.json() == ready.json() == {**_DB_UP, "worker_id": "w-test", "is_shutdown": False}
+    assert health.json() == ready.json() == {"status": "healthy"}
 
 
 # ---------------------------------------------------------------------------

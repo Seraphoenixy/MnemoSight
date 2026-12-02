@@ -12,9 +12,4 @@ fi
 echo "Loading environment from $ENV_FILE"
 echo ""
 
-# Export all variables from env file
-set -a
-source "$ENV_FILE"
-set +a
-
 uv run hindsight-worker "$@"

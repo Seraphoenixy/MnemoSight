@@ -25,8 +25,6 @@ from pydantic import BaseModel, Field, field_validator
 from ..config import get_config
 from .db_utils import acquire_with_retry, retry_with_backoff
 from .schema import fq_table
-from .sync_journal import mark_sync_tx_managed, record_sync_change
-from .sync_objects_codec import working_rule_record_to_payload
 
 if TYPE_CHECKING:
     from ..models import RequestContext
@@ -339,19 +337,12 @@ class WorkingRulesService:
     async def _write_transaction(self, request_context: RequestContext) -> AsyncIterator[DatabaseConnection]:
         await self._memory._authenticate_tenant(request_context)
         backend = await self._memory._get_backend()
-        committed = False
         async with acquire_with_retry(backend) as conn:
             async with conn.transaction():
                 await self._lock_rule_writes(conn)
                 yield conn
-                committed = True
-        if committed:
-            notifier = getattr(self._memory, "notify_sync_local_write", None)
-            if callable(notifier):
-                notifier()
 
     async def _lock_rule_writes(self, conn: DatabaseConnection) -> None:
-        await mark_sync_tx_managed(conn)
         # Empty pools have no rows to lock and rules can move between pools.
         await conn.execute(f"LOCK TABLE {fq_table('working_rules')} IN SHARE ROW EXCLUSIVE MODE")
 
@@ -617,14 +608,6 @@ class WorkingRulesService:
                 now,
                 now,
             )
-            await record_sync_change(
-                conn,
-                object_type="working_rule",
-                bank_id="",
-                object_id=new_rule.id,
-                op="upsert",
-                payload=working_rule_record_to_payload(new_rule),
-            )
             overflow_ids = {r.id for r in overflow}
             next_active = [r for r in pool_active if r.id not in overflow_ids] + [new_rule]
             next_archived = pool_archived + [
@@ -654,14 +637,6 @@ class WorkingRulesService:
 
         if action == "remove":
             await conn.execute(f"DELETE FROM {table} WHERE id = $1", target.id)
-            await record_sync_change(
-                conn,
-                object_type="working_rule",
-                bank_id="",
-                object_id=target.id,
-                op="delete",
-                payload=None,
-            )
             return WorkingRuleMutationResult(
                 success=True,
                 action="remove",
@@ -708,14 +683,6 @@ class WorkingRulesService:
             updated_rule.importance,
             now,
             updated_rule.id,
-        )
-        await record_sync_change(
-            conn,
-            object_type="working_rule",
-            bank_id="",
-            object_id=updated_rule.id,
-            op="upsert",
-            payload=working_rule_record_to_payload(updated_rule),
         )
         overflow_ids = {r.id for r in overflow}
         next_active = [r for r in others if r.id not in overflow_ids] + [updated_rule]
@@ -828,14 +795,6 @@ class WorkingRulesService:
             next_rule.updated_at,
             next_rule.id,
         )
-        await record_sync_change(
-            conn,
-            object_type="working_rule",
-            bank_id="",
-            object_id=next_rule.id,
-            op="upsert",
-            payload=working_rule_record_to_payload(next_rule),
-        )
         return next_rule
 
     async def delete_working_rule(
@@ -862,15 +821,6 @@ class WorkingRulesService:
             normalized_id,
         )
         deleted = result == "DELETE 1"
-        if deleted:
-            await record_sync_change(
-                conn,
-                object_type="working_rule",
-                bank_id="",
-                object_id=normalized_id,
-                op="delete",
-                payload=None,
-            )
         return deleted
 
     async def promote_archived_rule_to_memory(
@@ -1132,20 +1082,4 @@ class WorkingRulesService:
                 reason,
                 archived_at,
                 rule.id,
-            )
-            archived_rule = rule.model_copy(
-                update={
-                    "is_archived": True,
-                    "archived_at": archived_at,
-                    "archive_reason": reason,
-                    "updated_at": archived_at,
-                }
-            )
-            await record_sync_change(
-                conn,
-                object_type="working_rule",
-                bank_id="",
-                object_id=archived_rule.id,
-                op="upsert",
-                payload=working_rule_record_to_payload(archived_rule),
             )

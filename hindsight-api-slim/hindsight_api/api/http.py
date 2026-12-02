@@ -4503,6 +4503,8 @@ def create_app(
     memory: MemoryEngine,
     initialize_memory: bool = True,
     http_extension: HttpExtension | None = None,
+    *,
+    enforce_network_auth: bool = False,
 ) -> FastAPI:
     """
     Create and configure the FastAPI application.
@@ -4511,6 +4513,7 @@ def create_app(
         memory: MemoryEngine instance (already initialized with required parameters).
                 Migrations are controlled by the MemoryEngine's run_migrations parameter.
         initialize_memory: Whether to initialize memory system on startup (default: True)
+        enforce_network_auth: Enforce credentials or direct loopback access on network listeners.
         http_extension: Optional HTTP extension to mount custom endpoints under /extension/.
                        If None, attempts to load from HINDSIGHT_API_HTTP_EXTENSION env var.
 
@@ -4558,8 +4561,6 @@ def create_app(
         poller = None
         poller_task = None
         loop_watchdog = None
-        sync_scheduler = None
-        app.state.sync_scheduler = None
 
         # Initialize OpenTelemetry metrics. Remember the collector we displace so
         # shutdown can put it back: the collector is a module global, so an app
@@ -4657,46 +4658,11 @@ def create_app(
             await http_extension.on_startup()
             logging.info("HTTP extension started")
 
-        # The scheduler can use credentials saved by a PAKE device login.
-        if initialize_memory and (
-            config.sync_relay_url
-            or (
-                config.database_backend == "postgresql"
-                and config.file_storage_type == "native"
-                and not config.file_storage_extension
-                and not config.kb_store_extension
-                and not config.memories_extension
-            )
-        ):
-            from pathlib import Path
-
-            from ..engine.sync_scheduler import SyncScheduler, default_sync_state_dir
-
-            sync_state_dir = Path(config.sync_state_dir) if config.sync_state_dir else default_sync_state_dir()
-            sync_scheduler = SyncScheduler(
-                memory=memory,
-                relay_url=config.sync_relay_url or "",
-                token=config.sync_token or "",
-                state_dir=sync_state_dir,
-                schema=config.database_schema,
-                interval_seconds=config.sync_interval_seconds,
-                auto_enabled=config.sync_auto_enabled,
-                auto_resolve=config.sync_auto_resolve,
-                batch_max_items=config.sync_batch_max_items,
-                batch_max_bytes=config.sync_batch_max_bytes,
-            )
-            app.state.sync_scheduler = sync_scheduler
-            sync_scheduler.start()
-
         yield
 
         # Stop the loop watchdog first so it doesn't fire during teardown.
         if loop_watchdog is not None:
             loop_watchdog.stop()
-
-        if sync_scheduler is not None:
-            await sync_scheduler.stop()
-            app.state.sync_scheduler = None
 
         # Shutdown worker poller if running
         if poller is not None:
@@ -4800,7 +4766,7 @@ def create_app(
     app.state.admission = build_controller_from_config(config)
 
     # Register all routes
-    _register_routes(app)
+    _register_routes(app, enforce_network_auth=enforce_network_auth)
 
     # Mount HTTP extension router if available
     if http_extension:
@@ -4924,8 +4890,26 @@ def _instrument_app_for_tracing(app: FastAPI, config: HindsightConfig | StaticCo
         logging.warning("Continuing without incoming trace-context propagation")
 
 
-def _register_routes(app: FastAPI):
+def _register_routes(app: FastAPI, *, enforce_network_auth: bool) -> None:
     """Register all API routes on the given app instance."""
+    from starlette.concurrency import run_in_threadpool
+
+    from hindsight_api.api.pake_auth import (
+        PakeAuthManager,
+        build_pake_auth_router,
+        is_local_request,
+        require_metrics_access,
+        require_same_origin,
+    )
+    from hindsight_api.api.server_settings import build_server_settings_router
+    from hindsight_api.extensions.builtin.tenant import ApiKeyTenantExtension, DefaultTenantExtension
+
+    pake_auth_manager = PakeAuthManager()
+    tenant_ext = getattr(app.state.memory, "tenant_extension", None)
+    is_default_tenant = tenant_ext is None or isinstance(tenant_ext, DefaultTenantExtension)
+    if enforce_network_auth:
+        # Remember a configured verifier from startup so its disappearance cannot open the API.
+        pake_auth_manager.is_enabled()
 
     # Create audit decorator bound to this app's audit logger
     audited = _make_audited_http(lambda: getattr(app.state, "audit_logger", None))
@@ -4936,7 +4920,6 @@ def _register_routes(app: FastAPI):
 
         Supports:
         - Bearer token: "Bearer <api_key>"
-        - Direct API key: "<api_key>"
 
         Returns RequestContext with extracted API key (may be None if no auth header).
 
@@ -4947,20 +4930,32 @@ def _register_routes(app: FastAPI):
         """
         # Dependency-resolution start, read by api_recall to split `http_to_handler`.
         request.scope.setdefault("hs_deps_t0", time.perf_counter())
-        api_key = None
-        if authorization:
-            if authorization.lower().startswith("bearer "):
-                api_key = authorization[7:].strip()
-            else:
-                api_key = authorization.strip()
-        extra_headers = collect_passthrough_headers(request.headers.raw, get_config().extension_passthrough_headers)
-        # One context per request, reused by every caller. The alias resolution on
-        # the route class builds one before FastAPI solves the endpoint's
-        # dependencies, and `authenticated_schema` is memoised on the object — so
-        # sharing it is what keeps a request to one tenant authentication.
+        # Alias resolution and the endpoint share the same authenticated request context.
         cached = getattr(request.state, "hs_request_context", None)
         if cached is not None:
             return cached
+        api_key = None
+        if is_default_tenant:
+            if authorization is not None:
+                scheme, _, credential = authorization.partition(" ")
+                if scheme.lower() != "bearer" or not pake_auth_manager.verify_agent_token(credential.strip()):
+                    raise AuthenticationError("Invalid authorization credentials")
+                api_key = credential.strip()
+            elif pake_auth_manager.is_enabled():
+                pake_auth_manager.require_request_session(request)
+            elif enforce_network_auth and not is_local_request(request):
+                raise AuthenticationError("Authentication required")
+            elif enforce_network_auth:
+                require_same_origin(request)
+        elif authorization is not None:
+            scheme, _, credential = authorization.partition(" ")
+            if scheme.lower() != "bearer" or not credential.strip():
+                raise AuthenticationError("Invalid authorization credentials")
+            api_key = credential.strip()
+        elif isinstance(tenant_ext, ApiKeyTenantExtension) and pake_auth_manager.is_enabled():
+            pake_auth_manager.require_request_session(request)
+            api_key = tenant_ext.expected_api_key
+        extra_headers = collect_passthrough_headers(request.headers.raw, get_config().extension_passthrough_headers)
         context = RequestContext(api_key=api_key, extra_headers=extra_headers)
         request.state.hs_request_context = context
         return context
@@ -4982,7 +4977,7 @@ def _register_routes(app: FastAPI):
         # only supplies the request context, since API handlers do no data access.
         return await app.state.memory.resolve_bank_alias(
             bank_id,
-            request_context=get_request_context(request, request.headers.get("authorization")),
+            request_context=await run_in_threadpool(get_request_context, request, request.headers.get("authorization")),
         )
 
     app.state.resolve_bank_alias = _resolve_bank_alias
@@ -4991,20 +4986,115 @@ def _register_routes(app: FastAPI):
         """The route class's knowledge-bank refusal for memory-bank routes (see ``unknown_params``)."""
         await app.state.memory.refuse_knowledge_bank(
             bank_id,
-            request_context=get_request_context(request, request.headers.get("authorization")),
+            request_context=await run_in_threadpool(get_request_context, request, request.headers.get("authorization")),
         )
 
     app.state.refuse_knowledge_bank = _refuse_knowledge_bank
 
     from hindsight_api.api.dream import build_router as _build_dream_router
-    from hindsight_api.api.sync import build_router as _build_sync_router
     from hindsight_api.api.working_rules import build_router as _build_working_rules_router
     from hindsight_api.knowledge.routes import build_router as _build_knowledge_router
 
     app.include_router(_build_knowledge_router(get_request_context))
     app.include_router(_build_working_rules_router(get_request_context))
-    app.include_router(_build_sync_router(get_request_context))
     app.include_router(_build_dream_router(get_request_context))
+    app.include_router(
+        build_pake_auth_router(
+            pake_auth_manager,
+            local_anonymous=not enforce_network_auth,
+            tenant_auth=not is_default_tenant,
+            agent_tokens_enabled=is_default_tenant or isinstance(tenant_ext, ApiKeyTenantExtension),
+        )
+    )
+    app.include_router(build_server_settings_router(pake_auth_manager))
+
+    if enforce_network_auth:
+
+        def authenticate_core_api(inner_app):
+            async def dispatch(scope, receive, send):
+                if scope["type"] != "http":
+                    await inner_app(scope, receive, send)
+                    return
+                path = scope["path"]
+                root_path = scope.get("root_path", "")
+                if root_path and path.startswith(f"{root_path}/"):
+                    path = path[len(root_path) :]
+                if path.startswith("/v1/default/"):
+                    request = Request(scope)
+                    try:
+                        settings = "/v1/default/server-settings"
+                        if path == settings or path.startswith(f"{settings}/"):
+                            await run_in_threadpool(pake_auth_manager.require_admin, request)
+                        else:
+                            context = await run_in_threadpool(
+                                get_request_context, request, request.headers.get("authorization")
+                            )
+                            if not is_default_tenant:
+                                await app.state.memory._authenticate_tenant(context)
+                    except AuthenticationError as exc:
+                        response = JSONResponse(
+                            {"detail": "Authentication required"},
+                            status_code=401,
+                            headers={**exc.headers, "Cache-Control": "no-store"},
+                        )
+                        await response(scope, receive, send)
+                        return
+                    except HTTPException as exc:
+                        response = JSONResponse(
+                            {"detail": exc.detail},
+                            status_code=exc.status_code,
+                            headers={**(exc.headers or {}), "Cache-Control": "no-store"},
+                        )
+                        await response(scope, receive, send)
+                        return
+                await inner_app(scope, receive, send)
+
+            return dispatch
+
+        # FastAPI parses JSON and multipart uploads before resolving dependencies.
+        # Authenticate at the network boundary before reading the request body.
+        app.add_middleware(authenticate_core_api)
+
+    from pathlib import Path
+
+    def _resolve_ui_dist_dir() -> Path | None:
+        import sys
+
+        override = os.getenv("HINDSIGHT_API_UI_DIST_DIR", "").strip()
+        if override:
+            candidate = Path(override).expanduser().resolve()
+            return candidate if (candidate / "index.html").is_file() else None
+        candidates: list[Path] = []
+        if getattr(sys, "frozen", False):
+            candidates.append(Path(sys.executable).resolve().parent / "ui")
+            meipass = getattr(sys, "_MEIPASS", None)
+            if meipass:
+                candidates.append(Path(meipass) / "ui")
+        candidates.append(Path(__file__).resolve().parents[1] / "ui")
+        candidates.append(Path(__file__).resolve().parents[3] / "hindsight-control-plane" / "dist")
+        candidates.append(Path(__file__).resolve().parents[3] / "dist" / "ui")
+        for cand in candidates:
+            if (cand / "index.html").is_file():
+                return cand.resolve()
+        return None
+
+    ui_dist_dir = _resolve_ui_dist_dir()
+    if ui_dist_dir is not None:
+        from fastapi.responses import FileResponse, RedirectResponse
+
+        @app.get("/", include_in_schema=False)
+        async def _ui_root_redirect():
+            return RedirectResponse(url="/ui/", status_code=307)
+
+        @app.get("/ui", include_in_schema=False)
+        @app.get("/ui/{full_path:path}", include_in_schema=False)
+        async def _serve_control_plane_spa(full_path: str = ""):
+            rel = full_path.lstrip("/")
+            if rel:
+                candidate = (ui_dist_dir / rel).resolve()
+                if candidate.is_relative_to(ui_dist_dir) and candidate.is_file():
+                    return FileResponse(candidate)
+            return FileResponse(ui_dist_dir / "index.html")
 
     def precheck_for(operation: PrecheckOperation):
         """
@@ -5078,7 +5168,8 @@ def _register_routes(app: FastAPI):
     async def authentication_error_handler(request, exc: AuthenticationError):
         return JSONResponse(
             status_code=401,
-            content={"detail": str(exc)},
+            content={"detail": "Authentication required"},
+            headers={**exc.headers, "Cache-Control": "no-store"},
         )
 
     # A bank briefly closed to writes — a store migrating it between backends holds it for a few
@@ -5096,7 +5187,7 @@ def _register_routes(app: FastAPI):
         """Shared body of /health and /health/ready: 200 if healthy, 503 if not."""
         health = await app.state.memory.health_check()
         status_code = 200 if health.get("status") == "healthy" else 503
-        return JSONResponse(content=health, status_code=status_code)
+        return JSONResponse(content={"status": health.get("status", "unhealthy")}, status_code=status_code)
 
     @app.get(
         "/health",
@@ -5203,10 +5294,15 @@ def _register_routes(app: FastAPI):
         description="Exports metrics in Prometheus format for scraping",
         tags=["Monitoring"],
     )
-    async def metrics_endpoint():
+    async def metrics_endpoint(http_request: Request):
         """Return Prometheus metrics."""
-        from fastapi.responses import Response
         from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
+
+        metrics_config = get_config()
+        require_metrics_access(
+            http_request,
+            sensitive_labels=metrics_config.metrics_include_tenant or metrics_config.metrics_include_bank_id,
+        )
 
         worker_metrics = getattr(app.state, "worker_metrics", None)
         # Render off the event loop. generate_latest() (and WorkerMetrics.render, which also does
@@ -9341,17 +9437,10 @@ def _register_routes(app: FastAPI):
                 content=attachment.data,
                 media_type=attachment.media_type,
                 headers={
-                    # Content-addressed: the bytes at this URL can never change, so
-                    # it is safe to cache indefinitely. Private, because the URL is
-                    # only meaningful with the bank's credentials.
-                    "Cache-Control": "private, max-age=31536000, immutable",
-                    # Serve exactly what the caller declared, and nothing else: the
-                    # accepted-type list is deliberately open, so a browser must not
-                    # be free to sniff a stored file into some *other* type. Note
-                    # the bytes are still served inline under their own declared
-                    # type — a bank writer who stores active content (SVG, HTML) can
-                    # have it execute in this origin, which is accepted here because
-                    # bank writers are trusted.
+                    # Browser navigation must not execute user-supplied HTML or SVG on the control plane origin.
+                    "Content-Disposition": content_disposition("attachment", attachment.filename or attachment_id),
+                    "Content-Security-Policy": "sandbox",
+                    "Cache-Control": "no-store",
                     "X-Content-Type-Options": "nosniff",
                 },
             )

@@ -39,7 +39,7 @@ describe("writeKnowledgeTextDocument", () => {
       );
     await new ControlPlaneClient().writeKnowledgeTextDocument("docs", { text: "hi", tags: ["t"] });
     const [url, init] = fetchSpy.mock.calls[0];
-    expect(String(url)).toMatch(/\/api\/knowledge-banks\/docs\/ingest$/);
+    expect(String(url)).toMatch(/\/v1\/default\/knowledge-banks\/docs\/ingest$/);
     expect(init?.method).toBe("POST");
     expect(JSON.parse(String(init?.body))).toEqual({ items: [{ text: "hi", tags: ["t"] }] });
   });

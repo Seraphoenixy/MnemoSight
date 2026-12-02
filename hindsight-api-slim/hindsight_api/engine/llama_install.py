@@ -18,9 +18,11 @@ import asyncio
 import json
 import logging
 import os
+import platform
 import shutil
 import subprocess
 import sys
+import tarfile
 import time
 import zipfile
 from pathlib import Path
@@ -209,12 +211,25 @@ def _build_number(tag: str) -> int:
     return int(tail) if tail.isdigit() else 0
 
 
-def _has_win_assets(release: dict[str, Any]) -> bool:
-    return any(a["name"].endswith("bin-win-cpu-x64.zip") for a in release.get("assets", []))
+def _linux_arch() -> str:
+    machine = platform.machine().lower()
+    if machine in ("aarch64", "arm64"):
+        return "arm64"
+    return "x64"
+
+
+def _has_platform_assets(release: dict[str, Any]) -> bool:
+    assets = release.get("assets", [])
+    if os.name == "nt":
+        return any(a["name"].endswith("bin-win-cpu-x64.zip") for a in assets)
+    if sys.platform.startswith("linux"):
+        arch = _linux_arch()
+        return any("bin-ubuntu-" in a["name"] and arch in a["name"] and a["name"].endswith(".tar.gz") for a in assets)
+    return False
 
 
 async def _resolve_nightly(session: aiohttp.ClientSession, release: dict[str, Any]) -> dict[str, Any]:
-    if _has_win_assets(release):
+    if _has_platform_assets(release):
         return release
     pointer = next(
         (a["browser_download_url"] for a in release.get("assets", []) if a["name"] == NIGHTLY_POINTER),
@@ -240,7 +255,7 @@ async def pick_release(
 
     try:
         rel = await _resolve_nightly(session, await _api_get(session, f"{RELEASES_API}/latest"))
-        if _has_win_assets(rel) and _build_number(rel.get("tag_name", "")) >= min_build:
+        if _has_platform_assets(rel) and _build_number(rel.get("tag_name", "")) >= min_build:
             return rel
     except (aiohttp.ClientError, ValueError, KeyError, RuntimeError):
         pass
@@ -248,7 +263,7 @@ async def pick_release(
     for page in range(1, pages + 1):
         releases = await _api_get(session, f"{RELEASES_API}?per_page=30&page={page}")
         for rel in releases:
-            if rel.get("draft") or not _has_win_assets(rel):
+            if rel.get("draft") or not _has_platform_assets(rel):
                 continue
             if _build_number(rel.get("tag_name", "")) < min_build:
                 return None
@@ -261,12 +276,27 @@ async def resolve_assets(
     release: dict[str, Any],
     backend: str,
 ) -> list[tuple[str, str]]:
-    """Resolve the main zip and optional CUDA runtime zip from a release."""
+    """Resolve the main archive and optional runtime archive from a release."""
     import fnmatch
 
-    suffix, cudart_pattern = BACKENDS[backend]
     tag = release["tag_name"]
     by_name = {a["name"]: a["browser_download_url"] for a in release.get("assets", [])}
+
+    if sys.platform.startswith("linux"):
+        arch = _linux_arch()
+        patterns = (
+            [f"*bin-ubuntu-vulkan-{arch}.tar.gz", f"*bin-ubuntu-{arch}.tar.gz"]
+            if backend == "vulkan"
+            else [f"*bin-ubuntu-{arch}.tar.gz"]
+        )
+        for pat in patterns:
+            matches = sorted(n for n in by_name if fnmatch.fnmatch(n, pat))
+            if matches:
+                name = matches[-1]
+                return [(name, by_name[name])]
+        raise RuntimeError(f"{tag} does not contain a Linux {arch} package ({patterns[0]})")
+
+    suffix, cudart_pattern = BACKENDS[backend]
     main_matches = sorted(
         n for n in by_name if fnmatch.fnmatch(n, f"*bin-win-{suffix}.zip") and not n.startswith("cudart-")
     )
@@ -434,6 +464,39 @@ def extract_zip(zip_path: Path, bin_dir: Path) -> None:
                 shutil.copyfileobj(src, dst)
 
 
+def extract_tar_gz(tar_path: Path, bin_dir: Path) -> None:
+    """Extract llama.cpp binaries and shared libraries from a .tar.gz archive into bin_dir."""
+    bin_dir.mkdir(parents=True, exist_ok=True)
+    with tarfile.open(tar_path, "r:gz") as tf:
+        for member in tf.getmembers():
+            if not (member.isfile() or member.issym()):
+                continue
+            base = os.path.basename(member.name)
+            if not base:
+                continue
+            target = bin_dir / base
+            if member.issym():
+                link_target = os.path.basename(member.linkname)
+                if not link_target:
+                    continue
+                target.unlink(missing_ok=True)
+                try:
+                    os.symlink(link_target, target)
+                except OSError:
+                    pass
+                continue
+            src = tf.extractfile(member)
+            if src is None:
+                continue
+            with src, open(target, "wb") as dst:
+                shutil.copyfileobj(src, dst)
+            if base in REQUIRED_EXES or ".so" not in base:
+                try:
+                    os.chmod(target, 0o755)
+                except OSError:
+                    pass
+
+
 def read_marker() -> dict[str, Any]:
     marker_path = get_marker_path()
     if not marker_path.is_file():
@@ -467,6 +530,8 @@ def _infer_installed_backend(marker: dict[str, Any] | None = None) -> str | None
 
 
 def missing_cuda_runtime(backend: str | None = None) -> list[str]:
+    if os.name != "nt":
+        return []
     if backend is None:
         backend = _infer_installed_backend()
     if backend not in CUDA_RUNTIME_DLLS:
@@ -541,14 +606,14 @@ async def install_async(
     force: bool = False,
     keep_zips: bool = False,
 ) -> dict[str, Any]:
-    """Download and install llama.cpp Windows binaries into get_bin_dir()."""
-    if os.name != "nt":
+    """Download and install llama.cpp binaries (Windows and Linux) into get_bin_dir()."""
+    if os.name != "nt" and not sys.platform.startswith("linux"):
         exe = get_server_exe()
         if exe.is_file():
             return {"bin_dir": str(exe.parent), "backend": "system"}
         raise RuntimeError(
-            "Automatic binary download is currently supported on Windows. "
-            "On Linux/macOS, install llama.cpp (llama-server) and ensure it is on PATH."
+            "Automatic binary download is supported on Windows and Linux. "
+            "On macOS, install llama.cpp (llama-server) via Homebrew and ensure it is on PATH."
         )
 
     if is_installed() and not force:
@@ -590,7 +655,10 @@ async def install_async(
             _log(f"Downloading {name}")
             await download_file_async(url, zip_path)
         _log(f"Extracting {name}")
-        extract_zip(zip_path, bin_dir)
+        if name.endswith(".tar.gz") or name.endswith(".tgz"):
+            extract_tar_gz(zip_path, bin_dir)
+        else:
+            extract_zip(zip_path, bin_dir)
         done_flag.write_text("", encoding="utf-8")
         extracted.add(name)
         marker["extracted"] = sorted(extracted)

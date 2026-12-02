@@ -10,6 +10,7 @@ function stubClient(opts: {
   gitIds?: string[];
   chatIds?: string[];
   listDocumentIds?: StatusClient["listDocumentIds"];
+  listChatDocumentIds?: StatusClient["listChatDocumentIds"];
   listPages?: StatusClient["listPages"];
   pagesSupported?: boolean;
   activeOperations?: StatusClient["activeOperations"];
@@ -17,8 +18,8 @@ function stubClient(opts: {
   return {
     listDocumentIds:
       opts.listDocumentIds ??
-      (async (tag: string) =>
-        new Set(tag === "source:git" ? (opts.gitIds ?? []) : (opts.chatIds ?? []))),
+      (async (tag: string) => new Set(tag === "source:git" ? (opts.gitIds ?? []) : [])),
+    listChatDocumentIds: opts.listChatDocumentIds ?? (async () => new Set(opts.chatIds ?? [])),
     listPages: opts.listPages ?? (async () => ({ items: [{ id: "p1", name: "Component map" }] })),
     pagesSupported: opts.pagesSupported,
     activeOperations: opts.activeOperations ?? (async () => 0),
@@ -113,11 +114,11 @@ describe("syncStatus", () => {
     expect(s.synced).toBe(true);
   });
 
-  it("fail-open: a source:chat listDocumentIds rejection yields chatDocs 0, no throw", async () => {
+  it("fail-open: a listChatDocumentIds rejection yields chatDocs 0, no throw", async () => {
     const client = stubClient({
-      listDocumentIds: async (tag: string) => {
-        if (tag === "source:chat") throw new Error("chat tag broken");
-        return new Set(["gitlog:repo"]);
+      gitIds: ["gitlog:repo"],
+      listChatDocumentIds: async () => {
+        throw new Error("chat listing broken");
       },
     });
     const s = await syncStatus(client, "bank-1");

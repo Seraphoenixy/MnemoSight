@@ -25,7 +25,11 @@ function launchDetachedBrowser(command: string, args: string[]): Promise<void> {
 }
 
 /** Options persist across host restarts, so consume each explicit click once. */
-export async function openManagementPage(port: number, request?: string): Promise<void> {
+export async function openManagementPage(
+  port: number,
+  request?: string,
+  apiUrl?: string
+): Promise<void> {
   if (!request) return;
   if (!/^\d{13}-[a-z0-9]{6,16}$/.test(request)) throw new Error("Invalid browser request");
   const dir = join(homedir(), ".hindsight", "magpie");
@@ -36,7 +40,7 @@ export async function openManagementPage(port: number, request?: string): Promis
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
   }
-  const url = `http://127.0.0.1:${port}`;
+  const url = `${(apiUrl ?? `http://127.0.0.1:${port}`).replace(/\/+$/, "")}/ui/`;
   writeFileSync(marker, request, { mode: 0o600 });
   try {
     // Delegate URL opening to the OS shell/browser launcher in a detached process

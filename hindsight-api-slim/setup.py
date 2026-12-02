@@ -2,8 +2,12 @@
 
 import sys
 
-from Cython.Build import cythonize
 from setuptools import Extension, setup
+
+try:
+    from Cython.Build import cythonize
+except ImportError:
+    cythonize = None
 
 extra_compile_args = ["/O2"] if sys.platform == "win32" else ["-O3"]
 
@@ -15,8 +19,8 @@ extensions = [
     )
 ]
 
-setup(
-    ext_modules=cythonize(
+ext_modules = (
+    cythonize(
         extensions,
         compiler_directives={
             "boundscheck": False,
@@ -26,4 +30,8 @@ setup(
             "wraparound": False,
         },
     )
+    if cythonize is not None
+    else []
 )
+
+setup(ext_modules=ext_modules)

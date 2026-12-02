@@ -520,3 +520,55 @@ def test_global_mcp_enabled_tools_with_no_built_in_registers_no_built_in(mock_me
 
     assert set(_tools(mcp_server)) & set(_ALL_TOOLS) == set()
     assert "matches no built-in tool" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_mcp_transport_rejects_anonymous_and_dispatches_valid_tenant(mock_memory):
+    import httpx
+    from starlette.responses import JSONResponse
+
+    from hindsight_api.api.mcp import MCPMiddleware
+    from hindsight_api.extensions.builtin.tenant import ApiKeyTenantExtension, DefaultTenantExtension
+
+    async def target(scope, receive, send):
+        await JSONResponse({"reached": True})(scope, receive, send)
+
+    mock_memory._tenant_extension = DefaultTenantExtension({})
+    middleware = MCPMiddleware(target, mock_memory, multi_bank_app=target, single_bank_app=target)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=middleware), base_url="http://test") as client:
+        assert (await client.get("/mcp/")).status_code == 401
+
+    mock_memory._tenant_extension = ApiKeyTenantExtension({"api_key": "test-tenant-key"})
+    middleware = MCPMiddleware(target, mock_memory, multi_bank_app=target, single_bank_app=target)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=middleware), base_url="http://test") as client:
+        assert (await client.get("/mcp/")).status_code == 401
+        assert (await client.post("/mcp/", headers={"Authorization": "Bearer wrong"})).status_code == 401
+        denied = await client.post("/mcp/", headers={"Authorization": "test-tenant-key"})
+        assert denied.status_code == 401
+        assert denied.headers["www-authenticate"] == "Bearer"
+        response = await client.post("/mcp/", headers={"Authorization": "Bearer test-tenant-key"})
+        assert response.json() == {"reached": True}
+
+
+@pytest.mark.asyncio
+async def test_mcp_transport_accepts_pake_agent_token_for_default_tenant(mock_memory, monkeypatch, tmp_path):
+    import httpx
+    from starlette.responses import JSONResponse
+
+    from hindsight_api.api.mcp import MCPMiddleware
+    from hindsight_api.api.pake_auth import PakeAuthManager, create_pake_record, save_pake_record
+    from hindsight_api.extensions.builtin.tenant import DefaultTenantExtension
+
+    pake_path = tmp_path / "ui-pake.json"
+    monkeypatch.setattr("hindsight_api.api.pake_auth.default_ui_pake_path", lambda: pake_path)
+    save_pake_record(create_pake_record("correct-horse-battery"), pake_path)
+    token, _ = PakeAuthManager().create_agent_token()
+
+    async def target(scope, receive, send):
+        await JSONResponse({"reached": True})(scope, receive, send)
+
+    mock_memory._tenant_extension = DefaultTenantExtension({})
+    middleware = MCPMiddleware(target, mock_memory, multi_bank_app=target, single_bank_app=target)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=middleware), base_url="http://test") as client:
+        assert (await client.post("/mcp/")).status_code == 401
+        assert (await client.post("/mcp/", headers={"Authorization": f"Bearer {token}"})).json() == {"reached": True}

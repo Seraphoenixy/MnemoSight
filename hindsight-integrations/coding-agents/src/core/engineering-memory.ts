@@ -260,7 +260,6 @@ export async function retainEngineeringConversation(
     ...new Set([
       ...(stamp?.tags ?? []),
       ...(targetClient.projectTag ? [targetClient.projectTag] : []),
-      "source:chat",
       ...(harness ? [`harness:${harness}`] : []),
     ]),
   ];

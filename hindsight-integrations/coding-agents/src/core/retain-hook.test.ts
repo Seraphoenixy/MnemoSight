@@ -521,7 +521,7 @@ describe("buildRetain", () => {
     expect(retain).toHaveBeenCalledTimes(1);
     const [content, , documentId, tags, strategy, options] = retain.mock.calls[0];
     expect(documentId).toBe("conversation:sess-desktop");
-    expect(tags).toEqual(["source:chat", "harness:codex"]);
+    expect(tags).toEqual(["harness:codex"]);
     expect(strategy).toBe("conversation");
     expect(options.updateMode).toBeUndefined();
     expect(content.split("\n").map((line: string) => JSON.parse(line))).toEqual([
@@ -667,7 +667,7 @@ describe("buildRetain", () => {
     expect(parsed[2]).toMatchObject({ role: "assistant", content: "noted, zod it is" });
     // Verbose `session` extraction, not the ≤2-fact `chat` extractor.
     expect(strategy).toBe("conversation");
-    expect(tags).toEqual(["source:chat", "harness:claude-code"]);
+    expect(tags).toEqual(["harness:claude-code"]);
   });
 
   it("empty transcript -> no retain", async () => {

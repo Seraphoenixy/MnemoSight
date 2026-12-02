@@ -13,7 +13,30 @@ export async function GET(request: NextRequest) {
   try {
     const path = request.nextUrl.searchParams.get("path");
     // Only proxy the file-download endpoint — never an arbitrary dataplane path (SSRF guard).
-    if (!path || !path.startsWith("/v1/default/files/download/")) {
+    const safeDownloadPathPattern =
+      /^\/v1\/default\/files\/download\/[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*$/;
+    const base = new URL(DATAPLANE_URL);
+    let targetUrl: URL | null = null;
+    if (
+      path &&
+      !path.includes("..") &&
+      !/%2e/i.test(path) &&
+      !path.includes("\\") &&
+      safeDownloadPathPattern.test(path)
+    ) {
+      try {
+        const candidate = new URL(path, base);
+        if (
+          candidate.origin === base.origin &&
+          candidate.pathname.startsWith("/v1/default/files/download/")
+        ) {
+          targetUrl = candidate;
+        }
+      } catch {
+        targetUrl = null;
+      }
+    }
+    if (!targetUrl) {
       return NextResponse.json(
         localizeApiErrorPayload(request, {
           error: "A valid file download path is required",
@@ -23,14 +46,14 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    const response = await fetchDataplane(`${DATAPLANE_URL}${path}`);
+    const response = await fetchDataplane(targetUrl.toString());
     if (!response.ok) {
       const error = await response.json().catch(() => ({ detail: response.statusText }));
       return NextResponse.json(error, { status: response.status });
     }
 
     const body = await response.arrayBuffer();
-    const fallbackName = path.split("/").pop() || "download.zip";
+    const fallbackName = targetUrl.pathname.split("/").pop() || "download.zip";
     // Always a download, never rendered: this route answers from the UI's own
     // origin, and a stored file's type is whatever it was stored with. The
     // dataplane's filename is kept; an "inline" disposition from it is not.

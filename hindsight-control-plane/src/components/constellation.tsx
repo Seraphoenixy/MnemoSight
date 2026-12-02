@@ -3,6 +3,7 @@
 import { useRef, useEffect, useCallback, useMemo, useState, useSyncExternalStore } from "react";
 import type { CSSProperties } from "react";
 import { useTranslations } from "next-intl";
+import { withBasePath } from "@/lib/base-path";
 import { prepare, prepareWithSegments, layoutWithLines } from "@chenglou/pretext";
 import type { GraphData, GraphNode, GraphLink } from "./graph-data";
 
@@ -1521,7 +1522,7 @@ export function Constellation({
   const logoDataUrlRef = useRef<string | null>(null);
   useEffect(() => {
     let cancelled = false;
-    loadDataUrl("/logo.png")
+    loadDataUrl(withBasePath("/logo.png"))
       .then((url) => {
         if (!cancelled) logoDataUrlRef.current = url;
       })
@@ -1679,7 +1680,7 @@ export function Constellation({
     let logo = logoDataUrlRef.current;
     if (!logo) {
       try {
-        logo = await loadDataUrl("/logo.png");
+        logo = await loadDataUrl(withBasePath("/logo.png"));
         logoDataUrlRef.current = logo;
       } catch {
         logo = null;

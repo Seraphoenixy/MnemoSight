@@ -286,7 +286,7 @@ async def test_the_original_file_comes_back_typed_and_named(api_client, kb):
     assert r.headers["content-type"].startswith("text/markdown")
     assert (
         r.headers["content-disposition"]
-        == "inline; filename=\"my_notes__.md\"; filename*=UTF-8''my%20notes%20%C3%A9.md"
+        == "attachment; filename=\"my_notes__.md\"; filename*=UTF-8''my%20notes%20%C3%A9.md"
     )
 
 
@@ -304,10 +304,10 @@ async def test_a_missing_file_is_a_404(api_client, kb):
     assert r.status_code == 404
 
 
-async def test_passage_media_is_cacheable_and_a_passage_without_media_is_a_404(api_client, mixed_bank):
+async def test_passage_media_is_not_cached_and_a_passage_without_media_is_a_404(api_client, mixed_bank):
     r = await api_client.get(f"{KB}/{mixed_bank}/documents/photo/passages/0/media")
     assert r.status_code == 200 and r.headers["content-type"] == "image/png"
-    assert r.headers["cache-control"] == "private, max-age=3600"
+    assert r.headers["cache-control"] == "no-store"
     for path in ("notes/passages/0/media", "photo/passages/9/media", "nope/passages/0/media"):
         r = await api_client.get(f"{KB}/{mixed_bank}/documents/{path}")
         assert r.status_code == 404 and r.json()["detail"] == "this passage has no media", path

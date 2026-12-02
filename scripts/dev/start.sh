@@ -11,13 +11,11 @@ for arg in "$@"; do
     fi
 done
 
-# Load .env to pick up HINDSIGHT_API_PORT if set
-# Resolve this checkout, not whichever repository the caller happens to be in.
+# Read dotenv as data because server settings can update the file.
 ROOT_DIR="$(cd "$SCRIPT_DIR/../.." && pwd)"
+ENV_ARGS=()
 if [ -f "$ROOT_DIR/.env" ]; then
-    set -a
-    source "$ROOT_DIR/.env"
-    set +a
+    ENV_ARGS=("--env-file=$ROOT_DIR/.env")
 fi
 
 get_free_port() {
@@ -29,8 +27,8 @@ if [ "$RANDOM_PORT" = true ]; then
     CP_PORT="$(get_free_port)"
     echo "Using random ports — API: $API_PORT, Control Plane: $CP_PORT"
 else
-    API_PORT="${HINDSIGHT_API_PORT:-8888}"
-    CP_PORT="${HINDSIGHT_CP_PORT:-9999}"
+    API_PORT="$(node "${ENV_ARGS[@]}" -p "process.env.HINDSIGHT_API_PORT || 8888")"
+    CP_PORT="$(node "${ENV_ARGS[@]}" -p "process.env.HINDSIGHT_CP_PORT || 9999")"
 fi
 
 PIDS=()

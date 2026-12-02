@@ -97,7 +97,7 @@ export async function ingestChats(
         turns.map((x) => JSON.stringify(x)).join("\n"),
         "developer chat",
         `chat:${id}`,
-        [...new Set([...(stamp?.tags ?? []), "source:chat"])],
+        [...new Set(stamp?.tags ?? [])],
         "conversation",
         {
           timestamp: baseIso,
@@ -418,15 +418,9 @@ async function writeSession(
       // authorship and let an assistant's proposal be recorded as the user's decision.
       stamp?.context ?? DEFAULT_RETAIN_CONTEXT,
       refId,
-      // Configured tags first, built-ins last and deduped: `source:chat` and `harness:<id>` are what
-      // the documents list filters and draws its agent logo from, so a template cannot displace them.
-      [
-        ...new Set([
-          ...(stamp?.tags ?? []),
-          "source:chat",
-          ...(harness ? [`harness:${harness}`] : []),
-        ]),
-      ],
+      // Configured tags first, built-ins last and deduped: `harness:<id>` is what the
+      // documents list draws its agent logo from, so a template cannot displace it.
+      [...new Set([...(stamp?.tags ?? []), ...(harness ? [`harness:${harness}`] : [])])],
       "conversation",
       {
         timestamp: startTs,

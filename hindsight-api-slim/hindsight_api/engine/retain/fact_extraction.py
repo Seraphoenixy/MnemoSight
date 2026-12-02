@@ -4109,9 +4109,6 @@ def _inject_label_tags(facts: list[ExtractedFactType], config) -> None:
 
     This lets entity labels double as tags, enabling filtering via the
     existing tags API without any extra query infrastructure.
-    When the bank configures a `knowledge` tag group that includes `experience`,
-    `experience` facts automatically receive `knowledge:experience` so
-    troubleshooting pages remain populated even if the LLM omits the label.
     """
     labels_cfg = parse_entity_labels(config.entity_labels)
     if not labels_cfg:
@@ -4119,13 +4116,8 @@ def _inject_label_tags(facts: list[ExtractedFactType], config) -> None:
     tag_group_keys = label_tag_keys(labels_cfg)
     if not tag_group_keys:
         return
-    auto_experience_tag = any(
-        g.key == "knowledge" and g.tag and any(v.value == "experience" for v in g.values) for g in labels_cfg.attributes
-    )
     for fact in facts:
         label_tags = split_label_tags(fact.entities, tag_group_keys)
-        if auto_experience_tag and fact.fact_type == "experience" and "knowledge:experience" not in label_tags:
-            label_tags = [*label_tags, "knowledge:experience"]
         if label_tags:
             existing = set(fact.tags)
             fact.tags = fact.tags + [t for t in label_tags if t not in existing]

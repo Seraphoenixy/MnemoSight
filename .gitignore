@@ -79,3 +79,7 @@ hindsight-integrations/_drafts/
 
 blog-post*
 .worktrees/
+hindsight-api-slim/hindsight_api/ui/
+
+# Local authentication state
+*.sessions.sqlite3*

@@ -23,6 +23,7 @@
  * missing. Backups: the first time we touch an existing file we write `<file>.hindsight-backup`.
  */
 import { execFileSync } from "node:child_process";
+import { createPakeClient } from "../../../hindsight-control-plane/src/lib/pake-client";
 import {
   copyFileSync,
   cpSync,
@@ -53,7 +54,7 @@ import {
 } from "./core/config";
 import { importLocalHistory } from "./core/history";
 import { PRIME_AGENT_DIR_ENV, PRIME_SESSION_ID_ENV } from "./prime-agent";
-import { detectLlm, hasRustToolchain, hasUvx, type LlmChoice } from "./core/daemon";
+import { detectLlm, type LlmChoice } from "./core/daemon";
 import { readLegacyEndpoint } from "./core/legacy";
 import { binOnPath, hookNode, hookNodeShell, isOurMcpEntry, nodeBinary } from "./core/util";
 import { SKILL_DIRS, SKILL_NAMES, resolveSkillDirs, traecodeDotDirName } from "./core/skill-dirs";
@@ -1183,7 +1184,7 @@ const SERVER_CHOICES: { mode: ServerMode; label: string; hint: string }[] = [
   {
     mode: "daemon",
     label: "Local daemon (on-device)",
-    hint: "runs hindsight-embed here; no account, needs uv + an LLM key",
+    hint: "runs hindsight-api here; configure the model in the local UI",
   },
 ];
 
@@ -1287,10 +1288,16 @@ function configureServer(c: InstallCtx, args: string[], installing: readonly str
       return true;
     }
     if (!c.interactive) {
-      mode = "daemon";
+      mode = "self-hosted";
+      const defaultUrl = flagValue(args, "api-url") ?? "http://127.0.0.1:8888";
+      const next: Record<string, unknown> = { ...existing, serverMode: mode, apiUrl: defaultUrl };
+      const token = flagValue(args, "api-token");
+      if (token) next.apiToken = token;
+      writeJson(configPath, next);
       c.log?.(
-        `\nserver: defaulting to local daemon (on-device) in ${configPath}. Re-run with --server cloud|self-hosted to change.`
+        `\nserver: defaulting to self-hosted (${defaultUrl}) in ${configPath}. Re-run with --server cloud|self-hosted|daemon --api-url <url> to change.`
       );
+      return true;
     } else {
       mode = promptServerMode(c);
       if (!mode) return true;
@@ -1348,30 +1355,18 @@ function askToken(c: InstallCtx): string | undefined {
 }
 
 /**
- * Daemon mode has two prerequisites the plugin can't supply. Report both up front rather than
- * letting the first session fail quietly with nothing but a diagnostic line.
+ * Explain how to start the single-process API used by local mode.
  */
 function reportDaemonPrereqs(c: InstallCtx): void {
-  if (!(c.hasUvx ?? hasUvx)()) {
-    c.log?.(
-      `⚠️  \`uv\` is not on PATH. The daemon is fetched and run with it, so memory stays inert\n` +
-        `    until you install it: https://docs.astral.sh/uv/`
-    );
-  }
-  if (!(c.hasRust ?? hasRustToolchain)()) {
-    c.log?.(
-      `⚠️  macOS needs a current Rust toolchain to build the daemon's dependencies (litellm\n` +
-        `    publishes no macOS wheel). Install from https://rustup.rs, then\n` +
-        `    \`rustup default stable && rustup update\` — an OUT-OF-DATE toolchain fails too.`
-    );
-  }
+  c.log?.(
+    "   local mode starts hindsight-api --daemon; install mnemosight-api or set HINDSIGHT_API_COMMAND"
+  );
   const llm = (c.detectLlm ?? detectLlm)();
   if (llm) {
     c.log?.(`   local extraction will use ${llm.provider} (from ${llm.source})`);
   } else {
     c.log?.(
-      `⚠️  No LLM available for local fact extraction. Set OPENAI_API_KEY, ANTHROPIC_API_KEY or\n` +
-        `    GEMINI_API_KEY (or install the Claude Code CLI, which needs no key).`
+      `   Configure an LLM in the authenticated /ui/settings page before using fact extraction.`
     );
   }
 }
@@ -2706,6 +2701,97 @@ function importConversations(harness: string, ctx: InstallCtx): void {
   }
 }
 
+export async function loginWithPake(rawArgs: string[], ctx: InstallCtx): Promise<number> {
+  const configPath = join(ctx.home, ".hindsight", "coding-agent.json");
+  const existing = readJson(configPath) ?? {};
+  const rawUrl =
+    flagValue(rawArgs, "api-url") ??
+    (typeof existing.apiUrl === "string" ? existing.apiUrl : "http://127.0.0.1:8888");
+  const apiUrl = rawUrl.replace(/\/+$/, "");
+  const password =
+    flagValue(rawArgs, "password") ??
+    process.env.HINDSIGHT_API_UI_PASSWORD ??
+    (ctx.interactive ? readLineSync(ctx, "UI Password: ").trim() : "");
+  if (!password) {
+    ctx.log?.("login requires --password <pw> or HINDSIGHT_API_UI_PASSWORD");
+    return 1;
+  }
+  const client = createPakeClient(password);
+  const cfgRes = await fetch(`${apiUrl}/v1/auth/pake/config`, {
+    signal: AbortSignal.timeout(10000),
+  });
+  if (!cfgRes.ok) {
+    ctx.log?.(`login failed: GET /v1/auth/pake/config -> HTTP ${cfgRes.status}`);
+    return 1;
+  }
+  const pakeCfg = (await cfgRes.json()) as {
+    initialized?: boolean;
+    access_salt?: string;
+    srp_salt?: string;
+  };
+  if (!pakeCfg.initialized || !pakeCfg.access_salt || !pakeCfg.srp_salt) {
+    ctx.log?.("login failed: server PAKE authentication is not initialized");
+    return 1;
+  }
+  const chRes = await fetch(`${apiUrl}/v1/auth/pake/login/challenge`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ client_public: client.clientPublic }),
+    signal: AbortSignal.timeout(10000),
+  });
+  if (!chRes.ok) {
+    ctx.log?.(`login failed: challenge -> HTTP ${chRes.status}`);
+    return 1;
+  }
+  const ch = (await chRes.json()) as { challenge_id: string; server_public: string };
+  const proof = await client.prove(pakeCfg.access_salt, pakeCfg.srp_salt, ch.server_public);
+  const vRes = await fetch(`${apiUrl}/v1/auth/pake/login/verify`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ challenge_id: ch.challenge_id, client_proof: proof.clientProof }),
+    signal: AbortSignal.timeout(10000),
+  });
+  if (!vRes.ok) {
+    ctx.log?.(`login failed: verify -> HTTP ${vRes.status}`);
+    return 1;
+  }
+  const vData = (await vRes.json()) as { authenticated?: boolean; server_proof?: string };
+  if (!vData.authenticated || !vData.server_proof) {
+    ctx.log?.("login failed: missing server proof");
+    return 1;
+  }
+  proof.verifyServerProof(vData.server_proof);
+  const setCookie = vRes.headers.get("set-cookie") ?? "";
+  const session = setCookie.match(/(?:^|[, ]+)hindsight_ui_session=([a-f0-9]{64})(?:;|$)/)?.[1];
+  if (!session) {
+    ctx.log?.("login failed: session cookie not returned");
+    return 1;
+  }
+  const tokRes = await fetch(`${apiUrl}/v1/auth/pake/agent-token`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Cookie: `hindsight_ui_session=${session}` },
+    body: "{}",
+    signal: AbortSignal.timeout(10000),
+  });
+  if (!tokRes.ok) {
+    ctx.log?.(`login failed: agent-token -> HTTP ${tokRes.status}`);
+    return 1;
+  }
+  const tokData = (await tokRes.json()) as { token?: string };
+  if (!tokData.token || !/^hca_[a-f0-9]{64}$/.test(tokData.token)) {
+    ctx.log?.("login failed: invalid agent token returned");
+    return 1;
+  }
+  writeJson(configPath, {
+    ...existing,
+    serverMode: "self-hosted",
+    apiUrl,
+    apiToken: tokData.token,
+  });
+  ctx.log?.(`logged in to ${apiUrl}; coding-agent token saved to ${configPath}`);
+  return 0;
+}
+
 export function run(argv: string[], ctxIn: InstallCtx): number {
   let ctx = ctxIn;
   const [command, ...rawArgs] = argv;
@@ -2761,6 +2847,7 @@ export function run(argv: string[], ctxIn: InstallCtx): number {
   if (command !== "install" && command !== "uninstall") {
     ctx.log?.(
       `usage: hindsight-coding-agents <install|uninstall> <all|harness...>\n` +
+        `       hindsight-coding-agents login [--api-url <url>] [--password <pw>]\n` +
         `       hindsight-coding-agents update\n` +
         `       hindsight-coding-agents stats\n` +
         `       [--server cloud|self-hosted|daemon] [--api-url <url>] [--api-token <token>]\n` +
@@ -2888,7 +2975,7 @@ if (isMain || mainPath?.endsWith("installer.js")) {
     configPath: process.env.HINDSIGHT_CONFIG || undefined,
   });
   ui.intro();
-  const code = run(process.argv.slice(2), {
+  const cliCtx: InstallCtx = {
     home: homedir(),
     pkgRoot,
     dist,
@@ -2899,8 +2986,22 @@ if (isMain || mainPath?.endsWith("installer.js")) {
     log: ui.log,
     promptStyle: ui.prompt,
     selectPrompt: ui.select,
-  });
-  ui.outro(code);
-  process.exit(code);
+  };
+  if (process.argv[2] === "login") {
+    loginWithPake(process.argv.slice(3), cliCtx)
+      .then((code) => {
+        ui.outro(code);
+        process.exit(code);
+      })
+      .catch((error) => {
+        ui.log(error instanceof Error ? error.message : String(error));
+        ui.outro(1);
+        process.exit(1);
+      });
+  } else {
+    const code = run(process.argv.slice(2), cliCtx);
+    ui.outro(code);
+    process.exit(code);
+  }
 }
 /* c8 ignore stop */

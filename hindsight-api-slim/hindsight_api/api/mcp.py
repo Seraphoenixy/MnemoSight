@@ -19,6 +19,7 @@ from hindsight_api.config import (
     get_config,
 )
 from hindsight_api.extensions import MCPExtension, load_extension
+from hindsight_api.extensions.builtin.tenant import DefaultTenantExtension
 from hindsight_api.extensions.tenant import AuthenticationError
 from hindsight_api.mcp_tools import (
     _ALL_TOOLS,
@@ -49,10 +50,6 @@ logger = logging.getLogger(__name__)
 # Default bank_id from environment variable
 DEFAULT_BANK_ID = os.environ.get("HINDSIGHT_MCP_BANK_ID", "default")
 
-# Legacy MCP authentication token (for backwards compatibility)
-# If set, this token is checked first before TenantExtension auth
-MCP_AUTH_TOKEN = get_config().mcp_auth_token
-
 # Context variable to hold the current bank_id
 _current_bank_id: ContextVar[str | None] = ContextVar("current_bank_id", default=None)
 
@@ -62,9 +59,6 @@ _current_api_key: ContextVar[str | None] = ContextVar("current_api_key", default
 # Context variables for tenant_id and api_key_id (set by authenticate, used by usage metering)
 _current_tenant_id: ContextVar[str | None] = ContextVar("current_tenant_id", default=None)
 _current_api_key_id: ContextVar[str | None] = ContextVar("current_api_key_id", default=None)
-
-# Context variable for MCP pre-authentication flag (set when MCP_AUTH_TOKEN validates)
-_current_mcp_authenticated: ContextVar[bool] = ContextVar("current_mcp_authenticated", default=False)
 
 # Context variable for the headers an operator opted into forwarding to extensions
 # (HINDSIGHT_API_EXTENSION_PASSTHROUGH_HEADERS). Defaults to None rather than {}
@@ -90,11 +84,6 @@ def get_current_tenant_id() -> str | None:
 def get_current_api_key_id() -> str | None:
     """Get the current api_key_id from context."""
     return _current_api_key_id.get()
-
-
-def get_current_mcp_authenticated() -> bool:
-    """Get whether the request was pre-authenticated by MCP transport auth."""
-    return _current_mcp_authenticated.get()
 
 
 def get_current_extra_headers() -> dict[str, str]:
@@ -203,7 +192,6 @@ def create_mcp_server(memory: MemoryEngine, multi_bank: bool = True, knowledge_b
         api_key_resolver=get_current_api_key,  # Propagate API key for tenant auth
         tenant_id_resolver=get_current_tenant_id,  # Propagate tenant_id for usage metering
         api_key_id_resolver=get_current_api_key_id,  # Propagate api_key_id for usage metering
-        mcp_authenticated_resolver=get_current_mcp_authenticated,  # Propagate MCP pre-auth flag
         extra_headers_resolver=get_current_extra_headers,  # Propagate allowlisted headers to extensions
         include_bank_id_param=multi_bank,
         # `set(...)`: the parameter declares a mutable set and `base_tools` is frozen. Copying is
@@ -354,11 +342,7 @@ class MCPMiddleware:
     This middleware wraps the main FastAPI app and intercepts requests matching the
     configured prefix (default: /mcp). Non-MCP requests pass through to the inner app.
 
-    Authentication:
-        1. If HINDSIGHT_API_MCP_AUTH_TOKEN is set (legacy), validates against that token
-        2. Otherwise, uses TenantExtension.authenticate_mcp() from the MemoryEngine
-           - DefaultTenantExtension: no auth required (local dev)
-           - ApiKeyTenantExtension: validates against env var
+    Each request is authenticated by the configured tenant extension.
 
     Two modes based on URL structure:
 
@@ -429,7 +413,7 @@ class MCPMiddleware:
         name_lower = name.lower().encode()
         for header_name, header_value in scope.get("headers", []):
             if header_name.lower() == name_lower:
-                return header_value.decode()
+                return header_value.decode("latin-1")
         return None
 
     def _get_extra_headers(self, scope: dict) -> dict[str, str]:
@@ -455,59 +439,34 @@ class MCPMiddleware:
             await self.app(scope, receive, send)
             return
 
-        # Handle GET-before-POST gracefully (Claude Code v2.1.84+ sends GET probe before POST initialize).
-        # Without a valid Mcp-Session-Id, GET has no meaningful response — return 200 OK so
-        # the client proceeds to POST initialize instead of marking the server as failed.
-        method = scope.get("method", "")
-        if method == "GET":
-            session_id = self._get_header(scope, "Mcp-Session-Id")
-            if not session_id:
-                logger.debug("MCP GET without session ID (client probe) — returning 200 OK")
-                await self._send_ok(send)
-                return
-
         # Strip prefix from path
         path = path[len(self.prefix) :] or "/"
 
-        # Extract auth token from header (for tenant auth propagation)
-        auth_header = self._get_header(scope, "Authorization")
         auth_token: str | None = None
-        if auth_header:
-            # Support both "Bearer <token>" and direct token
-            auth_token = auth_header[7:].strip() if auth_header.startswith("Bearer ") else auth_header.strip()
+        auth_header = self._get_header(scope, "Authorization")
+        if auth_header is not None:
+            scheme, _, credential = auth_header.partition(" ")
+            if scheme.lower() != "bearer" or not credential.strip():
+                await self._send_error(
+                    send, 401, "Authentication required", extra_headers={"WWW-Authenticate": "Bearer"}
+                )
+                return
+            auth_token = credential.strip()
 
-        # Resolved before authentication so authenticate_mcp() can read a
-        # passthrough header, not just the bearer token. Named for the request
-        # side: _send_error()'s `extra_headers` below is *response* headers.
         passthrough_headers = self._get_extra_headers(scope)
+        auth_context = RequestContext(api_key=auth_token, extra_headers=dict(passthrough_headers))
+        try:
+            if isinstance(self.tenant_extension, DefaultTenantExtension):
+                from hindsight_api.api.pake_auth import PakeAuthManager
 
-        # Authenticate: check legacy MCP_AUTH_TOKEN first, then TenantExtension
-        tenant_context = None
-        auth_tenant_id: str | None = None
-        auth_api_key_id: str | None = None
-        mcp_pre_authenticated = False
-        if MCP_AUTH_TOKEN:
-            # Legacy authentication mode - validate against static token
-            if not auth_token:
-                await self._send_error(send, 401, "Authorization header required")
-                return
-            if auth_token != MCP_AUTH_TOKEN:
-                await self._send_error(send, 401, "Invalid authentication token")
-                return
-            # Legacy mode: mark as pre-authenticated so tenant extension won't re-validate
-            tenant_context = None
-            mcp_pre_authenticated = True
-        else:
-            # Use TenantExtension.authenticate_mcp() for auth
-            try:
-                auth_context = RequestContext(api_key=auth_token, extra_headers=dict(passthrough_headers))
-                tenant_context = await self.tenant_extension.authenticate_mcp(auth_context)
-                # Capture tenant_id and api_key_id set by authenticate() for usage metering
-                auth_tenant_id = auth_context.tenant_id
-                auth_api_key_id = auth_context.api_key_id
-            except AuthenticationError as e:
-                await self._send_error(send, 401, str(e), extra_headers=e.headers)
-                return
+                if not PakeAuthManager().verify_agent_token(auth_token):
+                    raise AuthenticationError("Invalid API key", headers={"WWW-Authenticate": "Bearer"})
+            tenant_context = await self.tenant_extension.authenticate_mcp(auth_context)
+        except AuthenticationError as exc:
+            await self._send_error(send, 401, "Authentication required", extra_headers=exc.headers)
+            return
+        auth_tenant_id = auth_context.tenant_id
+        auth_api_key_id = auth_context.api_key_id
 
         # Set schema from tenant context so downstream DB queries use the correct schema
         schema_token = (
@@ -526,9 +485,10 @@ class MCPMiddleware:
         # memory bank named "kb" keeps /mcp/kb/ itself: only a further segment means a
         # knowledge bank. (The servers speak streamable HTTP only, so there is no SSE
         # /mcp/kb/messages path for that bank to lose.)
+        knowledge_app = self.knowledge_bank_app
         knowledge_path = False
         kb_parts = path.split("/", 3)  # "", "kb", bank_id, rest
-        if len(kb_parts) >= 3 and kb_parts[1] == "kb" and kb_parts[2] and self.knowledge_bank_app is not None:
+        if len(kb_parts) >= 3 and kb_parts[1] == "kb" and kb_parts[2] and knowledge_app is not None:
             knowledge_path = True
             path = "/" + "/".join(kb_parts[2:])
 
@@ -552,8 +512,8 @@ class MCPMiddleware:
         # Select the appropriate MCP app based on how bank_id was provided:
         # - Path-based bank_id → single-bank app (no bank_id param, scoped tools)
         # - Header/env bank_id → multi-bank app (bank_id param, all tools)
-        if knowledge_path:
-            target_app = self.knowledge_bank_app
+        if knowledge_path and knowledge_app is not None:
+            target_app = knowledge_app
         else:
             target_app = self.single_bank_app if bank_id_from_path else self.multi_bank_app
 
@@ -570,25 +530,23 @@ class MCPMiddleware:
                 bank_id,
                 request_context=RequestContext(
                     api_key=auth_token,
-                    mcp_authenticated=mcp_pre_authenticated,
                     extra_headers=dict(passthrough_headers),
                 ),
             )
-        except AuthenticationError:
-            # Expected on unauthenticated requests: auth rejects them later anyway.
-            logger.debug("Bank alias resolution skipped for %r: not authenticated", bank_id)
+        except AuthenticationError as exc:
+            if schema_token is not None:
+                _current_schema.reset(schema_token)
+            await self._send_error(send, 401, "Authentication required", extra_headers=exc.headers)
+            return
         except Exception:
             logger.warning("Bank alias resolution failed for %r; using it as-is", bank_id, exc_info=True)
 
-        # Set bank_id, api_key, tenant_id, api_key_id, and mcp_authenticated context
         bank_id_token = _current_bank_id.set(bank_id)
         # Store the auth token for tenant extension to validate
         api_key_token = _current_api_key.set(auth_token) if auth_token else None
         # Store tenant_id and api_key_id from authentication for usage metering
         tenant_id_token = _current_tenant_id.set(auth_tenant_id) if auth_tenant_id else None
         api_key_id_token = _current_api_key_id.set(auth_api_key_id) if auth_api_key_id else None
-        # Store MCP pre-authentication flag to skip tenant re-validation
-        mcp_auth_token = _current_mcp_authenticated.set(mcp_pre_authenticated)
         # Store the allowlisted passthrough headers so per-tool RequestContexts carry them
         extra_headers_token = _current_extra_headers.set(passthrough_headers)
         try:
@@ -636,26 +594,9 @@ class MCPMiddleware:
                 _current_tenant_id.reset(tenant_id_token)
             if api_key_id_token is not None:
                 _current_api_key_id.reset(api_key_id_token)
-            _current_mcp_authenticated.reset(mcp_auth_token)
             _current_extra_headers.reset(extra_headers_token)
             if schema_token is not None:
                 _current_schema.reset(schema_token)
-
-    async def _send_ok(self, send):
-        """Send a 200 OK response with empty body (used for GET probes without session)."""
-        await send(
-            {
-                "type": "http.response.start",
-                "status": 200,
-                "headers": [(b"content-type", b"application/json")],
-            }
-        )
-        await send(
-            {
-                "type": "http.response.body",
-                "body": b"{}",
-            }
-        )
 
     async def _send_error(self, send, status: int, message: str, extra_headers: dict[str, str] | None = None):
         """Send an error response."""

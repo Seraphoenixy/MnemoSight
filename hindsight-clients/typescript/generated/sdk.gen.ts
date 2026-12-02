@@ -276,6 +276,8 @@ import type {
   IngestKnowledgeTextsData,
   IngestKnowledgeTextsErrors,
   IngestKnowledgeTextsResponses,
+  IssueAgentTokenV1AuthPakeAgentTokenPostData,
+  IssueAgentTokenV1AuthPakeAgentTokenPostResponses,
   ListAuditLogsData,
   ListAuditLogsErrors,
   ListAuditLogsResponses,
@@ -2869,6 +2871,18 @@ export const fileRetain = <ThrowOnError extends boolean = false>(
       ...options.headers,
     },
   });
+
+/**
+ * Issue a Coding Agent Bearer after PAKE administrator authentication.
+ */
+export const issueAgentTokenV1AuthPakeAgentTokenPost = <ThrowOnError extends boolean = false>(
+  options?: Options<IssueAgentTokenV1AuthPakeAgentTokenPostData, ThrowOnError>
+) =>
+  (options?.client ?? client).post<
+    IssueAgentTokenV1AuthPakeAgentTokenPostResponses,
+    unknown,
+    ThrowOnError
+  >({ url: "/v1/auth/pake/agent-token", ...options });
 
 /**
  * List audit logs

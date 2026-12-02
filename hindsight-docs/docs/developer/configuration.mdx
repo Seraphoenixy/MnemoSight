@@ -113,8 +113,8 @@ A few things to know:
 
 | Variable | Description | Default |
 |----------|-------------|---------|
-| `HINDSIGHT_API_DB_POOL_MIN_SIZE` | Minimum connections in the primary pool. The pool keeps this many open even when idle and replaces any that close; `0` lets it drain when idle. | `5` |
-| `HINDSIGHT_API_DB_POOL_MAX_SIZE` | Maximum connections in the primary pool | `100` |
+| `HINDSIGHT_API_DB_POOL_MIN_SIZE` | Minimum connections in the primary pool. The pool keeps this many open even when idle and replaces any that close; `0` lets it drain when idle. | `2` |
+| `HINDSIGHT_API_DB_POOL_MAX_SIZE` | Maximum connections in the primary pool | `15` |
 | `HINDSIGHT_API_READ_DB_POOL_MIN_SIZE` | Minimum connections in the read-replica pool (only used when `READ_DATABASE_URL` is set). Kept open when idle, like `DB_POOL_MIN_SIZE`. | Falls back to `DB_POOL_MIN_SIZE` |
 | `HINDSIGHT_API_READ_DB_POOL_MAX_SIZE` | Maximum connections in the read-replica pool (only used when `READ_DATABASE_URL` is set) | Falls back to `DB_POOL_MAX_SIZE` |
 | `HINDSIGHT_API_DB_COMMAND_TIMEOUT` | PostgreSQL command timeout in seconds (asyncpg client-side) | `60` |
@@ -1551,7 +1551,7 @@ For advanced authentication (JWT, OAuth, multi-tenant schemas), implement a cust
 
 | Variable | Description | Default |
 |----------|-------------|---------|
-| `HINDSIGHT_API_HOST` | Bind address | `0.0.0.0` |
+| `HINDSIGHT_API_HOST` | Bind address | `127.0.0.1` |
 | `HINDSIGHT_API_PORT` | Server port | `8888` |
 | `HINDSIGHT_API_BASE_PATH` | Base path for API when behind reverse proxy (e.g., `/hindsight`) | `""` (root) |
 | `HINDSIGHT_API_WORKERS` | Number of uvicorn worker processes | `1` |
@@ -1561,7 +1561,7 @@ For advanced authentication (JWT, OAuth, multi-tenant schemas), implement a cust
 | `HINDSIGHT_API_LOG_LEVEL` | Log level: `debug`, `info`, `warning`, `error` | `info` |
 | `HINDSIGHT_API_LOG_FORMAT` | Log format: `text` or `json` (structured logging for cloud platforms) | `text` |
 | `HINDSIGHT_API_LOG_JSON_FIELDS` | Comma-separated allowlist of JSON log fields to emit (e.g. `severity,message,tenant`). Available: `severity`, `message`, `timestamp`, `logger`, `tenant`, `exception`. Empty = all fields. | `""` (all) |
-| `HINDSIGHT_API_MCP_ENABLED` | Enable MCP server at `/mcp/{bank_id}/` | `true` |
+| `HINDSIGHT_API_MCP_ENABLED` | Enable MCP server at `/mcp/{bank_id}/` | `false` |
 | `HINDSIGHT_API_GZIP_MIN_SIZE` | Minimum response size (bytes) to gzip. Compressing a recall response costs ~5% of its CPU, so a CPU-bound (rather than bandwidth-bound) deployment can raise this past its typical response size. Negative disables compression entirely. | `1024` |
 | `HINDSIGHT_API_LOOP_LAG_REPORT_SECONDS` | Diagnostic: log event-loop lag percentiles (`[loop-lag]`) every N seconds (minimum 1), to tell a slow await from an oversubscribed loop. `0` disables the probe. | `0` |
 | `HINDSIGHT_API_LOOP_LAG_METRIC` | Record every event-loop lag sample in the `hindsight_event_loop_lag_seconds` histogram (sampled every 50 ms), independent of the log reports above. A loop that is busy but never blocked shows up here and nowhere else: the recall phase timers stay fast while requests wait for the loop. | `false` |
@@ -2499,10 +2499,9 @@ Configuration for MCP server endpoints.
 
 | Variable | Description | Default |
 |----------|-------------|---------|
-| `HINDSIGHT_API_MCP_ENABLED` | Enable MCP server at `/mcp/{bank_id}/` | `true` |
+| `HINDSIGHT_API_MCP_ENABLED` | Enable MCP server at `/mcp/{bank_id}/` | `false` |
 | `HINDSIGHT_API_MCP_ENABLED_TOOLS` | Comma-separated allowlist of MCP tools to expose globally (empty = all tools) | - |
 | `HINDSIGHT_API_MCP_STATELESS` | Use stateless HTTP transport (POST-only). When `false`, enables stateful mode with GET/SSE support for server-initiated messages | `false` |
-| `HINDSIGHT_API_MCP_AUTH_TOKEN` | Bearer token for MCP authentication (optional) | - |
 | `HINDSIGHT_API_MCP_LOCAL_BANK_ID` | Memory bank ID for local MCP | `mcp` |
 | `HINDSIGHT_API_MCP_INSTRUCTIONS` | Additional instructions appended to retain/recall tool descriptions | - |
 | `HINDSIGHT_API_MCP_SERVER_INSTRUCTIONS` | Instructions sent to MCP clients in the `initialize` response when they connect to a single-bank endpoint (`/mcp/{bank_id}/`). At most 4,000 characters. Hierarchical — usually set per bank via the [config API](#hierarchical-configuration) as `mcp_server_instructions`. See [Per-bank server instructions](./mcp-server.md#per-bank-server-instructions). | - |
@@ -2541,13 +2540,7 @@ See [Per-bank server instructions](./mcp-server.md#per-bank-server-instructions)
 
 **MCP Authentication:**
 
-By default, the MCP endpoint is open. For production deployments, set `HINDSIGHT_API_MCP_AUTH_TOKEN` to require Bearer token authentication:
-
-```bash
-export HINDSIGHT_API_MCP_AUTH_TOKEN=your-secret-token
-```
-
-Clients must then include the token in the `Authorization` header. See [MCP Server documentation](./mcp-server.md#authentication) for details.
+MCP requires a tenant authentication extension or a PAKE verifier. With the built-in API key extension, clients can use the configured tenant key. A PAKE administrator can issue a 30-day Coding Agent Bearer for the default tenant or the built-in API key tenant. Send either credential in `Authorization: Bearer <key>`. See [MCP Server authentication](./mcp-server.md#authentication).
 
 **Local MCP instructions:**
 
@@ -2911,33 +2904,28 @@ Hindsight exposes Prometheus metrics at the `/metrics` endpoint, including:
 - HTTP request metrics
 - Database connection pool metrics
 
-Metrics are always enabled and available at `http://localhost:8888/metrics`.
+The API serves metrics at `/metrics`. Use a bearer token for remote scraping or when metrics include tenant or bank labels.
 
 ---
 
 ## Control Plane
 
-The Control Plane is the web UI for managing memory banks.
+The API serves the Control Plane SPA at `/ui/`. Run `hindsight-admin ui-auth init` as the service account to create the UI password verifier. The UI password grants server administrator access. A tenant API key grants data-plane access.
 
-| Variable | Description | Default |
-|----------|-------------|---------|
-| `HINDSIGHT_CP_DATAPLANE_API_URL` | URL of the API service | `http://localhost:8888` |
-| `HINDSIGHT_CP_DATAPLANE_API_KEY` | Bearer token the Control Plane sends as `Authorization: Bearer <key>` on every request to the API service. Required when the API service is auth-protected; omit for a public API. | *(none — no `Authorization` header sent)* |
-| `HINDSIGHT_CP_ACCESS_KEY` | Access key to protect the Control Plane UI. When set, users must enter this key to log in. | *(none — auth disabled)* |
-| `HINDSIGHT_CP_MAX_UPLOAD_SIZE` | Maximum size of a single file-upload request the Control Plane accepts before truncating it. Accepts a size string (`100mb`, `1gb`) or a number of bytes. Raise this to upload files larger than the default, and keep it in line with the API's `HINDSIGHT_API_FILE_CONVERSION_MAX_BATCH_SIZE_MB`. | `100mb` |
-| `HINDSIGHT_CP_WRAPPED_ENABLED` | Show the Hindsight Wrapped button (the story of the year across every bank) in the top bar. Set to `false` to hide it. It goes by itself at the end of the January after the year. | `true` |
-| `NEXT_PUBLIC_BASE_PATH` | Base path for Control Plane UI when behind reverse proxy (e.g., `/hindsight`) | `""` (root) |
+For the default tenant or built-in `ApiKeyTenantExtension`, a PAKE administrator session
+can issue a 30-day Coding Agent Bearer through `POST /v1/auth/pake/agent-token`.
+The Magpie plugin uses this endpoint after verifying the PAKE server proof and saves
+the token in the local Coding Agent configuration. Password rotation invalidates
+these tokens. The endpoint requires HTTPS for remote access.
 
-```bash
-# Point Control Plane to a remote API service
-export HINDSIGHT_CP_DATAPLANE_API_URL=http://api.example.com:8888
+| Variable | Purpose |
+|----------|---------|
+| `HINDSIGHT_API_UI_PAKE_FILE` | Path to the verifier. Defaults to `~/.hindsight/ui-pake.json`. The service account must be able to write the adjacent session database. |
+| `HINDSIGHT_API_TRUSTED_PROXIES` | IPs or CIDRs of actual TLS-terminating proxies. Preserve the public `Host` header and overwrite `X-Forwarded-Proto` and `X-Forwarded-For` at the trust boundary. |
+| `HINDSIGHT_API_METRICS_AUTH_TOKEN` | Bearer token required for non-loopback scrapes and for metrics containing tenant or bank labels. |
+| `HINDSIGHT_CP_DATAPLANE_API_URL` | API address used by the loopback-only Vite development server. Defaults to `http://127.0.0.1:8888`. |
 
-# Authenticate to an auth-protected API service
-export HINDSIGHT_CP_DATAPLANE_API_KEY=my-dataplane-bearer-token
-
-# Protect the Control Plane with an access key
-export HINDSIGHT_CP_ACCESS_KEY=my-secret-key
-```
+Remote UI sessions require HTTPS. If you run the ASGI app directly with Uvicorn, pass `--no-proxy-headers` so the application can validate forwarded headers against the original TCP peer. Use a local disk shared by the server's worker processes for the verifier and session database.
 
 ### Hierarchical Configuration
 

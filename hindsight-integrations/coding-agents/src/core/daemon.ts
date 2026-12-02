@@ -1,10 +1,8 @@
 /**
  * Local daemon mode — memory with no server and no Cloud account.
  *
- * `serverMode: "daemon"` runs `hindsight-embed` on this machine and points the plugin at it.
- * Lifecycle is delegated to `@vectorize-io/hindsight-all`, which owns the uvx invocation, profile
- * creation, readiness polling and the macOS Metal/MPS workaround. This module only decides WHEN to
- * start it, and with what environment.
+ * `serverMode: "daemon"` runs `hindsight-api` on this machine and points the plugin at it.
+ * The detached starter invokes the installed `hindsight-api --daemon` command.
  *
  * Three connection modes, resolved in this order (the same priority the old per-agent Claude Code
  * plugin used in `scripts/lib/daemon.py`):
@@ -13,7 +11,7 @@
  *      by an earlier session (or a server the user runs themselves) is reused
  *   3. start the daemon
  *
- * TIMING IS THE CONSTRAINT. A cold start pays for a uvx download plus model load and can take tens
+ * TIMING IS THE CONSTRAINT. A cold start loads models and can take tens
  * of seconds, while the prompt hook has to return in time to not stall the user's turn. Only two
  * points can request a detached start: SessionStart and Stop. Foreground hooks make one short
  * health probe and skip memory when it is unavailable. The prompt path only probes.
@@ -29,70 +27,18 @@
  * must not cut memory out from under another. Nothing retires it either: the server's idle timeout
  * was removed after it killed in-flight requests (#3903), so `daemonIdleTimeout` is inert.
  */
-import { execFileSync, spawn as realSpawn } from "node:child_process";
-import { existsSync } from "node:fs";
-import { homedir } from "node:os";
+import { spawn as realSpawn } from "node:child_process";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Config } from "./config";
 import { USER_AGENT } from "./hindsight";
 import { diag } from "./diag";
-import { log } from "./log";
 import { nodeBinary } from "./util";
 
 /** Only background write-back in persistent plugin hosts can wait on a cold start. */
 export const DAEMON_WAIT_RETAIN_MS = 40_000;
 const HOOK_HEALTH_TIMEOUT_MS = 500;
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "[::1]"]);
-
-/** Where `hindsight-embed` keeps a profile's `.env`. The default profile is `~/.hindsight/embed`. */
-export function daemonProfileEnvPath(profile: string): string {
-  return profile && profile !== "default"
-    ? join(homedir(), ".hindsight", "profiles", `${profile}.env`)
-    : join(homedir(), ".hindsight", "embed");
-}
-
-/**
- * Auto-start only a profile the user has already provisioned.
- *
- * `@vectorize-io/hindsight-all` creates a missing profile on start, so without this gate a host
- * merely opening a session would invent a backend with defaults nobody chose. The management
- * panel writes this file when settings are saved, and so does an explicit
- * `hindsight-embed profile create`. Until then the plugin stays inert and explains how to
- * configure it instead of starting a service that cannot serve memory.
- */
-export function daemonProfileProvisioned(cfg: Config): boolean {
-  return existsSync(daemonProfileEnvPath(cfg.daemonProfile));
-}
-
-const autoStartDeclined = new Set<string>();
-
-/** Say why a cold start was suppressed, once per profile/reason — not on every session. */
-function noteAutoStartDeclined(
-  cfg: Config,
-  harness: string,
-  reason: "disabled" | "unprovisioned"
-): void {
-  const key = `${reason}:${cfg.daemonProfile}`;
-  if (autoStartDeclined.has(key)) return;
-  autoStartDeclined.add(key);
-  if (reason === "disabled") {
-    log.info(
-      harness,
-      "Hindsight daemon auto-start is disabled (daemonAutoStart=false); using an already-running server only"
-    );
-  } else {
-    log.warn(
-      harness,
-      `Hindsight local memory is not configured yet — open the management panel's Local settings ` +
-        `to choose a provider and start it (profile "${cfg.daemonProfile}")`
-    );
-  }
-  diag(harness, reason === "disabled" ? "daemon_autostart_disabled" : "daemon_profile_missing", {
-    profile: cfg.daemonProfile,
-    path: daemonProfileEnvPath(cfg.daemonProfile),
-  });
-}
 
 /** Probe a base URL's /health. Never throws — an unreachable server is just "not running". */
 export async function isServerHealthy(baseUrl: string, timeoutMs = 2_000): Promise<boolean> {
@@ -113,45 +59,6 @@ export async function isHookServerReady(cfg: Config): Promise<boolean> {
   const url = URL.canParse(cfg.apiUrl) ? new URL(cfg.apiUrl) : undefined;
   if (cfg.serverMode !== "daemon" && !LOOPBACK_HOSTS.has(url?.hostname ?? "")) return true;
   return isServerHealthy(cfg.apiUrl, HOOK_HEALTH_TIMEOUT_MS);
-}
-
-/**
- * macOS needs a CURRENT Rust toolchain to install the daemon.
- *
- * litellm — pulled in transitively by the API — publishes wheels only for manylinux and Windows
- * (verified against PyPI for 1.95.0: cp310-cp314, no macOS build for any of them). Every macOS
- * install therefore compiles it from the sdist through maturin, and its dependency tree pins a
- * recent rustc (1.94.1 at the time of writing; observed failing on 1.93.1). Only presence is
- * checked here — the required version comes from litellm's transitive crates and moves on its own
- * schedule, so pinning a number here would just go stale. A too-old toolchain still fails, but the
- * error carries the exact version needed.
- */
-export function hasRustToolchain(): boolean {
-  if (process.platform !== "darwin") return true; // wheels cover linux + windows
-  try {
-    execFileSync("cargo", ["--version"], {
-      stdio: "pipe",
-      timeout: 10_000,
-      windowsHide: true,
-    });
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-/** Is `uv`/`uvx` on PATH? The daemon is fetched and run through it. */
-export function hasUvx(): boolean {
-  try {
-    execFileSync("uvx", ["--version"], {
-      stdio: "pipe",
-      timeout: 10_000,
-      windowsHide: true,
-    });
-    return true;
-  } catch {
-    return false;
-  }
 }
 
 interface ProviderProbe {
@@ -199,21 +106,14 @@ export function detectLlm(env: NodeJS.ProcessEnv = process.env): LlmChoice | und
   return undefined;
 }
 
-/** Environment handed to the daemon: the LLM choice, the idle timeout, and any HINDSIGHT_API_* the
+/** Environment handed to the daemon: the LLM choice and any HINDSIGHT_API_* the
  *  user already exports (so provider-specific knobs pass through without being enumerated here). */
 export function daemonEnv(
   cfg: Config,
   env: NodeJS.ProcessEnv = process.env
 ): Record<string, string | undefined> {
   const out: Record<string, string | undefined> = {};
-  // Forwarded only when set, and inert either way: the server dropped its idle timeout in #3903
-  // (it measured idleness from the request *start*, so a long retain killed its own daemon). Kept
-  // so an existing config still starts — the daemon ignores the value.
-  // It used to default to 300s here, which made the plugin the one thing on the machine opting a
-  // SHARED daemon into an auto-exit; every other integration shipped 0.
-  if (cfg.daemonIdleTimeout !== undefined) {
-    out.HINDSIGHT_EMBED_DAEMON_IDLE_TIMEOUT = String(cfg.daemonIdleTimeout);
-  }
+  void cfg;
   for (const [key, value] of Object.entries(env)) {
     if (key.startsWith("HINDSIGHT_API_") && value) out[key] = value;
   }
@@ -319,14 +219,9 @@ export async function ensureDaemon(
   if (await isHookServerReady(cfg)) return true;
   if (cfg.serverMode !== "daemon") return false;
   if (!cfg.daemonAutoStart) {
-    noteAutoStartDeclined(cfg, harness, "disabled");
+    diag(harness, "daemon_autostart_disabled", { apiUrl: cfg.apiUrl });
     return false;
   }
-  if (!daemonProfileProvisioned(cfg)) {
-    noteAutoStartDeclined(cfg, harness, "unprovisioned");
-    return false;
-  }
-
   const waitMs = opts.waitMs ?? 0;
   const running = coldStarts.get(cfg.apiUrl);
   if (running) {
@@ -368,32 +263,4 @@ export async function waitForHealth(
     if (await isServerHealthy(baseUrl)) return true;
   }
   return false;
-}
-
-/** The two things daemon mode cannot work without. Reported, never thrown. */
-export function preflightDaemon(cfg: Config, harness: string): boolean {
-  if (!hasUvx()) {
-    diag(harness, "daemon_uvx_missing", { apiUrl: cfg.apiUrl });
-    log.warn(harness, "daemon mode needs `uv` on PATH — see https://docs.astral.sh/uv/");
-    return false;
-  }
-  if (!hasRustToolchain()) {
-    diag(harness, "daemon_rust_missing", { platform: process.platform });
-    log.warn(
-      harness,
-      "daemon mode on macOS needs a current Rust toolchain (litellm ships no macOS wheel) — " +
-        "install from https://rustup.rs, then `rustup default stable && rustup update`"
-    );
-    return false;
-  }
-  if (!detectLlm()) {
-    diag(harness, "daemon_no_llm", {});
-    log.warn(
-      harness,
-      "daemon mode needs an LLM for fact extraction — set OPENAI_API_KEY (or ANTHROPIC_API_KEY / " +
-        "GEMINI_API_KEY / HINDSIGHT_API_LLM_PROVIDER)"
-    );
-    return false;
-  }
-  return true;
 }

@@ -5,199 +5,142 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { resolveConfig } from "./config";
 import { executeProcessRequest, publishProcessState, type ProcessRequest } from "./magpie-process";
 import { sessionRetainBlocked } from "./session-cache";
-import {
-  ensureControlPlaneStarted,
-  isControlPlaneHealthy,
-  stopControlPlane,
-} from "./control-plane";
+import { ensureControlPlaneStarted } from "./control-plane";
 import { isServerHealthy } from "./daemon";
-import { runEmbedOps } from "./embed-ops";
 import { openManagementPage } from "./management-browser";
-import { inspectMagpieLlm, syncMagpieLlm } from "./magpie-llm";
 import { runHostInstaller } from "./magpie-hosts";
 
-const state = vi.hoisted(() => ({ home: "", running: false }));
+const state = vi.hoisted(() => ({ home: "" }));
 vi.mock("node:os", async (original) => ({
   ...(await original<typeof import("node:os")>()),
   homedir: () => state.home,
 }));
-vi.mock("./control-plane", () => ({
-  ensureControlPlaneStarted: vi.fn(),
-  stopControlPlane: vi.fn(),
-  isControlPlaneHealthy: vi.fn(),
-}));
+vi.mock("./control-plane", () => ({ ensureControlPlaneStarted: vi.fn() }));
 vi.mock("./daemon", () => ({ isServerHealthy: vi.fn() }));
-vi.mock("./embed-ops", () => ({ runEmbedOps: vi.fn() }));
 vi.mock("./management-browser", () => ({ openManagementPage: vi.fn() }));
-vi.mock("./magpie-llm", () => ({
-  inspectMagpieLlm: vi.fn(),
-  syncMagpieLlm: vi.fn(),
-}));
 vi.mock("./magpie-hosts", async (original) => ({
   ...(await original<typeof import("./magpie-hosts")>()),
   runHostInstaller: vi.fn(),
 }));
-const cfg = resolveConfig({ daemonProfile: "coding-agent" });
+const cfg = resolveConfig({ serverMode: "daemon" });
+const initialConfigPath = process.env.HINDSIGHT_CONFIG;
 let file: string;
 beforeEach(() => {
+  delete process.env.HINDSIGHT_CONFIG;
   vi.resetAllMocks();
   state.home = mkdtempSync(join(tmpdir(), "hs-magpie-process-"));
-  state.running = false;
   file = join(state.home, "runtime-state.js");
-  vi.mocked(isControlPlaneHealthy).mockImplementation(async () => state.running);
   vi.mocked(isServerHealthy).mockResolvedValue(true);
-  vi.mocked(runEmbedOps).mockResolvedValue(JSON.stringify({ ok: true }));
-  vi.mocked(inspectMagpieLlm).mockResolvedValue({
-    status: "synced",
-    mode: "follow",
-    hostModel: "codearts/deepseek-v4.1-flash-1017",
-    configuredModel: "codearts/deepseek-v4.1-flash-1017",
-    provider: "openai-responses",
-    models: ["codearts/deepseek-v4.1-flash-1017"],
-    restartRequired: false,
-    message: "已跟随 Magpie 当前模型",
-    checkedAt: Date.now(),
-  });
-  vi.mocked(syncMagpieLlm).mockResolvedValue({
-    status: "updated",
-    mode: "fixed",
-    hostModel: "codearts/deepseek-v4.1-flash-1017",
-    configuredModel: "codearts/glm-5.3-flash",
-    provider: "openai-responses",
-    models: ["codearts/deepseek-v4.1-flash-1017", "codearts/glm-5.3-flash"],
-    restartRequired: false,
-    message: "已同步 Magpie 的模型，并重启记忆服务",
-    checkedAt: Date.now(),
-  });
-  vi.mocked(stopControlPlane).mockImplementation(async () => {
-    state.running = false;
-    return true;
-  });
-  vi.mocked(ensureControlPlaneStarted).mockImplementation(async () => {
-    state.running = true;
-    return {
-      running: true,
-      port: 19100,
-      url: "http://127.0.0.1:19100",
-      localUrl: "http://127.0.0.1:19100/local",
-    };
+  vi.mocked(ensureControlPlaneStarted).mockResolvedValue({
+    running: true,
+    port: 19100,
+    url: "http://127.0.0.1:8888/ui/",
+    localUrl: "http://127.0.0.1:8888/ui/settings",
   });
 });
-afterEach(() => rmSync(state.home, { recursive: true, force: true }));
+afterEach(() => {
+  if (initialConfigPath === undefined) delete process.env.HINDSIGHT_CONFIG;
+  else process.env.HINDSIGHT_CONFIG = initialConfigPath;
+  vi.unstubAllGlobals();
+  rmSync(state.home, { recursive: true, force: true });
+});
 const request = (action: ProcessRequest["action"]): ProcessRequest => ({
   id: "1795380000000-abcdefghij",
   action,
 });
-it("publishes live state without starting or stopping either service", async () => {
-  const snapshot = await publishProcessState(cfg, 19100, file);
+it("reports API health and its UI URL", async () => {
+  const snapshot = await publishProcessState(cfg, 8888, file);
   expect(snapshot).toMatchObject({
-    running: false,
+    running: true,
     daemonHealthy: true,
-    profile: "coding-agent",
-    operation: null,
+    url: "http://127.0.0.1:8888/ui/",
   });
   expect(readFileSync(file, "utf8")).toContain("window.hindsightProcessState = ");
-  expect(ensureControlPlaneStarted).not.toHaveBeenCalled();
-  expect(stopControlPlane).not.toHaveBeenCalled();
 });
-it.each(["start", "stop", "restart", "open"] as const)(
-  "executes %s once even with concurrent host replays",
-  async (action) => {
-    state.running = true;
-    await Promise.all([
-      executeProcessRequest(cfg, 19100, request(action), file),
-      executeProcessRequest(cfg, 19100, request(action), file),
-    ]);
-    await executeProcessRequest(cfg, 19100, request(action), file);
-    expect(stopControlPlane).toHaveBeenCalledTimes(
-      action === "stop" || action === "restart" ? 1 : 0
-    );
-    if (action === "stop" || action === "restart")
-      expect(stopControlPlane).toHaveBeenCalledWith(cfg, { port: 19100 });
-    expect(ensureControlPlaneStarted).toHaveBeenCalledTimes(action === "stop" ? 0 : 1);
-    expect(openManagementPage).toHaveBeenCalledTimes(action === "open" ? 1 : 0);
-    const snapshot = await publishProcessState(cfg, 19100, file, request(action));
-    expect(snapshot.running).toBe(action !== "stop");
-    expect(snapshot.operation?.phase).toBe("done");
-  }
-);
-it("reports a failed stop and does not launch a competing process", async () => {
-  state.running = true;
-  vi.mocked(stopControlPlane).mockResolvedValue(false);
-  await executeProcessRequest(cfg, 19100, request("restart"), file);
-  const snapshot = await publishProcessState(cfg, 19100, file, request("restart"));
-  expect(snapshot.operation?.phase).toBe("failed");
-  expect(ensureControlPlaneStarted).not.toHaveBeenCalled();
-});
-it("reports startup failures without losing the process controls", async () => {
-  vi.mocked(ensureControlPlaneStarted).mockRejectedValue(new Error("embed unavailable"));
-  await executeProcessRequest(cfg, 19100, request("start"), file);
-  expect((await publishProcessState(cfg, 19100, file, request("start"))).operation).toMatchObject({
-    phase: "failed",
-    message: "embed unavailable",
-  });
-});
-it("makes an interrupted request actionable after its host exits", async () => {
-  const dir = join(state.home, ".hindsight", "magpie", "requests");
-  mkdirSync(dir, { recursive: true });
-  writeFileSync(
-    join(dir, request("start").id + ".json"),
-    JSON.stringify({ ...request("start"), ownerPid: 2147483647, phase: "running", message: "" })
+it.each(["start", "open"] as const)("runs %s once across request replays", async (action) => {
+  await executeProcessRequest(cfg, 8888, request(action), file);
+  await executeProcessRequest(cfg, 8888, request(action), file);
+  expect(ensureControlPlaneStarted).toHaveBeenCalledTimes(1);
+  expect(openManagementPage).toHaveBeenCalledTimes(action === "open" ? 1 : 0);
+  expect((await publishProcessState(cfg, 8888, file, request(action))).operation?.phase).toBe(
+    "done"
   );
-  expect((await publishProcessState(cfg, 19100, file, request("start"))).operation?.phase).toBe(
+});
+it("rejects retired lifecycle actions", async () => {
+  await expect(
+    executeProcessRequest(cfg, 8888, { id: request("start").id, action: "stop" as never }, file)
+  ).rejects.toThrow("Invalid process action");
+});
+it("reports API startup failures", async () => {
+  vi.mocked(ensureControlPlaneStarted).mockResolvedValueOnce({
+    running: false,
+    port: 8888,
+    url: cfg.apiUrl + "/ui/",
+    localUrl: cfg.apiUrl + "/ui/settings",
+  });
+  await executeProcessRequest(cfg, 8888, request("start"), file);
+  expect((await publishProcessState(cfg, 8888, file, request("start"))).operation?.phase).toBe(
     "failed"
   );
 });
-it("rejects malformed requests before running lifecycle commands", async () => {
-  await expect(
-    executeProcessRequest(cfg, 19100, { id: "../bad", action: "start" }, file)
-  ).rejects.toThrow("Invalid");
-  expect(ensureControlPlaneStarted).not.toHaveBeenCalled();
-});
-it("applies a page-selected LLM model without touching the UI lifecycle", async () => {
-  const sync = {
-    id: "1795380000000-abcdefghij",
-    action: "sync-llm" as const,
-    model: "codearts/glm-5.3-flash",
+it("uses PAKE proof messages to configure a bearer without publishing secrets", async () => {
+  const config = {
+    protocol: "srp6a-sha256-3072-v1",
+    pbkdf2_iterations: 600000,
+    initialized: true,
+    access_salt: "salt-a",
+    srp_salt: "salt-b",
   };
-  await executeProcessRequest(cfg, 19100, sync, file);
-  expect(syncMagpieLlm).toHaveBeenCalledWith(cfg, {
-    mode: "fixed",
-    model: "codearts/glm-5.3-flash",
-    force: true,
-    restart: true,
-    noCache: true,
+  const session = "a".repeat(64);
+  const token = "hca_" + "b".repeat(64);
+  const fetchMock = vi
+    .fn()
+    .mockResolvedValueOnce(Response.json(config))
+    .mockResolvedValueOnce(
+      Response.json({ challenge_id: "c".repeat(64), server_public: "server-public" })
+    )
+    .mockResolvedValueOnce(
+      new Response(JSON.stringify({ authenticated: true, server_proof: "server-proof" }), {
+        headers: { "set-cookie": `hindsight_ui_session=${session}; HttpOnly; SameSite=Lax` },
+      })
+    )
+    .mockResolvedValueOnce(Response.json({ token, expires_at: 123 }));
+  vi.stubGlobal("fetch", fetchMock);
+  const start: ProcessRequest = {
+    id: "1795380000000-abcdefghij",
+    action: "pake-start",
+    clientPublic: "YWJj",
+  };
+  const verify: ProcessRequest = {
+    id: "1795380000001-abcdefghij",
+    action: "pake-verify",
+    challengeId: "c".repeat(64),
+    clientProof: "YWJj",
+  };
+  const finalize: ProcessRequest = {
+    id: "1795380000002-abcdefghij",
+    action: "pake-finalize",
+    verifyRequestId: verify.id,
+  };
+
+  await executeProcessRequest(cfg, 19100, start, file);
+  expect((await publishProcessState(cfg, 19100, file, start)).operation?.pake).toMatchObject({
+    challenge_id: "c".repeat(64),
+    server_public: "server-public",
   });
-  expect(ensureControlPlaneStarted).not.toHaveBeenCalled();
-  expect(stopControlPlane).not.toHaveBeenCalled();
-  expect((await publishProcessState(cfg, 19100, file, sync)).operation).toMatchObject({
-    phase: "done",
-    message: "已同步 Magpie 的模型，并重启记忆服务",
+  await executeProcessRequest(cfg, 19100, verify, file);
+  expect((await publishProcessState(cfg, 19100, file, verify)).operation?.pake).toEqual({
+    server_proof: "server-proof",
   });
-});
-it.each(["daemon-start", "daemon-stop", "daemon-restart"] as const)(
-  "controls the memory daemon with %s without touching the UI lifecycle",
-  async (action) => {
-    await executeProcessRequest(cfg, 19100, request(action), file);
-    expect(runEmbedOps).toHaveBeenCalledWith(cfg, [action, "--profile", "coding-agent"], {
-      timeoutMs: 120_000,
-    });
-    expect(ensureControlPlaneStarted).not.toHaveBeenCalled();
-    expect(stopControlPlane).not.toHaveBeenCalled();
-    expect((await publishProcessState(cfg, 19100, file, request(action))).operation).toMatchObject({
-      phase: "done",
-    });
-  }
-);
-it("reports memory daemon errors from ops", async () => {
-  vi.mocked(runEmbedOps).mockResolvedValue(JSON.stringify({ ok: false, message_zh: "启动失败" }));
-  await executeProcessRequest(cfg, 19100, request("daemon-start"), file);
-  expect(
-    (await publishProcessState(cfg, 19100, file, request("daemon-start"))).operation
-  ).toMatchObject({
-    phase: "failed",
-    message: "启动失败",
-  });
+  await executeProcessRequest(cfg, 19100, finalize, file);
+  expect((await publishProcessState(cfg, 19100, file, finalize)).operation?.phase).toBe("done");
+  const saved = JSON.parse(
+    readFileSync(join(state.home, ".hindsight", "coding-agent.json"), "utf8")
+  );
+  expect(saved).toMatchObject({ apiToken: token, apiUrl: cfg.apiUrl });
+  expect(readFileSync(file, "utf8")).not.toContain(token);
+  expect(readFileSync(file, "utf8")).not.toContain(session);
+  expect(fetchMock.mock.calls[3][1].headers.Cookie).toBe(`hindsight_ui_session=${session}`);
 });
 it("toggles global host injection in coding-agent.json while preserving existing fields", async () => {
   const prevConfigEnv = process.env.HINDSIGHT_CONFIG;
@@ -316,4 +259,31 @@ it("clears retain-blocked markers when re-enabling global or per-host injection"
     file
   );
   expect(sessionRetainBlocked("codex", sid)).toBe(false);
+});
+
+it("leaves unconfigured apiUrl empty and persists set-api-url as self-hosted", async () => {
+  const prevCfg = process.env.HINDSIGHT_CONFIG;
+  const cfgPath = join(file, "..", "coding-agent-url.json");
+  writeFileSync(cfgPath, JSON.stringify({ serverMode: "daemon" }), "utf8");
+  process.env.HINDSIGHT_CONFIG = cfgPath;
+  try {
+    const emptyCfg = { ...cfg, apiUrl: "" };
+    const emptyState = await publishProcessState(emptyCfg, 19100, file);
+    expect(emptyState.apiUrl).toBe("");
+    expect(emptyState.url).toBe("");
+    expect(emptyState.daemonHealthy).toBe(false);
+
+    await executeProcessRequest(
+      emptyCfg,
+      19100,
+      { id: "1795380000009-abcdefghij", action: "set-api-url", apiUrl: "https://example.com/" },
+      file
+    );
+    const saved = JSON.parse(readFileSync(cfgPath, "utf8")) as Record<string, unknown>;
+    expect(saved.apiUrl).toBe("https://example.com");
+    expect(saved.serverMode).toBe("self-hosted");
+  } finally {
+    if (prevCfg === undefined) delete process.env.HINDSIGHT_CONFIG;
+    else process.env.HINDSIGHT_CONFIG = prevCfg;
+  }
 });

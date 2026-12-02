@@ -28,14 +28,20 @@ section() { printf '\n\033[1m=== %s ===\033[0m\n' "$1"; }
 # min-confidence 80 keeps noise low; lower it locally (e.g. --min-confidence 60)
 # when hunting dead functions, accepting more false positives.
 # Format: "<package-dir>:<importable source dir(s)>".
+if ! command -v uv >/dev/null 2>&1 && [ -x "$HOME/.local/bin/uv.exe" ]; then
+  export PATH="$HOME/.local/bin:$PATH"
+fi
 for entry in \
   "hindsight-api-slim:hindsight_api" \
-  "hindsight-dev:hindsight_dev benchmarks" \
-  "hindsight-embed:hindsight_embed"; do
+  "hindsight-dev:hindsight_dev benchmarks"; do
   pkg="${entry%%:*}"
   srcs="${entry#*:}"
   section "vulture: $pkg"
-  (cd "$REPO_ROOT/$pkg" && uvx vulture $srcs --min-confidence 80 2>&1) || true
+  if command -v uv >/dev/null 2>&1; then
+    (cd "$REPO_ROOT/$pkg" && uv tool run vulture $srcs --min-confidence 80 2>&1) || true
+  else
+    echo "uv is unavailable; skipping the advisory scan."
+  fi
 done
 
 # --- TypeScript: knip (unused files / exports / dependencies) -----------------

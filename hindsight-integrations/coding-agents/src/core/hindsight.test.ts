@@ -79,6 +79,36 @@ describe("HindsightClient document-list safety", () => {
   });
 });
 
+describe("HindsightClient.listChatDocumentIds", () => {
+  it("matches chat: IDs and document_metadata.source === 'chat' without source:chat tag", async () => {
+    const client = new HindsightClient({
+      apiUrl: "http://x",
+      bank: "shared-bank",
+      projectScope: { id: "repo-a", name: "Repo A" },
+    });
+    const fetchMock = vi.fn(async (_url: string | URL | Request) =>
+      jsonResponse(200, {
+        items: [
+          { id: "project:repo-a:chat:s1", document_metadata: null },
+          { id: "project:repo-a:conversation:s2", document_metadata: { source: "chat" } },
+          { id: "project:repo-a:engineering-exchange:e1", document_metadata: { source: "chat" } },
+          { id: "project:repo-a:git:abc", document_metadata: { source: "git" } },
+          { id: "project:other:chat:s9", document_metadata: { source: "chat" } },
+        ],
+        total: 5,
+      })
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const ids = await client.listChatDocumentIds();
+
+    expect(ids).toEqual(new Set(["chat:s1", "conversation:s2", "engineering-exchange:e1"]));
+    expect(String(fetchMock.mock.calls[0][0])).toBe(
+      "http://x/v1/default/banks/shared-bank/documents?limit=500&offset=0&tags=project%3Arepo-a&tags_match=all_strict"
+    );
+  });
+});
+
 describe("HindsightClient.documentTags", () => {
   it("reads one document's tags from the id-filtered listing, not the full document", async () => {
     const client = new HindsightClient({ apiUrl: "http://x", bank: "shared-bank" });

@@ -20,8 +20,8 @@ describe("ControlPlaneClient error handling", () => {
       configurable: true,
       value: {
         location: {
-          href: "",
-          pathname: "/en/dashboard",
+          replace: vi.fn(),
+          pathname: "/ui/settings",
           search: "",
         },
       },
@@ -69,7 +69,7 @@ describe("ControlPlaneClient error handling", () => {
     );
 
     await expect(client.getBankConfig("bank-a")).rejects.toThrow("Unauthorized");
-    expect(window.location.href).toBe("/login?returnTo=%2Fen%2Fdashboard");
+    expect(window.location.replace).toHaveBeenCalledWith("/login?returnTo=%2Fui%2Fsettings");
   });
 
   it("keeps a valid session on the page when the dataplane answers 401", async () => {
@@ -81,7 +81,7 @@ describe("ControlPlaneClient error handling", () => {
     );
 
     await expect(client.getBankConfig("bank-a")).rejects.toMatchObject({ status: 401 });
-    expect(window.location.href).toBe("");
+    expect(window.location.replace).not.toHaveBeenCalled();
   });
 
   it("does not show upstream response details for 5xx failures", async () => {
@@ -172,7 +172,7 @@ describe("ControlPlaneClient.cloneBank", () => {
 
     expect(result.operation_id).toBe("op-1");
     const [url, init] = fetchSpy.mock.calls[0] as [string, RequestInit];
-    expect(url).toContain("/api/banks/source-bank/clone");
+    expect(url).toContain("/v1/default/banks/source-bank/clone");
     expect(init.method).toBe("POST");
     expect(JSON.parse(init.body as string)).toEqual({ target_bank_id: "source-bank-copy" });
   });
@@ -215,8 +215,8 @@ describe("ControlPlaneClient.deleteOperation", () => {
       configurable: true,
       value: {
         location: {
-          href: "",
-          pathname: "/en/dashboard",
+          replace: vi.fn(),
+          pathname: "/ui/settings",
           search: "",
         },
       },
@@ -230,7 +230,7 @@ describe("ControlPlaneClient.deleteOperation", () => {
     delete (globalThis as { window?: unknown }).window;
   });
 
-  it("issues DELETE to /api/banks/{bankId}/operations/{opId}", async () => {
+  it("issues DELETE to /v1/default/banks/{bankId}/operations/{opId}", async () => {
     fetchSpy.mockResolvedValueOnce(
       new Response(
         JSON.stringify({
@@ -245,7 +245,7 @@ describe("ControlPlaneClient.deleteOperation", () => {
     await client.deleteOperation("bank-a", "op-1");
 
     expect(fetchSpy).toHaveBeenCalledWith(
-      expect.stringMatching(/\/api\/banks\/bank-a\/operations\/op-1$/),
+      expect.stringMatching(/\/v1\/default\/banks\/bank-a\/operations\/op-1$/),
       expect.objectContaining({ method: "DELETE" })
     );
   });
@@ -333,7 +333,8 @@ describe("ControlPlaneClient direct fetch error formatting", () => {
     await client.exportDocuments("bank-a", undefined, false, true);
 
     expect(fetchSpy).toHaveBeenCalledWith(
-      expect.stringContaining("/api/documents/transfer?bank_id=bank-a&include_knowledge_base=true")
+      expect.stringContaining("/v1/default/banks/bank-a/documents/transfer?include_knowledge_base=true"),
+      expect.objectContaining({ credentials: "same-origin" })
     );
   });
 

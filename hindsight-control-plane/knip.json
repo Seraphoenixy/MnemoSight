@@ -13,9 +13,6 @@
     "tailwindcss-animate",
     "postcss-load-config",
     "react-is",
-    "react-dom",
-    "@types/react-dom",
-    "@vectorize-io/hindsight-client",
     "prettier",
     "tsx"
   ]

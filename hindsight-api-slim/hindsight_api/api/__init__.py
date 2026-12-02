@@ -20,6 +20,8 @@ def create_app(
     mcp_api_enabled: bool = False,
     mcp_mount_path: str = "/mcp",
     initialize_memory: bool = True,
+    *,
+    enforce_network_auth: bool = False,
 ) -> FastAPI:
     """
     Create and configure the unified Hindsight API application.
@@ -62,7 +64,9 @@ def create_app(
     if http_api_enabled:
         from .http import create_app as create_http_app
 
-        app = create_http_app(memory=memory, initialize_memory=initialize_memory)
+        app = create_http_app(
+            memory=memory, initialize_memory=initialize_memory, enforce_network_auth=enforce_network_auth
+        )
         logger.info("HTTP REST API enabled")
     else:
         # Create minimal FastAPI app

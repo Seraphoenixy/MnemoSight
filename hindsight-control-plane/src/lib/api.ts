@@ -5,8 +5,8 @@
 
 import { toast } from "sonner";
 import { bankApi, bankStatsApi, chunkApi, documentApi, memoryApi } from "./bank-url";
-import { SESSION_REQUIRED_HEADER } from "./auth/session";
-import { stripBasePath, withBasePath } from "./base-path";
+import { redirectOnExpiredSession } from "./pake-client";
+import { resolveDataplanePath } from "./dataplane-route";
 import { appendTagFilter, type TagFilter, type TagsMatch } from "./tag-filter-params";
 import {
   knowledgeApi,
@@ -624,7 +624,8 @@ export class ControlPlaneClient {
     } = {}
   ): Promise<T> {
     try {
-      const response = await fetch(withBasePath(path), {
+      const response = await fetch(resolveDataplanePath(path, options), {
+        credentials: "same-origin",
         ...options,
         headers: {
           "Content-Type": "application/json",
@@ -633,21 +634,10 @@ export class ControlPlaneClient {
       });
 
       if (!response.ok) {
+        redirectOnExpiredSession(response);
         const isClientError =
           (response.status >= 400 && response.status < 500) ||
           (exposeUnavailable && response.status === 503);
-        // Redirect to login only when the UI session itself was refused. A 401 the
-        // dataplane returned is shown as an error: a new UI key can't fix it.
-        const currentPath = stripBasePath(`${window.location.pathname}${window.location.search}`);
-        if (
-          response.status === 401 &&
-          response.headers.get(SESSION_REQUIRED_HEADER) &&
-          !currentPath.startsWith("/login")
-        ) {
-          window.location.href = withBasePath(`/login?returnTo=${encodeURIComponent(currentPath)}`);
-          throw new Error("Unauthorized");
-        }
-
         // Try to parse error response
         let errorMessage = `HTTP ${response.status}`;
         let errorDetails: unknown;
@@ -2344,8 +2334,14 @@ export class ControlPlaneClient {
     if (includeObservations) params.set("include_observations", "true");
     if (includePages) params.set("include_knowledge_base", "true");
     // Direct fetch (not fetchApi) because the response is a binary zip, not JSON.
-    const response = await fetch(withBasePath(`/api/documents/transfer?${params.toString()}`));
+    const response = await fetch(
+      resolveDataplanePath(`/api/documents/transfer?${params.toString()}`),
+      {
+        credentials: "same-origin",
+      }
+    );
     if (!response.ok) {
+      redirectOnExpiredSession(response);
       let errorMessage = `HTTP ${response.status}`;
       try {
         const errorData = await response.json();
@@ -2372,11 +2368,16 @@ export class ControlPlaneClient {
     formData.append("file", zipFile);
     const params = new URLSearchParams({ bank_id: bankId, on_conflict: onConflict });
     // Direct fetch for multipart/form-data; browser sets the boundary header.
-    const response = await fetch(withBasePath(`/api/documents/transfer?${params.toString()}`), {
-      method: "POST",
-      body: formData,
-    });
+    const response = await fetch(
+      resolveDataplanePath(`/api/documents/transfer?${params.toString()}`),
+      {
+        method: "POST",
+        credentials: "same-origin",
+        body: formData,
+      }
+    );
     if (!response.ok) {
+      redirectOnExpiredSession(response);
       let errorMessage = `HTTP ${response.status}`;
       try {
         const errorData = await response.json();
@@ -2426,13 +2427,15 @@ export class ControlPlaneClient {
     formData.append("request", JSON.stringify(requestData));
 
     // Use fetch directly for multipart/form-data
-    const response = await fetch(withBasePath("/api/files/retain"), {
+    const response = await fetch(resolveDataplanePath("/api/files/retain", { body: formData }), {
       method: "POST",
+      credentials: "same-origin",
       body: formData,
       // Don't set Content-Type - browser will set it with boundary
     });
 
     if (!response.ok) {
+      redirectOnExpiredSession(response);
       let errorMessage = `HTTP ${response.status}`;
       try {
         const errorData = await response.json();

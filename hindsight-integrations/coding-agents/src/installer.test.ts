@@ -3242,7 +3242,7 @@ describe("server setup", () => {
     expect(readJson(configPath(ctx)).apiUrl).toBe("http://mine:8888");
   });
 
-  it("warns when daemon prerequisites are missing, but still configures it", () => {
+  it("explains local API setup while configuring daemon mode", () => {
     const ctx = makeCtx();
     ctx.hasUvx = () => false;
     ctx.hasRust = () => true;
@@ -3252,8 +3252,8 @@ describe("server setup", () => {
     // Advisory, not blocking: uv and an API key can both be installed after the fact.
     expect(run(["install", "claude-code", "--server", "daemon"], ctx)).toBe(0);
     const out = logs.join("\n");
-    expect(out).toContain("uv");
-    expect(out).toContain("OPENAI_API_KEY");
+    expect(out).toContain("hindsight-api --daemon");
+    expect(out).toContain("/ui/settings");
     expect(readJson(configPath(ctx)).serverMode).toBe("daemon");
   });
 
@@ -3356,7 +3356,7 @@ describe("server setup", () => {
 
   // litellm publishes no macOS wheel, so a Mac compiles it from source and needs cargo. Without
   // this the failure surfaces minutes later, deep in a pip build log.
-  it("flags a missing Rust toolchain", () => {
+  it("does not require a Rust toolchain for an installed local API", () => {
     const ctx = makeCtx();
     ctx.hasUvx = () => true;
     ctx.hasRust = () => false;
@@ -3364,7 +3364,7 @@ describe("server setup", () => {
     const logs: string[] = [];
     ctx.log = (m) => logs.push(m);
     expect(run(["install", "claude-code", "--server", "daemon"], ctx)).toBe(0);
-    expect(logs.join("\n")).toContain("rustup");
+    expect(logs.join("\n")).toContain("hindsight-api --daemon");
   });
 });
 

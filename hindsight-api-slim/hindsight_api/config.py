@@ -11,6 +11,7 @@ import re
 import sys
 from dataclasses import dataclass, field, fields
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any, Literal, Protocol, Union, cast, overload
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -49,7 +50,10 @@ def load_dotenv_for_entrypoint() -> None:
     Clearing here means the next read rebuilds against the environment this function
     just finished assembling.
     """
-    load_dotenv(find_dotenv(usecwd=True), override=True)
+    explicit_env_file = os.getenv("HINDSIGHT_API_ENV_FILE", "").strip()
+    env_file = Path(explicit_env_file).expanduser() if explicit_env_file else find_dotenv(usecwd=True)
+    if env_file:
+        load_dotenv(env_file, override=True)
     clear_config_cache()
 
 
@@ -841,7 +845,6 @@ ENV_MCP_ENABLED_TOOLS = "HINDSIGHT_API_MCP_ENABLED_TOOLS"
 ENV_MCP_STATELESS = "HINDSIGHT_API_MCP_STATELESS"
 ENV_MCP_INSTRUCTIONS = "HINDSIGHT_API_MCP_INSTRUCTIONS"
 ENV_MCP_SERVER_INSTRUCTIONS = "HINDSIGHT_API_MCP_SERVER_INSTRUCTIONS"
-ENV_MCP_AUTH_TOKEN = "HINDSIGHT_API_MCP_AUTH_TOKEN"
 ENV_ENABLE_BANK_CONFIG_API = "HINDSIGHT_API_ENABLE_BANK_CONFIG_API"
 ENV_ENABLE_BANK_LLM_HEALTH = "HINDSIGHT_API_ENABLE_BANK_LLM_HEALTH"
 ENV_ENABLE_DRY_RUN_EXTRACT = "HINDSIGHT_API_ENABLE_DRY_RUN_EXTRACT"
@@ -1870,7 +1873,7 @@ DEFAULT_EMBEDDINGS_MAX_INPUT_TOKENS: int | None = 8192
 ENV_TOKENIZER_ENCODING = "HINDSIGHT_API_TOKENIZER_ENCODING"
 DEFAULT_TOKENIZER_ENCODING = "o200k_base"
 
-DEFAULT_HOST = "0.0.0.0"
+DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8888
 DEFAULT_BASE_PATH = ""  # Empty string = root path
 DEFAULT_LOG_LEVEL = "info"
@@ -2270,8 +2273,8 @@ MIGRATION_ISOLATION_CHOICES = ("true", "false")
 DEFAULT_MIGRATION_CONCURRENCY = 1
 
 # Database connection pool
-DEFAULT_DB_POOL_MIN_SIZE = 5
-DEFAULT_DB_POOL_MAX_SIZE = 100
+DEFAULT_DB_POOL_MIN_SIZE = 2
+DEFAULT_DB_POOL_MAX_SIZE = 15
 DEFAULT_DB_COMMAND_TIMEOUT = 60  # seconds
 DEFAULT_DB_ACQUIRE_TIMEOUT = 30  # seconds
 DEFAULT_DB_POOL_SLOW_ACQUIRE_THRESHOLD_SECONDS = 0.05  # 0 disables the warning
@@ -3931,7 +3934,6 @@ class HindsightConfig:
     access_log: bool
     daemon_log: str | None  # None = ~/.hindsight/daemon.log
     profile: str | None  # Raw JSON; parsed by hindsight_api.profiling
-    mcp_auth_token: str | None
     file_storage_extension: str | None  # "module.path:ClassName"
     backpressure_defer_seconds: int
     xai_oauth_token_path: str | None  # None = ~/.hindsight/xai_oauth.json
@@ -4507,7 +4509,6 @@ class HindsightConfig:
         "file_parser_iris_token",
         "file_parser_llama_parse_api_key",
         # Legacy MCP bearer token, checked ahead of the tenant extension's own auth.
-        "mcp_auth_token",
         # xai-oauth: the client id and the token-store path both describe how this
         # deployment authenticates, and the store path points at a file holding a grant.
         "xai_oauth_client_id",
@@ -5599,7 +5600,6 @@ class HindsightConfig:
             access_log=os.getenv(ENV_ACCESS_LOG, "").lower() in ("1", "true", "yes", "on") or DEFAULT_ACCESS_LOG,
             daemon_log=os.getenv(ENV_DAEMON_LOG) or None,
             profile=os.getenv(ENV_PROFILE, "").strip() or None,
-            mcp_auth_token=os.getenv(ENV_MCP_AUTH_TOKEN) or None,
             file_storage_extension=os.getenv(ENV_FILE_STORAGE_EXTENSION) or None,
             backpressure_defer_seconds=int(
                 os.getenv(ENV_BACKPRESSURE_DEFER_SECONDS, str(DEFAULT_BACKPRESSURE_DEFER_SECONDS))

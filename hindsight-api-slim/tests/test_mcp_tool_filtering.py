@@ -8,7 +8,6 @@ from hindsight_api.api.mcp import (
     _current_api_key,
     _current_api_key_id,
     _current_bank_id,
-    _current_mcp_authenticated,
     _current_tenant_id,
     create_mcp_server,
 )
@@ -135,7 +134,6 @@ async def test_validator_filters_tools_list():
     api_key_token = _current_api_key.set("hsk_test_key")
     tenant_token = _current_tenant_id.set("alice")
     key_id_token = _current_api_key_id.set("key-uuid")
-    mcp_auth_token = _current_mcp_authenticated.set(False)
     try:
         if hasattr(mcp_server, "list_tools"):
             tools = await mcp_server.list_tools()
@@ -152,7 +150,6 @@ async def test_validator_filters_tools_list():
         _current_api_key.reset(api_key_token)
         _current_tenant_id.reset(tenant_token)
         _current_api_key_id.reset(key_id_token)
-        _current_mcp_authenticated.reset(mcp_auth_token)
 
 
 @pytest.mark.asyncio
@@ -181,7 +178,6 @@ async def test_bank_config_and_validator_compose():
     api_key_token = _current_api_key.set("hsk_test")
     tenant_token = _current_tenant_id.set("alice")
     key_id_token = _current_api_key_id.set("key-1")
-    mcp_auth_token = _current_mcp_authenticated.set(False)
     try:
         if hasattr(mcp_server, "list_tools"):
             tools = await mcp_server.list_tools()
@@ -196,7 +192,6 @@ async def test_bank_config_and_validator_compose():
         _current_api_key.reset(api_key_token)
         _current_tenant_id.reset(tenant_token)
         _current_api_key_id.reset(key_id_token)
-        _current_mcp_authenticated.reset(mcp_auth_token)
 
 
 @pytest.mark.asyncio
@@ -239,7 +234,6 @@ async def test_validator_cannot_add_tools_beyond_bank_config():
     api_key_token = _current_api_key.set("hsk_test")
     tenant_token = _current_tenant_id.set("alice")
     key_id_token = _current_api_key_id.set("key-1")
-    mcp_auth_token = _current_mcp_authenticated.set(False)
     try:
         if hasattr(mcp_server, "list_tools"):
             tools = await mcp_server.list_tools()
@@ -256,12 +250,11 @@ async def test_validator_cannot_add_tools_beyond_bank_config():
         _current_api_key.reset(api_key_token)
         _current_tenant_id.reset(tenant_token)
         _current_api_key_id.reset(key_id_token)
-        _current_mcp_authenticated.reset(mcp_auth_token)
 
 
 @pytest.mark.asyncio
-async def test_validator_exception_fails_open(caplog):
-    """If filter_mcp_tools raises, all tools remain visible and warning is logged."""
+async def test_validator_exception_denies_tool_access(caplog):
+    """Policy failures hide tools and reject invocation."""
     import logging
 
     caplog.set_level(logging.WARNING)
@@ -301,7 +294,6 @@ async def test_validator_exception_fails_open(caplog):
     api_key_token = _current_api_key.set("hsk_test")
     tenant_token = _current_tenant_id.set("alice")
     key_id_token = _current_api_key_id.set("key-1")
-    mcp_auth_token = _current_mcp_authenticated.set(False)
     try:
         if hasattr(mcp_server, "list_tools"):
             tools = await mcp_server.list_tools()
@@ -310,9 +302,8 @@ async def test_validator_exception_fails_open(caplog):
             tools = await mcp_server._tool_manager.get_tools()
             tool_names = set(tools.keys())
 
-        assert "retain" in tool_names
-        assert "recall" in tool_names
-        assert "reflect" in tool_names
+        assert tool_names == set()
+        assert await mcp_server.get_tool("retain") is None
 
         assert any("filter_mcp_tools raised" in r.message for r in caplog.records)
     finally:
@@ -320,7 +311,6 @@ async def test_validator_exception_fails_open(caplog):
         _current_api_key.reset(api_key_token)
         _current_tenant_id.reset(tenant_token)
         _current_api_key_id.reset(key_id_token)
-        _current_mcp_authenticated.reset(mcp_auth_token)
 
 
 @pytest.mark.asyncio
@@ -348,7 +338,6 @@ async def test_no_validator_returns_unfiltered():
     api_key_token = _current_api_key.set("hsk_test")
     tenant_token = _current_tenant_id.set("alice")
     key_id_token = _current_api_key_id.set("key-1")
-    mcp_auth_token = _current_mcp_authenticated.set(False)
     try:
         if hasattr(mcp_server, "list_tools"):
             tools = await mcp_server.list_tools()
@@ -365,4 +354,3 @@ async def test_no_validator_returns_unfiltered():
         _current_api_key.reset(api_key_token)
         _current_tenant_id.reset(tenant_token)
         _current_api_key_id.reset(key_id_token)
-        _current_mcp_authenticated.reset(mcp_auth_token)

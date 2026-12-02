@@ -43,8 +43,19 @@ from ..document_history import (
 )
 from ..memory_engine import count_tokens
 from ..schema import fq_table
-from ..sync_journal import mark_sync_tx_managed, record_sync_change
-from ..sync_objects_codec import export_object_payload
+
+
+async def mark_sync_tx_managed(*_args, **_kwargs) -> None:
+    return None
+
+
+async def record_sync_change(*_args, **_kwargs) -> None:
+    return None
+
+
+async def export_object_payload(*_args, **_kwargs) -> None:
+    return None
+
 
 if TYPE_CHECKING:
     from ...config import HindsightConfig

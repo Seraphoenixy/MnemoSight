@@ -39,7 +39,7 @@ def test_apply_shared_scope_routing_rewrites_shared_facts_only():
     assert project_fact.observation_scopes == [["project:hindsight"]]
 
 
-def test_inject_label_tags_auto_tags_experience_when_configured():
+def test_inject_label_tags_does_not_auto_add_knowledge_experience():
     class _Cfg:
         entity_labels = [
             {
@@ -50,7 +50,6 @@ def test_inject_label_tags_auto_tags_experience_when_configured():
                 "description": "Knowledge tiers",
                 "values": [
                     {"value": "decision", "description": "Decisions"},
-                    {"value": "experience", "description": "Troubleshooting"},
                 ],
             }
         ]
@@ -70,7 +69,7 @@ def test_inject_label_tags_auto_tags_experience_when_configured():
 
     _inject_label_tags([exp_fact, world_fact], _Cfg())
 
-    assert exp_fact.tags == ["project:hindsight", "knowledge:experience"]
+    assert exp_fact.tags == ["project:hindsight"]
     assert world_fact.tags == ["project:hindsight"]
 
 

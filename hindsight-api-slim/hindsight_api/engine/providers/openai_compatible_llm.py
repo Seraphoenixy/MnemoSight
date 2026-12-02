@@ -33,6 +33,7 @@ from typing import Any, Callable, Literal
 from urllib.parse import parse_qs, urlparse, urlunparse
 
 import aiohttp
+import openai
 from openai import APIConnectionError, APIStatusError, AsyncOpenAI, LengthFinishReasonError
 
 from hindsight_api.config import get_config
@@ -1079,7 +1080,7 @@ class OpenAICompatibleLLM(LLMInterface):
             # Per-phase, not a bare float: a float sets connect to the full request
             # budget too, so an endpoint that never completes its handshake stalls for
             # the whole llm_timeout instead of failing in seconds (issue #3881).
-            client_kwargs["timeout"] = build_sdk_timeout(self.timeout)
+            client_kwargs["timeout"] = build_sdk_timeout(self.timeout, openai.Timeout)
 
         self._client = AsyncOpenAI(**client_kwargs)
         # Ollama's native /api/chat is not reachable through the SDK, so that path

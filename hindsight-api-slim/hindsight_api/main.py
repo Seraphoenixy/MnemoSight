@@ -234,14 +234,6 @@ def _parse_cli_args(argv: list[str], config: HindsightConfig) -> ParsedCliArgs:
         help="Disable access log (overrides env and default)",
     )
 
-    # Proxy options
-    parser.add_argument(
-        "--proxy-headers", action="store_true", help="Enable X-Forwarded-Proto, X-Forwarded-For headers"
-    )
-    parser.add_argument(
-        "--forwarded-allow-ips", default=None, help="Comma separated list of IPs to trust with proxy headers"
-    )
-
     # SSL options
     parser.add_argument("--ssl-keyfile", default=None, help="SSL key file")
     parser.add_argument("--ssl-certfile", default=None, help="SSL certificate file")
@@ -376,6 +368,22 @@ def main():
 
         logging.info(f"Loaded tenant extension: {tenant_extension.__class__.__name__}")
 
+    from .api.pake_auth import PakeAuthManager, is_loopback_ip
+    from .extensions.builtin.tenant import DefaultTenantExtension
+
+    has_tenant_auth = tenant_extension is not None and not isinstance(tenant_extension, DefaultTenantExtension)
+    pake_enabled = PakeAuthManager().is_enabled()
+    if config.mcp_enabled and not has_tenant_auth and not pake_enabled:
+        parser_error = "MCP requires a tenant authentication extension or a PAKE verifier."
+        print(parser_error, file=sys.stderr)
+        sys.exit(1)
+    if args.host != "localhost" and not is_loopback_ip(args.host) and not has_tenant_auth:
+        if not pake_enabled:
+            print(
+                "Refusing to bind outside loopback without tenant authentication or a PAKE verifier.", file=sys.stderr
+            )
+            sys.exit(1)
+
     # When using workers or reload, we must use import string so each worker can import the app
     use_import_string = args.workers > 1 or args.reload
 
@@ -413,6 +421,7 @@ def main():
             mcp_api_enabled=config.mcp_enabled,
             mcp_mount_path="/mcp",
             initialize_memory=True,
+            enforce_network_auth=True,
         )
 
     # Check for uvloop/winloop availability
@@ -442,7 +451,8 @@ def main():
         "port": args.port,
         "log_level": args.log_level,
         "access_log": args.access_log,
-        "proxy_headers": args.proxy_headers,
+        # Preserve the TCP peer so the application can apply one proxy trust policy.
+        "proxy_headers": False,
         "ws": "wsproto",  # Use wsproto instead of websockets to avoid deprecation warnings
         "loop": loop_impl,  # Explicitly set event loop implementation
         "timeout_keep_alive": 30,  # Exceed aiohttp's 15s client timeout so the client always closes first
@@ -458,8 +468,6 @@ def main():
     # budget (admission limits are per worker). uvicorn spawns children that
     # re-import the app, so the environment is the only channel that reaches them.
     os.environ[ENV_WORKERS] = str(args.workers)
-    if args.forwarded_allow_ips:
-        uvicorn_config["forwarded_allow_ips"] = args.forwarded_allow_ips
     if args.ssl_keyfile:
         uvicorn_config["ssl_keyfile"] = args.ssl_keyfile
     if args.ssl_certfile:

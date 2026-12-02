@@ -1,21 +1,19 @@
 #!/usr/bin/env node
 /**
- * Start the local `hindsight-embed` daemon. Spawned DETACHED by core/daemon.ts — never run inline
+ * Start the local `hindsight-api` daemon. Spawned DETACHED by core/daemon.ts — never run inline
  * by a hook, because a cold start (uvx download + model load) outlives every hook timeout.
  *
  * Blocking here is the point: this process exists purely to own that wait, and exits once the
  * daemon answers /health. It writes only to the plugin log, so its stdio can be discarded.
  */
 import { type Config, loadConfig } from "./core/config";
-import {
-  DAEMON_CONFIG_ENV,
-  daemonEnv,
-  daemonProfileProvisioned,
-  isServerHealthy,
-  preflightDaemon,
-} from "./core/daemon";
+import { execFile } from "node:child_process";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { resolveApiCommand } from "./core/api-command";
+import { DAEMON_CONFIG_ENV, daemonEnv, isServerHealthy } from "./core/daemon";
 import { diag } from "./core/diag";
-import { log, setLogLevel } from "./core/log";
+import { setLogLevel } from "./core/log";
 
 function arg(name: string): string | undefined {
   const i = process.argv.indexOf(`--${name}`);
@@ -31,36 +29,27 @@ async function main(): Promise<void> {
 
   if (cfg.serverMode !== "daemon") return;
   if (!cfg.daemonAutoStart) return;
-  if (!daemonProfileProvisioned(cfg)) {
-    log.warn(
-      harness,
-      `Hindsight local memory is not configured yet (profile "${cfg.daemonProfile}") — ` +
-        "open the management panel's Local settings to configure and start it"
-    );
-    return;
-  }
-  if (!preflightDaemon(cfg, harness)) return;
   // Several sessions can race to start one daemon; whoever loses simply finds it healthy.
   if (await isServerHealthy(cfg.apiUrl)) {
     return;
   }
 
-  const { HindsightServer } = await import("@vectorize-io/hindsight-all");
-  const server = new HindsightServer({
-    profile: cfg.daemonProfile,
-    port: cfg.apiPort,
-    env: daemonEnv(cfg),
-    embedVersion: cfg.embedVersion,
-    embedPackagePath: cfg.embedPackagePath,
-    logger: {
-      debug: (m) => log.debug(harness, m),
-      info: (m) => log.info(harness, m),
-      warn: (m) => log.warn(harness, m),
-      error: (m) => log.error(harness, m),
-    },
+  const [command, ...baseArgs] = resolveApiCommand();
+  const settingsFile =
+    process.env.HINDSIGHT_API_ENV_FILE || join(homedir(), ".hindsight", "server.env");
+  await new Promise<void>((resolve, reject) => {
+    execFile(
+      command,
+      [...baseArgs, "--daemon", "--host", "127.0.0.1", "--port", String(cfg.apiPort)],
+      {
+        env: { ...process.env, ...daemonEnv(cfg), HINDSIGHT_API_ENV_FILE: settingsFile },
+        windowsHide: true,
+        timeout: 120_000,
+      },
+      (error) => (error ? reject(error) : resolve())
+    );
   });
-  await server.start();
-  diag(harness, "daemon_started", { apiUrl: cfg.apiUrl, profile: cfg.daemonProfile });
+  diag(harness, "daemon_started", { apiUrl: cfg.apiUrl });
 }
 
 main().catch((error) => {

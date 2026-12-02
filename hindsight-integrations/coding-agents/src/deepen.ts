@@ -191,9 +191,7 @@ async function main() {
     if (!cfg.retainSessions) {
       log("[chat] retainSessions: false — skipping conversation import");
     } else if (CONV || cfg.importChatHistory) {
-      const chatIds = await client
-        .listDocumentIds("source:chat", "all_strict")
-        .catch(() => new Set<string>());
+      const chatIds = await client.listChatDocumentIds().catch(() => new Set<string>());
       const all = await harness.chatReader.read({ conversations: CONV, repo: REPO });
       sessions = all.filter((s, i) => !chatIds.has(`chat:${s.id || `s${i}`}`));
       if (all.length !== sessions.length)

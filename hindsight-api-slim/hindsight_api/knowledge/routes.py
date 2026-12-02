@@ -542,9 +542,12 @@ def _http_error(exc: Exception) -> HTTPException:
 
 
 def _content_disposition(filename: str | None) -> dict[str, str]:
-    if not filename:
-        return {}
-    return {"Content-Disposition": content_disposition("inline", filename)}
+    return {
+        "Content-Disposition": content_disposition("attachment", filename) if filename else "attachment",
+        "Content-Security-Policy": "sandbox",
+        "X-Content-Type-Options": "nosniff",
+        "Cache-Control": "no-store",
+    }
 
 
 # --- router ---------------------------------------------------------------------------------
@@ -1061,9 +1064,7 @@ def build_router(get_request_context: Callable[..., RequestContext]) -> APIRoute
             opened = await service(request).open_passage_media(bank_id, document_id, index, rc)
         except Exception as exc:
             raise _http_error(exc) from exc
-        return StreamingResponse(
-            opened.stream, media_type=opened.content_type, headers={"Cache-Control": "private, max-age=3600"}
-        )
+        return StreamingResponse(opened.stream, media_type=opened.content_type, headers=_content_disposition(None))
 
     @router.post(
         "/{bank_id}/search",

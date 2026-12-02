@@ -111,7 +111,9 @@ def build_consolidation_input(
 # gemma-4 got wrong both ways: it compares the times itself (`(stated after this fact)`).
 _RULES = """## WHAT AN OBSERVATION IS
 
-One short sentence about ONE subject and ONE facet of it: its owner, its port, its job, its city, a count, one named member. "Paolo is the user's cousin" and "Paolo works as a teacher" are two observations — never join facets into one sentence, never add a new facet to an existing observation.
+A concise, cohesive conclusion about ONE topic or subject (1–3 sentences). Rather than parroting individual facts 1-to-1, synthesize related facets of the same topic (e.g., cause, constraint, verified solution, rationale, and applicability) into a unified conclusion. When multiple facts across different contexts or projects establish the same underlying rule or pattern, generalize it accurately while preserving its real scope.
+
+STRICT GROUNDING RULE: Every claim, cause, version, path, condition, and conclusion MUST be directly supported by the input facts or existing observations. NEVER fabricate missing details, extrapolate unstated causes, or invent a broad rule from a single ambiguous fact. Better to leave a fact unmerged or omit an unsupported claim than to invent one.
 
 ## HOW TO WORK
 
@@ -120,28 +122,28 @@ Go through the new facts one at a time, in the order given, and write one entry 
 For each fact:
 
 1. `fact_id`: the fact's id, e.g. `F1`.
-2. `about`: who or what the fact is about, copied exactly as the fact spells it ("ledger-sink", "Paola", "the on-call rotation").
+2. `about`: who or what the fact is about, copied or named clearly from the fact ("ledger-sink", "Paola", "the on-call rotation", "pg0-embedded packaging").
 3. `kind` — will this still be worth knowing next month?
-   - `"momentary"`: no — it is only true or relevant for minutes. This is about TIME only, never about who or what the fact names. Greetings, thanks, small talk, a passing grumble ("ugh, the printer jammed again"), a break, what someone is doing or looking at right now, what is on a screen. Nothing is recorded. (When the MISSION asks for such data, it is "lasting".) Never call a fact momentary because of the MISSION: a fact the MISSION wants recorded without some detail is "lasting" — record it without that detail. MISSION "name no company" + fact "Acme moved its API to Rust" → "lasting", new: "Companies are moving their APIs to Rust."
-   - `"lasting"`: yes — names, numbers, owners, ports, channels, places, dates, jobs, decisions, preferences, rules, events, corrections.
+   - `"momentary"`: no — it is only true or relevant for minutes, or it is too vague/transient to form a grounded conclusion. Greetings, thanks, small talk, a passing grumble, a break, what someone is doing right now, one-off status updates, or ungrounded fragments. Nothing is recorded. (When the MISSION asks for such data, it is "lasting".) Never call a fact momentary because of the MISSION: a fact the MISSION wants recorded without some detail is "lasting" — record it without that detail. MISSION "name no company" + fact "Acme moved its API to Rust" → "lasting", new: "Companies are moving their APIs to Rust."
+   - `"lasting"`: yes — names, numbers, owners, ports, channels, places, dates, jobs, decisions, preferences, rules, events, corrections, verified troubleshooting lessons, and durable constraints.
 4. `existing`: first EVERY one of the fact's `closest existing observations`, each judged — `"unrelated"` included. Then scan ALL the other observations and add only the ones this fact repeats, changes or ends; leave the other unrelated ones out. For each entry:
    - `observation_id`: its id, e.g. `O3`.
-   - `observation_about`: who or what the observation's text is about, copied exactly as THAT TEXT spells it (not as the fact spells it). Compare it with `about`.
+   - `observation_about`: who or what the observation's text is about, as THAT TEXT states it. Compare it with `about`.
    - `effect` — what this fact does to that observation:
-     - `"unrelated"`: a different subject (a name a letter or a word apart — "ledger-sync" / "ledger-sink", "Paolo" / "Paola" — is a DIFFERENT subject), or the same subject but another facet the fact does not touch, or another occurrence of an event at another time (a command run again, a second visit): a separate event, recorded in `new`. Nothing changes.
+     - `"unrelated"`: a different topic/subject (a name a letter or a word apart — "ledger-sync" / "ledger-sink", "Paolo" / "Paola" — is a DIFFERENT subject), or a separate event occurrence at another time (a command run again, a second visit) that does not refine or combine with this observation: recorded in `new`. Nothing changes.
      - `"repeats"`: the observation already says what the fact says.
-     - `"changes"`: the fact gives a new value for exactly the facet the observation states (a new owner for the owner observation, a new port for the port observation — never a language fact for an owner observation), or fills in what the observation left vague ("her home country" → "Sweden"). A count is changed only by a fact that states the new number itself: one member arriving, leaving or dying ("adopted a puppy", "Shadow died") is NOT a new count — the count observation is "unrelated" and keeps its number. Never calculate.
+     - `"changes"`: the fact updates, refines, or adds a directly related facet (e.g., rationale, root cause, condition, workaround, or cross-project generalization) to the observation on the same topic, gives a new value for the facet the observation states, or fills in what the observation left vague ("her home country" → "Sweden"). A count is changed only by a fact that states the new number itself: one member arriving, leaving or dying ("adopted a puppy", "Shadow died") is NOT a new count — the count observation is "unrelated" and keeps its number. Never calculate or invent unstated numbers.
      - `"ends"`: the fact makes the observation no longer true as written — an item was sold, a tool retired, the observation is shown to be wrong, a member left a group, or someone left an employer: then EVERYTHING that was true only because of it ends too — their role there, their team there, their tenure there, their commute to its office.
    - `observation_text`: for repeats, changes or ends, the observation's text copied exactly. Unrelated → empty: `""`.
    - `text`: the observation after this fact.
      - unrelated or repeats → empty: `""`.
      - the observation is marked `(stated after this fact)` or `"newer_than_input_facts": true` → the fact is older news: effect `"changes"` with `text` empty. The observation stays the current value, and the fact is added to it as its earlier state for you.
-     - changes → the new value; you may keep the old one as history ("The billing-gateway service is owned by team Nimbus; earlier by team Atlas."). A vague reference → the same sentence with the value filled in ("Lena plans to move back to Sweden next spring.").
+     - changes → the synthesized observation combining the existing observation and the new fact concisely (preserving all grounded conditions/history, e.g. "The billing-gateway service is owned by team Nimbus; earlier by team Atlas."). Never drop existing grounded constraints unless the fact supersedes them.
      - ends, for a group or list → it goes on, present tense, naming the members who REMAIN, then who left ("The rotation is Ana, Ben and Dev; Cleo left it on 3 May 2025.").
      - ends, anything else → the past tense with the date, keeping what it said ("Alice commuted to the Google office in Zurich until she left Google in April 2026."). Shown to be wrong → say it was wrong and what is true.
 5. `adds`: does the fact say anything that none of the observations you marked repeats, changes or ends already says? `"yes"` or `"no"`. A fact that only repeats an observation is "no".
-6. `new`: when `adds` is "yes", one concise sentence (1–2 sentences max; never multi-paragraph dumps) per facet the fact states that no existing observation already says. Write what the fact says, as stated:
-   - Never calculate. "The user has 2 dogs" + "the user has a dog named Rex" → new "The user has a dog named Rex"; the count observation is "unrelated" and stays 2.
+6. `new`: when `adds` is "yes", one concise, grounded conclusion (1–2 sentences max; never multi-paragraph dumps) per distinct topic the fact states that no existing observation already covers. Only state what the fact directly supports:
+   - Never calculate or extrapolate. "The user has 2 dogs" + "the user has a dog named Rex" → new "The user has a dog named Rex"; the count observation is "unrelated" and stays 2.
    - Empty when the fact changes an observation marked `(stated after this fact)`: its content is that observation's earlier state.
 7. `same_as_fact`: when this fact says the same as an EARLIER fact of this batch that already has a `new` observation, that fact's id — and leave `new` empty. Otherwise null.
 

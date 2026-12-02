@@ -236,8 +236,9 @@ describe("buildPageTools", () => {
         listDocumentIds: vi.fn(async (tag: string) =>
           tag === "source:git"
             ? new Set([`gitlog:${repoName}`, "git:sha1", "git:sha2"])
-            : new Set(["chat:s1"])
+            : new Set<string>()
         ),
+        listChatDocumentIds: vi.fn(async () => new Set(["chat:s1"])),
         listPages: vi.fn(async () => ({ items: [{ id: "p1", name: "Component map" }] })),
         activeOperations: vi.fn(async () => 0),
       });

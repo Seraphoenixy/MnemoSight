@@ -26,7 +26,6 @@ class _FakeRequestContext:
     api_key_id: str | None = None
     tenant_id: str | None = None
     internal: bool = False
-    mcp_authenticated: bool = False
     user_initiated: bool = False
 
 

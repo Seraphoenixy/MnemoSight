@@ -4236,12 +4236,6 @@ class MemoryEngine(MemoryEngineInterface):
         if request_context.internal:
             return _current_schema.get()
 
-        # For MCP requests already authenticated via MCP_AUTH_TOKEN, skip tenant re-validation.
-        # The MCP transport layer already verified the token; re-validating against the tenant
-        # extension would fail when MCP_AUTH_TOKEN and TENANT_API_KEY differ.
-        if request_context.mcp_authenticated:
-            return _current_schema.get()
-
         # Already authenticated on this request: reuse the schema rather than asking
         # the tenant extension again. One request can reach the engine through
         # several entry points (alias resolution on the route class, `precheck_for`,
@@ -12032,13 +12026,11 @@ class MemoryEngine(MemoryEngineInterface):
         # ORA-00060 deadlock (#6283). The transaction rolled back, so a redo is safe.
         async def _delete() -> None:
             nonlocal invalidated_obs, unit_ids, deleted, orphaned_files, result
-            from .sync_journal import mark_sync_tx_managed
 
             invalidated_obs = 0
             with track_observation_changes() as delete_changes:
                 async with acquire_with_retry(backend) as conn:
                     async with conn.transaction():
-                        await mark_sync_tx_managed(conn)
                         # Observation invalidation can update sources in another document.
                         # Serialize bank-scoped deletes before taking any document/unit locks,
                         # so two cascades cannot each hold a source the other's sweep needs.
@@ -12283,9 +12275,7 @@ class MemoryEngine(MemoryEngineInterface):
             async with acquire_with_retry(backend) as conn:
                 async with conn.transaction():
                     from .memories import get_memories
-                    from .sync_journal import mark_sync_tx_managed
 
-                    await mark_sync_tx_managed(conn)
                     _store = get_memories()
 
                     # Read the tags the document already carries BEFORE overwriting them.
@@ -12473,9 +12463,7 @@ class MemoryEngine(MemoryEngineInterface):
                     # the row itself; a store that keeps memories outside SQL is partitioned by bank,
                     # so the caller must say which one — hence the optional `bank_id` argument.
                     from .memories import get_memories
-                    from .sync_journal import mark_sync_tx_managed
 
-                    await mark_sync_tx_managed(conn)
                     _store = get_memories()
                     _location = await _store.locate_memory(
                         conn=conn, fq_table=fq_table, bank_id=bank_id, unit_id=str(unit_uuid)
@@ -12968,20 +12956,6 @@ class MemoryEngine(MemoryEngineInterface):
                         result = {"memory_units_deleted": units_count, "entities_deleted": 0}
                     else:
                         # Delete all data for the bank — observations are included, no invalidation needed
-                        from .sync_journal import mark_sync_tx_managed, record_sync_change
-                        from .sync_objects_codec import list_bank_object_keys
-
-                        await mark_sync_tx_managed(conn)
-                        purge_keys = await list_bank_object_keys(conn, bank_id, include_bank=bool(delete_bank_profile))
-                        for pkey in purge_keys:
-                            await record_sync_change(
-                                conn,
-                                object_type=pkey.object_type,
-                                bank_id=pkey.bank_id,
-                                object_id=pkey.object_id,
-                                op="delete",
-                                payload=None,
-                            )
                         _contents = (
                             await _del_store.count_bank_contents(conn=conn, fq_table=fq_table, bank_id=bank_id)
                             if _ask_store
@@ -13834,10 +13808,6 @@ class MemoryEngine(MemoryEngineInterface):
                         if live2 is None and archived2 is None:
                             return None
 
-                        from .sync_journal import mark_sync_tx_managed
-
-                        await mark_sync_tx_managed(conn)
-
                         # --- Apply edit (live rows only) ---
                         if edit_plan is not None and live2:
                             # Sweep first, before the entity postings below are released: the
@@ -14216,14 +14186,12 @@ class MemoryEngine(MemoryEngineInterface):
 
         backend = await self._get_backend()
         from .memories import get_memories
-        from .sync_journal import mark_sync_tx_managed
 
         store = get_memories()
         found_archived = False
 
         async with acquire_with_retry(backend) as conn:
             async with conn.transaction():
-                await mark_sync_tx_managed(conn)
                 archived = await store.get_archived_memory(
                     conn=conn, fq_table=fq_table, bank_id=bank_id, unit_id=str(memory_uuid)
                 )
@@ -14282,14 +14250,12 @@ class MemoryEngine(MemoryEngineInterface):
 
         backend = await self._get_backend()
         from .memories import get_memories
-        from .sync_journal import mark_sync_tx_managed
 
         store = get_memories()
         deleted_rows: list[tuple[str, str | None]] = []
 
         async with acquire_with_retry(backend) as conn:
             async with conn.transaction():
-                await mark_sync_tx_managed(conn)
                 deleted_rows = await store.clear_archived_memories(
                     conn=conn,
                     fq_table=fq_table,
@@ -18483,24 +18449,7 @@ class MemoryEngine(MemoryEngineInterface):
         object_id: str,
         op: Literal["upsert", "delete", "restore"] = "upsert",
     ) -> None:
-        from .sync_journal import record_sync_change
-        from .sync_objects_codec import export_object_payload
-
-        payload = (
-            None
-            if op == "delete"
-            else await export_object_payload(conn, object_type=object_type, bank_id=bank_id, object_id=object_id)
-        )
-        if op != "delete" and payload is None:
-            return
-        await record_sync_change(
-            conn,
-            object_type=object_type,
-            bank_id=bank_id,
-            object_id=object_id,
-            op=op,
-            payload=payload,
-        )
+        return None
 
     async def _delete_stale_observations_for_memories(
         self,

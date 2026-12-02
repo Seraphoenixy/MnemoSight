@@ -110,8 +110,9 @@ describe("engineering memory", () => {
     expect(retained[0].items[0].content).toMatch(/^PROJECT: test project\n/);
     expect(retained[0].items[0].strategy).toBe("conversation");
     expect(retained[0].items[0].tags).toEqual(
-      expect.arrayContaining(["project:one", "source:chat"])
+      expect.arrayContaining(["project:one", "harness:codex"])
     );
+    expect(retained[0].items[0].tags).not.toContain("source:chat");
     expect(retained[0].items[0].tags).not.toContain("engineering:record");
     expect(retained[0].items[0].context).toContain("test project");
     expect(retained[0].items[0].metadata).toMatchObject({

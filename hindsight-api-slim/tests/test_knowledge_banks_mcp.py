@@ -14,6 +14,7 @@ from mcp.client.session import ClientSession
 from mcp.client.streamable_http import streamable_http_client
 
 from hindsight_api.extensions import KnowledgeBankReadOperation
+from hindsight_api.extensions.builtin.tenant import ApiKeyTenantExtension
 from hindsight_api.mcp_tools import _KNOWLEDGE_TOOLS
 from hindsight_api.models import RequestContext
 from tests.test_knowledge_banks import fake_embedder, judge  # noqa: F401  (fixtures)
@@ -24,13 +25,18 @@ def _payload(result) -> dict:
 
 
 @pytest.mark.asyncio
-async def test_knowledge_bank_over_mcp(memory, fake_embedder):  # noqa: F811
+async def test_knowledge_bank_over_mcp(memory, fake_embedder, monkeypatch):  # noqa: F811
     from hindsight_api.api import create_app
 
     kb = f"kb-mcp-{uuid.uuid4().hex[:8]}"
+    monkeypatch.setattr(memory, "_tenant_extension", ApiKeyTenantExtension({"api_key": "test-tenant-key"}))
     app = create_app(memory, mcp_api_enabled=True, initialize_memory=False)
     async with app.router.lifespan_context(app):
-        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as http:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://test",
+            headers={"Authorization": "Bearer test-tenant-key"},
+        ) as http:
 
             async def session(url: str):
                 return streamable_http_client(url, http_client=http)
@@ -98,7 +104,7 @@ async def test_knowledge_bank_over_mcp(memory, fake_embedder):  # noqa: F811
 
 
 @pytest.mark.asyncio
-async def test_an_mcp_search_can_ask_for_the_rerank(memory, fake_embedder, judge):  # noqa: F811
+async def test_an_mcp_search_can_ask_for_the_rerank(memory, fake_embedder, judge, monkeypatch):  # noqa: F811
     """A server whose searches skip the reranker unless asked (kb_enable_reranking off) must let an
     MCP caller ask, as the HTTP search's enable_reranking does; and false skips it on a server that
     reranks by default."""
@@ -106,9 +112,14 @@ async def test_an_mcp_search_can_ask_for_the_rerank(memory, fake_embedder, judge
 
     kb = f"kb-mcp-rr-{uuid.uuid4().hex[:8]}"
     judge.settings["kb_enable_reranking"] = False
+    monkeypatch.setattr(memory, "_tenant_extension", ApiKeyTenantExtension({"api_key": "test-tenant-key"}))
     app = create_app(memory, mcp_api_enabled=True, initialize_memory=False)
     async with app.router.lifespan_context(app):
-        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as http:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://test",
+            headers={"Authorization": "Bearer test-tenant-key"},
+        ) as http:
             async with streamable_http_client("http://test/mcp/", http_client=http) as (r, w, _):
                 async with ClientSession(r, w) as s:
                     await s.initialize()

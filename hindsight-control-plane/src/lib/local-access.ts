@@ -48,10 +48,9 @@ export function isLoopbackHostname(hostname: string): boolean {
   return LOOPBACK_HOSTNAMES.has(hostname.trim().toLowerCase());
 }
 
-/** The host a request was addressed to: the forwarded original first, then `Host`. */
+/** The host a request was addressed to (`Host` header or URL); never trust unverified `X-Forwarded-Host`. */
 export function requestHostname(headers: Headers, url?: string): string {
-  const forwarded = headers.get("x-forwarded-host");
-  const host = forwarded || headers.get("host") || "";
+  const host = headers.get("host") || "";
   if (host) {
     // Strip the port. IPv6 literals keep their brackets, which the set carries.
     if (host.startsWith("[")) return host.slice(0, host.indexOf("]") + 1);
@@ -67,13 +66,17 @@ export function requestHostname(headers: Headers, url?: string): string {
 /**
  * Whether an `Origin` header names a loopback page.
  *
- * `undefined` means the header was absent — a non-browser caller such as curl,
- * already running as this user — and is allowed. `"null"` is what a sandboxed
- * iframe or a `file://` page sends; it names no origin this app can vouch for and
- * is rejected.
+ * When `Origin` is absent, require either `Sec-Fetch-Site: same-origin` or the
+ * explicit `OPS_TOKEN_HEADER` so unauthenticated non-browser requests cannot
+ * bypass the gate. `"null"` (sandboxed iframe / `file://`) is always rejected.
  */
-export function originAllowed(origin: string | null): boolean {
-  if (origin === null) return true;
+export function originAllowed(origin: string | null, headers?: Headers): boolean {
+  if (origin === null) {
+    if (!headers) return false;
+    const fetchSite = headers.get("sec-fetch-site")?.trim().toLowerCase();
+    if (fetchSite === "same-origin") return true;
+    return Boolean(headers.get(OPS_TOKEN_HEADER)?.trim());
+  }
   const trimmed = origin.trim();
   if (!trimmed || trimmed === "null") return false;
   try {
@@ -96,7 +99,7 @@ export async function authorizeLocalRequest(request: Request): Promise<LocalAcce
     };
   }
 
-  if (!originAllowed(request.headers.get("origin"))) {
+  if (!originAllowed(request.headers.get("origin"), request.headers)) {
     return {
       allowed: false,
       reason: "origin_not_allowed",

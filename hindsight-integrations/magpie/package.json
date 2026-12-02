@@ -15,7 +15,7 @@
     },
     "permissions": [],
     "options": {
-      "port": 18888
+      "port": 8888
     }
   }
 }

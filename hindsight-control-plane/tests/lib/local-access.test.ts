@@ -28,9 +28,9 @@ describe("isLoopbackHostname", () => {
 });
 
 describe("requestHostname", () => {
-  it("prefers the forwarded host over Host", () => {
+  it("uses Host when a forwarded host is supplied", () => {
     const headers = new Headers({ host: "127.0.0.1:9999", "x-forwarded-host": "example.com" });
-    expect(requestHostname(headers)).toBe("example.com");
+    expect(requestHostname(headers)).toBe("127.0.0.1");
   });
 
   it("strips the port", () => {
@@ -47,8 +47,8 @@ describe("requestHostname", () => {
 });
 
 describe("originAllowed", () => {
-  it("allows an absent origin (a non-browser caller running as this user)", () => {
-    expect(originAllowed(null)).toBe(true);
+  it("rejects an absent origin", () => {
+    expect(originAllowed(null)).toBe(false);
   });
 
   it.each(["http://localhost:9999", "http://127.0.0.1:9999", "https://[::1]:443"])(

@@ -4,13 +4,19 @@ This test verifies that /mcp/ and /mcp/{bank_id}/ expose different tool sets,
 and that URLs with or without trailing slashes both work (no 307 redirect).
 """
 
-import json
-from unittest.mock import patch
-
 import httpx
 import pytest
 from mcp.client.session import ClientSession
 from mcp.client.streamable_http import streamable_http_client
+
+from hindsight_api.extensions.builtin.tenant import ApiKeyTenantExtension
+
+MCP_HEADERS = {"Authorization": "Bearer test-tenant-key"}
+
+
+@pytest.fixture(autouse=True)
+def configure_tenant_auth(memory, monkeypatch):
+    monkeypatch.setattr(memory, "_tenant_extension", ApiKeyTenantExtension({"api_key": "test-tenant-key"}))
 
 
 @pytest.mark.asyncio
@@ -30,7 +36,9 @@ async def test_mcp_endpoint_routing_integration(memory):
         # Create an HTTPX client that routes to our ASGI app
         from httpx import ASGITransport
 
-        async with httpx.AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as http_client:
+        async with httpx.AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://test", headers=MCP_HEADERS
+        ) as http_client:
             # Test 1: Multi-bank endpoint /mcp/
             async with streamable_http_client("http://test/mcp/", http_client=http_client) as (
                 read_stream,
@@ -105,7 +113,9 @@ async def test_mcp_no_trailing_slash_works(memory):
     async with app.router.lifespan_context(app):
         from httpx import ASGITransport
 
-        async with httpx.AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as http_client:
+        async with httpx.AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://test", headers=MCP_HEADERS
+        ) as http_client:
             # /mcp (no slash) should work the same as /mcp/
             async with streamable_http_client("http://test/mcp", http_client=http_client) as (
                 read_stream,
@@ -151,7 +161,9 @@ async def test_mcp_tool_execution_through_client(memory):
     app = create_app(memory, mcp_api_enabled=True, initialize_memory=False)
 
     async with app.router.lifespan_context(app):
-        async with httpx.AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as http_client:
+        async with httpx.AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://test", headers=MCP_HEADERS
+        ) as http_client:
             async with streamable_http_client("http://test/mcp/", http_client=http_client) as (
                 read_stream,
                 write_stream,
@@ -186,7 +198,9 @@ async def test_mcp_mental_model_validation_through_client(memory):
     app = create_app(memory, mcp_api_enabled=True, initialize_memory=False)
 
     async with app.router.lifespan_context(app):
-        async with httpx.AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as http_client:
+        async with httpx.AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://test", headers=MCP_HEADERS
+        ) as http_client:
             async with streamable_http_client("http://test/mcp/", http_client=http_client) as (
                 read_stream,
                 write_stream,
@@ -232,7 +246,9 @@ async def test_mcp_bank_named_sse_routes_to_single_bank(memory):
     app = create_app(memory, mcp_api_enabled=True, initialize_memory=False)
 
     async with app.router.lifespan_context(app):
-        async with httpx.AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as http_client:
+        async with httpx.AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://test", headers=MCP_HEADERS
+        ) as http_client:
             async with streamable_http_client("http://test/mcp/sse/", http_client=http_client) as (
                 read_stream,
                 write_stream,
@@ -268,7 +284,9 @@ async def test_mcp_bank_named_messages_routes_to_single_bank(memory):
     app = create_app(memory, mcp_api_enabled=True, initialize_memory=False)
 
     async with app.router.lifespan_context(app):
-        async with httpx.AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as http_client:
+        async with httpx.AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://test", headers=MCP_HEADERS
+        ) as http_client:
             async with streamable_http_client("http://test/mcp/messages/", http_client=http_client) as (
                 read_stream,
                 write_stream,
@@ -284,90 +302,11 @@ async def test_mcp_bank_named_messages_routes_to_single_bank(memory):
 
 
 @pytest.mark.asyncio
-async def test_mcp_tool_execution_with_different_mcp_and_tenant_tokens(memory):
-    """Test that MCP tool calls work when MCP_AUTH_TOKEN and TENANT_API_KEY differ.
-
-    Regression test for https://github.com/vectorize-io/hindsight/issues/627
-    When both HINDSIGHT_API_MCP_AUTH_TOKEN and ApiKeyTenantExtension are configured
-    with different values, tool calls should succeed because MCP transport auth
-    already validated the token — the tenant extension should not re-validate.
-    """
-    from httpx import ASGITransport
-
+async def test_mcp_requires_credentials_before_dispatch(memory):
     from hindsight_api.api import create_app
-    from hindsight_api.extensions.builtin.tenant import ApiKeyTenantExtension
 
-    mcp_token = "mcp-secret-token"
-    tenant_key = "tenant-secret-key"
-
-    # Configure ApiKeyTenantExtension with a different key than the MCP token
-    tenant_ext = ApiKeyTenantExtension({"api_key": tenant_key})
-    memory._tenant_extension = tenant_ext
-
-    # Patch MCP_AUTH_TOKEN so the MCP middleware uses legacy auth
-    with patch("hindsight_api.api.mcp.MCP_AUTH_TOKEN", mcp_token):
-        app = create_app(memory, mcp_api_enabled=True, initialize_memory=False)
-
-        async with app.router.lifespan_context(app):
-            # Pass auth header via the httpx client (streamable_http_client doesn't accept headers)
-            async with httpx.AsyncClient(
-                transport=ASGITransport(app=app),
-                base_url="http://test",
-                headers={"Authorization": f"Bearer {mcp_token}"},
-            ) as http_client:
-                async with streamable_http_client("http://test/mcp/", http_client=http_client) as (
-                    read_stream,
-                    write_stream,
-                    _,
-                ):
-                    async with ClientSession(read_stream, write_stream) as session:
-                        await session.initialize()
-
-                        # list_tools should work
-                        tools_result = await session.list_tools()
-                        tool_names = {t.name for t in tools_result.tools}
-                        assert "get_bank" in tool_names
-
-                        # Tool execution should work (this was failing before the fix)
-                        result = await session.call_tool("list_banks", arguments={})
-                        assert result is not None
-                        assert len(result.content) > 0
-                        parsed = json.loads(result.content[0].text)
-                        assert "banks" in parsed
-                        assert "error" not in parsed, f"Tool call failed with: {parsed.get('error')}"
-
-
-@pytest.mark.asyncio
-async def test_mcp_rejects_wrong_mcp_token_even_if_matches_tenant_key(memory):
-    """Test that an invalid MCP token is rejected even if it matches the tenant key.
-
-    When MCP_AUTH_TOKEN is set, the MCP middleware should validate against that token,
-    not the tenant API key.
-    """
-    from httpx import ASGITransport
-
-    from hindsight_api.api import create_app
-    from hindsight_api.extensions.builtin.tenant import ApiKeyTenantExtension
-
-    mcp_token = "mcp-secret-token"
-    tenant_key = "tenant-secret-key"
-
-    tenant_ext = ApiKeyTenantExtension({"api_key": tenant_key})
-    memory._tenant_extension = tenant_ext
-
-    with patch("hindsight_api.api.mcp.MCP_AUTH_TOKEN", mcp_token):
-        app = create_app(memory, mcp_api_enabled=True, initialize_memory=False)
-
-        async with app.router.lifespan_context(app):
-            async with httpx.AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as http_client:
-                # Try connecting with the tenant key (wrong for MCP auth)
-                response = await http_client.post(
-                    "http://test/mcp/",
-                    headers={
-                        "Authorization": f"Bearer {tenant_key}",
-                        "Content-Type": "application/json",
-                        "Accept": "application/json, text/event-stream",
-                    },
-                    json={"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}},
-                )
-                assert response.status_code == 401
+    app = create_app(memory, mcp_api_enabled=True, initialize_memory=False)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        assert (await client.get("/mcp/")).status_code == 401
+        assert (await client.post("/mcp/", headers={"Authorization": "Bearer wrong"})).status_code == 401
+        assert (await client.post("/mcp/", headers={"Authorization": "test-tenant-key"})).status_code == 401

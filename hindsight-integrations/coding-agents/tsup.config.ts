@@ -88,16 +88,12 @@ export default defineConfig([
     // mcp-server.js additionally needs its npm deps (the MCP SDK + zod) inlined, since the wrapper
     // only copies the single bundle file, not node_modules. The regexes catch subpath imports too
     // (e.g. "@modelcontextprotocol/sdk/server/mcp.js", "zod/v4/...").
-    // hindsight-all (the local-daemon lifecycle manager) is inlined for the same reason: hooks are
-    // wired by absolute path to ONE dist file and never load the package's node_modules. It has zero
-    // dependencies of its own, so inlining costs almost nothing.
     // jsonc-parser likewise: installer.js is staged to ~/.hindsight/coding-agents as dist + skill +
     // package.json — never node_modules — so an external import there is unresolvable, and re-running
     // `install` from the staged copy (the upgrade path) dies with ERR_MODULE_NOT_FOUND.
     noExternal: [
       /^@modelcontextprotocol\/sdk/,
       /^zod/,
-      /^@vectorize-io\/hindsight-all/,
       /^jsonc-parser/,
       // smol-toml likewise: installer.js parses ~/.grok/config.toml with it.
       /^smol-toml/,
@@ -109,6 +105,14 @@ export default defineConfig([
     format: ["esm"],
     target: "node18",
     splitting: false,
-    noExternal: [/^@vectorize-io\/hindsight-all/, /^zod/, /^jsonc-parser/, /^smol-toml/],
+    noExternal: [/^zod/, /^jsonc-parser/, /^smol-toml/],
+  },
+  {
+    entry: { pake: "src/magpie-pake.ts" },
+    outDir: "../magpie/page",
+    format: ["iife"],
+    target: "es2022",
+    splitting: false,
+    clean: false,
   },
 ]);

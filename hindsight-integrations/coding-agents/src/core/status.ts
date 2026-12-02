@@ -23,6 +23,7 @@ import { SURVEY_DOC_IDS } from "./survey";
 export interface StatusClient {
   projectTag?: string;
   listDocumentIds(tag: string, tagsMatch?: "all" | "all_strict"): Promise<Set<string>>;
+  listChatDocumentIds?(): Promise<Set<string>>;
   listPages(): Promise<unknown>;
   pagesSupported?: boolean;
   activeOperations(): Promise<number>;
@@ -66,7 +67,9 @@ export async function syncStatus(
 ): Promise<SyncStatus> {
   if (client.projectTag) {
     const [chat, documents, surveys, pages, activeOps] = await Promise.all([
-      client.listDocumentIds("source:chat", "all_strict"),
+      client.listChatDocumentIds
+        ? client.listChatDocumentIds().catch(() => new Set<string>())
+        : Promise.resolve(new Set<string>()),
       client.listDocumentIds("source:upload", "all_strict"),
       client.listDocumentIds("source:survey", "all_strict"),
       client
@@ -91,9 +94,9 @@ export async function syncStatus(
     };
   }
   const gitIds = await client.listDocumentIds("source:git", "all_strict");
-  const chatIds = await client
-    .listDocumentIds("source:chat", "all_strict")
-    .catch(() => new Set<string>());
+  const chatIds = client.listChatDocumentIds
+    ? await client.listChatDocumentIds().catch(() => new Set<string>())
+    : new Set<string>();
   const pages = parsePageList(await client.listPages().catch(() => null));
   const activeOps = await client.activeOperations().catch(() => null);
   const uploads = await client

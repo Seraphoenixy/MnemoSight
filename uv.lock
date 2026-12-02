@@ -23,7 +23,6 @@ resolution-markers = [
 members = [
     "hindsight-dev",
     "mnemosight-api",
-    "mnemosight-embed",
 ]
 constraints = [{ name = "onnxruntime", marker = "sys_platform != 'win32'", specifier = ">=1.24.1" }]
 
@@ -2488,35 +2487,6 @@ dev = [
     { name = "ruff", specifier = ">=0.8.0" },
     { name = "testcontainers", specifier = ">=4.0.0" },
     { name = "ty", specifier = "==0.0.84" },
-]
-
-[[package]]
-name = "mnemosight-embed"
-version = "1.2.3"
-source = { editable = "hindsight-embed" }
-dependencies = [
-    { name = "aiohttp" },
-    { name = "rich" },
-]
-
-[package.dev-dependencies]
-dev = [
-    { name = "pytest" },
-    { name = "ruff" },
-    { name = "ty" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "aiohttp", specifier = ">=3.14.3" },
-    { name = "rich", specifier = ">=13.0.0" },
-]
-
-[package.metadata.requires-dev]
-dev = [
-    { name = "pytest", specifier = ">=8.0.0" },
-    { name = "ruff", specifier = ">=0.8.0" },
-    { name = "ty", specifier = ">=0.0.1" },
 ]
 
 [[package]]

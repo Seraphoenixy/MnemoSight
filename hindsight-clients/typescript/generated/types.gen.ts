@@ -16576,3 +16576,22 @@ export type LlmRequestStatsResponses = {
 };
 
 export type LlmRequestStatsResponse2 = LlmRequestStatsResponses[keyof LlmRequestStatsResponses];
+
+export type AgentTokenResponse = {
+  token: string;
+  expires_at: number;
+};
+
+export type IssueAgentTokenV1AuthPakeAgentTokenPostData = {
+  body?: never;
+  path?: never;
+  query?: never;
+  url: "/v1/auth/pake/agent-token";
+};
+
+export type IssueAgentTokenV1AuthPakeAgentTokenPostResponses = {
+  200: AgentTokenResponse;
+};
+
+export type IssueAgentTokenV1AuthPakeAgentTokenPostResponse =
+  IssueAgentTokenV1AuthPakeAgentTokenPostResponses[keyof IssueAgentTokenV1AuthPakeAgentTokenPostResponses];
