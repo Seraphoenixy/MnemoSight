@@ -12,8 +12,10 @@
  * interpolate `${workspaceFolder}` in `args`, so the installer passes the open workspace as
  * argv[2] rather than as a Hindsight env setting.
  */
+import { realpathSync } from "node:fs";
+import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { McpServer, type RegisteredTool } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import {
   ListToolsRequestSchema,
@@ -162,34 +164,20 @@ export function buildWorkspaceMcpServer(options: {
   let activeCwd = options.initialCwd;
   let rootsPending: Promise<void> | undefined;
   let rootsRevision = 0;
-  const initialTools = options.toolsForWorkspace(activeCwd);
-  const activeHandlers = new Map<string, ToolSpec["handler"]>(
-    initialTools.map((t) => [t.name, t.handler])
-  );
 
-  const rebindWorkspace = (nextCwd: string) => {
-    if (!nextCwd || nextCwd === activeCwd) return;
-    const nextTools = options.toolsForWorkspace(nextCwd);
-    activeCwd = nextCwd;
-    activeHandlers.clear();
-    for (const nt of nextTools) {
-      activeHandlers.set(nt.name, nt.handler);
-    }
-  };
+  const server = new McpServer({ name: "hindsight", version: "0.1.0" });
+  const registeredTools = new Map<string, RegisteredTool>();
+  const activeHandlers = new Map<string, ToolSpec["handler"]>();
 
-  // Delegate each registered tool through `activeHandlers` so `roots/list` (resolved after
-  // the MCP `initialize` handshake), `roots/list_changed`, and hook-recorded active workspace
-  // updates can rebind the project bank and `project:<name>` tag dynamically without restarting.
-  const delegatedTools: ToolSpec[] = initialTools.map((t) => ({
-    ...t,
-    handler: async (args: Record<string, unknown>) => {
+  const makeDelegatedHandler = (name: string): ToolSpec["handler"] => {
+    return async (args: Record<string, unknown>) => {
       // Tool calls can arrive while the host is still answering roots/list.
       while (rootsPending) await rootsPending;
       if (!explicitOverride && !hasMcpRoot) {
         const recorded = options.recordedWorkspace();
         if (recorded) rebindWorkspace(recorded);
       }
-      const h = activeHandlers.get(t.name);
+      const h = activeHandlers.get(name);
       if (!h) {
         return {
           content: [
@@ -199,10 +187,48 @@ export function buildWorkspaceMcpServer(options: {
         };
       }
       return h(args);
-    },
-  }));
+    };
+  };
 
-  const server = buildMcpServer(delegatedTools);
+  const syncTools = (tools: ToolSpec[]) => {
+    activeHandlers.clear();
+    for (const t of tools) {
+      activeHandlers.set(t.name, t.handler);
+    }
+    for (const [name, reg] of registeredTools) {
+      if (activeHandlers.has(name)) reg.enable();
+      else reg.disable();
+    }
+    for (const t of tools) {
+      if (registeredTools.has(t.name)) continue;
+      const reg = server.registerTool(
+        t.name,
+        {
+          description: t.description,
+          inputSchema: t.inputSchema,
+          annotations: t.annotations,
+        },
+        makeDelegatedHandler(t.name)
+      );
+      registeredTools.set(t.name, reg);
+    }
+  };
+
+  const initialTools = options.toolsForWorkspace(activeCwd);
+  if (initialTools.length === 0) {
+    // Initialize McpServer's ListTools/CallTool handlers and listChanged capability even when the
+    // initial workspace is opted out, so a later roots/list rebind can register tools dynamically.
+    server.registerTool("__hindsight_init__", {}, async () => ({ content: [] })).remove();
+  } else {
+    syncTools(initialTools);
+  }
+
+  const rebindWorkspace = (nextCwd: string) => {
+    if (!nextCwd || nextCwd === activeCwd) return;
+    const nextTools = options.toolsForWorkspace(nextCwd);
+    activeCwd = nextCwd;
+    syncTools(nextTools);
+  };
 
   const refreshFromRoots = () => {
     if (explicitOverride) return;
@@ -236,6 +262,25 @@ export function buildWorkspaceMcpServer(options: {
   return server;
 }
 
+export function isDirectEntry(
+  argv1: string | undefined,
+  importMetaUrl: string,
+  platform: NodeJS.Platform = process.platform
+): boolean {
+  if (!argv1) return false;
+  const selfPath = fileURLToPath(importMetaUrl);
+  const normalizePath = (p: string): string => {
+    let resolved: string;
+    try {
+      resolved = realpathSync(p);
+    } catch {
+      resolved = resolve(p);
+    }
+    return platform === "win32" ? resolved.toLowerCase() : resolved;
+  };
+  return normalizePath(argv1) === normalizePath(selfPath);
+}
+
 async function main() {
   const harness = resolveHarness();
   const recordedWorkspace = () => readActiveWorkspace(harness);
@@ -244,9 +289,15 @@ async function main() {
     explicitOverride: Boolean(explicitProjectCwd(process.env)),
     recordedWorkspace,
     toolsForWorkspace: (cwd) => {
-      const resolved = resolveHostMemory(harness, cwd);
-      void ensureControlPlaneStarted(resolved.cfg, harness);
-      return selectTools(resolved.cfg, resolved.client, resolved.bankId, { cwd, harness });
+      try {
+        const resolved = resolveHostMemory(harness, cwd);
+        void ensureControlPlaneStarted(resolved.cfg, harness);
+        return selectTools(resolved.cfg, resolved.client, resolved.bankId, { cwd, harness });
+      } catch {
+        // Do not crash startup if initialCwd is unreadable or has a broken git probe; roots/list
+        // or a subsequent hook can rebind to a valid workspace.
+        return [];
+      }
     },
   });
   await server.connect(new StdioServerTransport());
@@ -254,7 +305,7 @@ async function main() {
 
 // Only auto-run when this file is executed directly (e.g. `node dist/mcp-server.js`) — importing
 // it (as src/mcp-server.test.ts does) must not start a real server.
-if (process.argv[1] && process.argv[1] === fileURLToPath(import.meta.url)) {
+if (isDirectEntry(process.argv[1], import.meta.url)) {
   main().catch((e) => {
     console.error("hindsight mcp-server failed:", e);
     process.exit(1);

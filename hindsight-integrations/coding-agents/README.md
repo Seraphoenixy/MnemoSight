@@ -647,10 +647,15 @@ To use the project memory tools in a chat:
   the same material.
 - Ask it to **retrieve memory evidence**. `hindsight_recall` returns raw world and experience
   memories with IDs, source metadata, tags, and lifecycle state. It does not spend a synthesis LLM.
+  To check the current text and state of a known record, pass `memory_id` instead of `query`.
+  This lookup includes invalidated records and uses the same project scope as query recall.
 - Ask it to **correct, archive, or restore a memory**. `hindsight_edit_memory` uses the exact ID,
   text, and state returned by `hindsight_recall` as an expected snapshot. A changed record is
   rejected rather than overwritten. The tool is advertised to your agent with a destructive
-  annotation, so the host still asks you to approve the edit before it is written.
+  annotation, so the host still asks you to approve the edit before it is written. If an edit times
+  out or loses its response, it may already have committed. Check the current record by ID before
+  retrying; an unavailable or unchanged record does not establish that the first request will not
+  commit later.
 
 Shared mode uses project-scoped writes, consolidation, Recall and Reflect. The default pages
 cover architecture, decisions, and troubleshooting. They live in the project folder and

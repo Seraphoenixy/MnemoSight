@@ -1511,7 +1511,6 @@ export function BankConfigView() {
             </FieldRow>
           ))}
         </ConfigSection>
-
       </div>
     </>
   );

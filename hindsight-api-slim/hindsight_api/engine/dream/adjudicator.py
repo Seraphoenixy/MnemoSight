@@ -33,9 +33,11 @@ Rules:
 - survivor_id must be one of the provided unit IDs; absorb_or_purge_ids must not include survivor_id.
 - Language: Write `merged_text` and `rationale` in Simplified Chinese (简体中文), keeping code/file/flag/error identifiers in their original form."""
 
-_DECAY_SYSTEM_PROMPT = """You are evaluating old, un-recalled, single-proof memory units for hard pruning.
-Decide "purge" ONLY for transient, one-off debugging noise, temporary typos, or superseded trial-and-error steps with no lasting engineering value.
-Decide "keep" if the entry records a durable architectural decision, non-obvious constraint, environment requirement, or reusable troubleshooting insight.
+_DECAY_SYSTEM_PROMPT = """You are evaluating low-salience or ephemeral memory units for hard pruning.
+Decide "purge" for:
+1. Transient, one-off debugging noise, temporary typos, or superseded trial-and-error steps with no lasting engineering value.
+2. Pure work-log or routine activity receipts (e.g. "merged code/PR today", "updated/restarted service", "deployed build", "ran tests and passed") that contain NO reusable architectural decision, rule, constraint, literal configuration/threshold, or verified troubleshooting root-cause.
+Decide "keep" if the entry records a durable architectural decision with rationale, non-obvious constraint, environment requirement, literal config/threshold, or reusable troubleshooting insight.
 Write `rationale` in Simplified Chinese (简体中文)."""
 
 _RULE_PROMOTE_SYSTEM_PROMPT = """You are reviewing a high-signal observation/constraint to decide if it should be promoted to Working Rules.

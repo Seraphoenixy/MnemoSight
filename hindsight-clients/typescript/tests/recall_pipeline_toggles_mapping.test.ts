@@ -18,9 +18,7 @@ import * as sdk from "../generated/sdk.gen";
 
 vi.mock("../generated/sdk.gen");
 
-const mockedCreateBank = sdk.createOrUpdateBank as MockedFunction<
-  typeof sdk.createOrUpdateBank
->;
+const mockedCreateBank = sdk.createOrUpdateBank as MockedFunction<typeof sdk.createOrUpdateBank>;
 const mockedUpdateConfig = sdk.updateBankConfig as MockedFunction<typeof sdk.updateBankConfig>;
 
 describe("recall pipeline toggle mapping", () => {

@@ -486,9 +486,20 @@ async def run_dream_job(
             if project_id is not None:
                 old_units = [unit for unit in old_units if unit.scope == f"project:{project_id}"]
             unit_by_id.update((unit.id, unit) for unit in old_units)
-            decay_candidates = scanner.scan_decay_candidates(
-                [unit for unit in old_units if unit.scope is not None and unit.id not in reviewed_sources]
-            )
+            prune_pool = [unit for unit in old_units if unit.scope is not None and unit.id not in reviewed_sources]
+            decay_candidates = scanner.scan_decay_candidates(prune_pool)
+            work_log_pool: dict[str, Any] = {unit.id: unit for unit in prune_pool}
+            for unit in compact_units:
+                if unit.scope is not None and unit.id not in reviewed_sources and unit.id not in work_log_pool:
+                    if project_id is None or unit.scope == f"project:{project_id}":
+                        work_log_pool[unit.id] = unit
+            work_log_candidates = scanner.scan_work_log_candidates(list(work_log_pool.values()))
+            seen_prune_ids = {unit.id for unit in decay_candidates}
+            for unit in work_log_candidates:
+                if unit.id not in seen_prune_ids:
+                    decay_candidates.append(unit)
+                    seen_prune_ids.add(unit.id)
+            decay_candidates = decay_candidates[:prune_limit]
             stats.decay_candidates = len(decay_candidates)
             if decay_candidates:
                 decay_decisions = await adjudicator.adjudicate_decay_batch(decay_candidates)

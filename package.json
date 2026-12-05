@@ -9,6 +9,8 @@
     "build": "python scripts/release/build.py"
   },
   "overrides": {
+    "cross-spawn": "7.1.2",
+    "jsdom": { "ws": "8.23.1" },
     "qs": ">=6.16.1 <7.0.0",
     "fast-xml-parser": ">=5.12.1",
     "serialize-javascript": "^7.1.3",

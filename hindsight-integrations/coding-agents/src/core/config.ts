@@ -108,6 +108,8 @@ export interface RawConfig {
    *  cadence alike. Gates ONLY the transcript — recall, git ingest, seeding and the memory
    *  tools keep working (that is `disabled`'s job). */
   retainSessions?: boolean;
+  /** Pause automatic write-back across all banks, globally or for one harness. */
+  sessionRetainPaused?: boolean;
   /** Codex only: don't write back a session whose rollout says another client started it, e.g.
    *  ["Claude Code"] for jobs Claude Code's Codex plugin delegates — the parent session already
    *  holds the brief and the result (#5507). Matched against each rollout's own
@@ -377,6 +379,8 @@ export interface Config {
   harness: string;
   disabled: boolean;
   retainSessions: boolean;
+  sessionRetainPaused: boolean;
+  configPath?: string;
   skipOriginators: string[];
   maxParallelRetains: number;
   reflectToolTimeoutMs: number;
@@ -706,6 +710,7 @@ export function resolveConfig(raw: RawConfig = {}): Config {
     harness: raw.harness ?? "opencode",
     disabled: raw.disabled ?? false,
     retainSessions: raw.retainSessions ?? true,
+    sessionRetainPaused: raw.sessionRetainPaused === true,
     manageBankConfig: raw.manageBankConfig ?? true,
     retainExtractionMode: RETAIN_EXTRACTION_MODES.includes(raw.retainExtractionMode!)
       ? raw.retainExtractionMode!
@@ -826,6 +831,13 @@ function readRaw(path: string): RawConfig {
   }
 }
 
+/** Persistent hosts re-read the Magpie switch before a write, independently of bank settings. */
+export function readSessionRetainPause(path: string, harness: string): boolean {
+  const raw = readRaw(path);
+  if (raw.sessionRetainPaused === true) return true;
+  return raw.harnesses?.[harness]?.sessionRetainPaused === true;
+}
+
 /** Shallow-merge b over a; `harnesses` never survives into a layer; `banks` merges by bank id and
  *  `paths` by prefix. */
 function mergeRaw(a: RawConfig, b: RawConfig): RawConfig {
@@ -860,8 +872,10 @@ function applyLayer(raw: RawConfig, layer: RawConfig, harness?: string): RawConf
     // Global `disabled: true` is the hard off-switch; a per-harness `disabled: false`
     // entry must not re-enable injection while the global toggle is paused.
     const globalDisabled = out.disabled === true;
+    const globallyPaused = out.sessionRetainPaused === true;
     out = mergeRaw(out, perHarness);
     if (globalDisabled) out.disabled = true;
+    if (globallyPaused) out.sessionRetainPaused = true;
   }
   return out;
 }
@@ -1004,7 +1018,8 @@ export function loadConfig(opts: LoadOptions | string = {}): Config {
   const o: LoadOptions = typeof opts === "string" ? { path: opts } : opts; // legacy: loadConfig(path)
   // Env first so the FILE wins on any field it sets.
   const env = readEnvConfig();
-  const file = readRaw(o.path ?? CONFIG_PATH);
+  const configPath = o.path ?? CONFIG_PATH;
+  const file = readRaw(configPath);
   const global = mergeRaw(env, file);
   const raw = applyLayer(applyLayer({}, env, o.harness), file, o.harness);
   const mode =
@@ -1028,6 +1043,7 @@ export function loadConfig(opts: LoadOptions | string = {}): Config {
   // `opencode::<project>` bank (#3247). An explicit `harness:` in the config file still wins.
   if (!raw.harness && o.harness) raw.harness = o.harness;
   const cfg = resolveConfig(raw);
+  cfg.configPath = configPath;
   setKeptToolInputs(cfg.keepToolInputs);
   return cfg;
 }
@@ -1065,6 +1081,7 @@ function keptToolRules(value: unknown): Record<string, KeptToolInput> {
 /** Bank-resolution fields are meaningless inside a `banks.<id>` section (they can't change the id
  *  that selected it) — strip them so a typo there can't silently re-route memory. */
 const BANK_OVERRIDE_EXCLUDED = [
+  "sessionRetainPaused",
   "bankMode",
   "bankId",
   "bankIdTemplate",

@@ -1171,6 +1171,22 @@ describe("runRetainHook honors retainSessions", () => {
     });
   });
 
+  it("does not backfill a session seen while automatic write-back was paused", async () => {
+    rawConfig = { sessionRetainPaused: true };
+    const paused = stubClient();
+    await runRetainHook(spec, paused.makeClient);
+    expect(paused.retain).not.toHaveBeenCalled();
+
+    rawConfig = { sessionRetainPaused: false };
+    const resumed = stubClient();
+    await runRetainHook(spec, resumed.makeClient);
+    expect(resumed.retain).not.toHaveBeenCalled();
+
+    stdin = JSON.stringify({ ...event(), session_id: `${event().session_id}-new` });
+    await runRetainHook(spec, resumed.makeClient);
+    expect(resumed.retain).toHaveBeenCalledOnce();
+  });
+
   it("a banks.<id> override opts one repo out while the global default still writes", async () => {
     const bankId = deriveBankId(resolveConfig(), root, spec.harness, root);
     rawConfig = { banks: { [bankId]: { retainSessions: false } } };

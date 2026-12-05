@@ -213,16 +213,58 @@ describe("claude-code installer", () => {
     ]);
   });
 
-  it("still succeeds when claudeMcp reports the CLI is unusable (manual instructions)", () => {
+  it("registers and removes its MCP entry when the Claude CLI is unavailable", () => {
     const ctx = makeCtx();
     ctx.claudeMcp.mockReturnValue(false);
-    const logs: string[] = [];
-    ctx.log = (m) => logs.push(m);
-    expect(run(["install", "claude-code"], ctx)).toBe(0);
-    expect(logs.join("\n")).toContain("claude mcp add");
-    // hooks were still written despite the MCP failure
-    expect(existsSync(settingsPath(ctx))).toBe(true);
+    const path = join(ctx.home, ".claude.json");
+    const foreign = { type: "http", url: "https://example.com/mcp" };
+    const original = {
+      projects: { "/repo": { hasTrustDialogAccepted: true } },
+      mcpServers: {
+        foreign,
+        previous: { command: "node", args: ["/old/hindsight-coding-agents/dist/mcp-server.js"] },
+      },
+    };
+    writeJsonAt(path, original);
+    expect(run(["install", "claude-code", "--mcp-name", "project-memory"], ctx)).toBe(0);
+    expect(readJson(path)).toEqual({
+      ...original,
+      mcpServers: {
+        foreign,
+        "project-memory": {
+          type: "stdio",
+          command: "node",
+          args: [join(ctx.dist, "mcp-server.js")],
+          env: { HINDSIGHT_MCP_HARNESS: "claude-code" },
+        },
+      },
+    });
+    expect(readJson(`${path}.hindsight-backup`)).toEqual(original);
+    expect(run(["uninstall", "claude-code"], ctx)).toBe(0);
+    expect(readJson(path)).toEqual({ ...original, mcpServers: { foreign } });
   });
+
+  it("creates the Claude user config when the CLI and config are both absent", () => {
+    const ctx = makeCtx();
+    ctx.claudeMcp.mockReturnValue(false);
+    const path = join(ctx.home, ".claude.json");
+    expect(run(["install", "claude-code"], ctx)).toBe(0);
+    expect(readJson(path).mcpServers.hindsight.type).toBe("stdio");
+    expect(run(["uninstall", "claude-code"], ctx)).toBe(0);
+    expect(readJson(path)).toEqual({});
+  });
+
+  it.each(["{broken", "[]", '{"mcpServers":[]}'])(
+    "reports failure and preserves an unreadable Claude user config (%s)",
+    (text) => {
+      const ctx = makeCtx();
+      ctx.claudeMcp.mockReturnValue(false);
+      const path = join(ctx.home, ".claude.json");
+      writeFileSync(path, text);
+      expect(run(["install", "claude-code"], ctx)).toBe(1);
+      expect(readFileSync(path, "utf8")).toBe(text);
+    }
+  );
 
   it("uninstall strips our entries, keeps foreign ones, and calls `claude mcp remove`", () => {
     const ctx = makeCtx();

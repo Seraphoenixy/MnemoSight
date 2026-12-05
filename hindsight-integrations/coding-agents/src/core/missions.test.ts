@@ -571,6 +571,37 @@ describe("codingBankManifest (#3927)", () => {
     expect(applied).toBeUndefined();
   });
 
+  it("upgrades pre-general-shared-scope prompts to tighten [shared] admission while keeping domain-agnostic principles", () => {
+    const current = RETAIN_STRATEGIES.conversation;
+    const previous = {
+      ...current,
+      retain_mission: current.retain_mission.split(' Tighten "[shared] " admission')[0],
+      retain_custom_instructions: current.retain_custom_instructions.split(
+        ' Tighten "[shared] " admission'
+      )[0],
+    };
+    const observationMission = codingBankManifest(undefined, "concise", {}, true)!.bank
+      .observations_mission as string;
+    const overrides = {
+      reflect_mission: "Owner reflect policy",
+      observations_mission: observationMission.split(" For cross-project shared observations")[0],
+      retain_strategies: {
+        ...RETAIN_STRATEGIES,
+        conversation: previous,
+      },
+    };
+    const updated = codingBankManifest(overrides, "concise", {}, true)!.bank;
+    expect(updated.observations_mission).toBe(observationMission);
+    expect(updated.retain_strategies).toEqual({
+      ...overrides.retain_strategies,
+      conversation: current,
+    });
+    expect(current.retain_custom_instructions).toContain("condition-first/action-second");
+    expect(current.retain_custom_instructions).toContain("Hindsight/MnemoSight/Magpie");
+    const applied = codingBankManifest({ ...overrides, ...updated }, "concise", {}, true);
+    expect(applied).toBeUndefined();
+  });
+
   it("re-syncs the extraction mode of the plugin's own strategies to the configured one (#4560)", () => {
     // A bank seeded by a release that defaulted to verbose, plus a user tweak and a user strategy.
     const seeded = Object.fromEntries(

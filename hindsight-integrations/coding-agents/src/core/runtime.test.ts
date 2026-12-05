@@ -1,9 +1,9 @@
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, utimesSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { resolveConfig } from "./config";
+import { loadConfig, resolveConfig } from "./config";
 import type { HindsightClient } from "./hindsight";
 import { RuntimeCore } from "./runtime";
 
@@ -360,6 +360,42 @@ describe("RuntimeCore session-idle write-back", () => {
       expect(recorded.map((l) => JSON.parse(l).turn)).toEqual([1, 2]);
     } finally {
       vi.unstubAllEnvs();
+    }
+  });
+
+  it("changes automatic write-back on a running host and keeps paused sessions blocked", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "hs-rt-live-pause-"));
+    const path = join(dir, "settings.json");
+    const harness = "opencode";
+    const pausedSession = randomUUID();
+    try {
+      writeFileSync(path, JSON.stringify({ sessionRetainPaused: false }));
+      const { client, retained } = makeClient();
+      const runtime = new RuntimeCore(client, "bank-1", loadConfig({ path, harness }), harness);
+      const turns = [turn("user", "a question"), turn("assistant", "an answer")];
+      writeFileSync(path, JSON.stringify({ sessionRetainPaused: true }));
+      await runtime.onTranscript(pausedSession, turns, true);
+      await runtime.flush();
+      expect(retained).toHaveLength(0);
+
+      writeFileSync(
+        path,
+        JSON.stringify({
+          sessionRetainPaused: false,
+          harnesses: { [harness]: { sessionRetainPaused: true } },
+        })
+      );
+      expect(runtime.writeBackEnabled).toBe(false);
+      writeFileSync(path, JSON.stringify({ sessionRetainPaused: false }));
+      await runtime.onTranscript(pausedSession, turns, true);
+      await runtime.onTranscript(randomUUID(), turns, true);
+      await runtime.flush();
+      expect(retained).toHaveLength(1);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+      rmSync(join(tmpdir(), `hindsight-${harness}`, `${pausedSession}.retain-blocked`), {
+        force: true,
+      });
     }
   });
 

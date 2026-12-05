@@ -11,6 +11,9 @@ import type {
   AddBankBackgroundData,
   AddBankBackgroundErrors,
   AddBankBackgroundResponses,
+  ApplyDreamProposalsData,
+  ApplyDreamProposalsErrors,
+  ApplyDreamProposalsResponses,
   ApplyWorkingRulesOrganizationData,
   ApplyWorkingRulesOrganizationErrors,
   ApplyWorkingRulesOrganizationResponses,
@@ -23,9 +26,15 @@ import type {
   CancelOperationData,
   CancelOperationErrors,
   CancelOperationResponses,
+  ClearAuditLogsData,
+  ClearAuditLogsErrors,
+  ClearAuditLogsResponses,
   ClearBankMemoriesData,
   ClearBankMemoriesErrors,
   ClearBankMemoriesResponses,
+  ClearInvalidatedMemoriesData,
+  ClearInvalidatedMemoriesErrors,
+  ClearInvalidatedMemoriesResponses,
   ClearMemoryObservationsData,
   ClearMemoryObservationsErrors,
   ClearMemoryObservationsResponses,
@@ -35,12 +44,12 @@ import type {
   ClearObservationsData,
   ClearObservationsErrors,
   ClearObservationsResponses,
+  ClearOperationsData,
+  ClearOperationsErrors,
+  ClearOperationsResponses,
   CloneBankData,
   CloneBankErrors,
   CloneBankResponses,
-  ConfirmConflictV1DefaultSyncConflictsConflictIdConfirmPostData,
-  ConfirmConflictV1DefaultSyncConflictsConflictIdConfirmPostErrors,
-  ConfirmConflictV1DefaultSyncConflictsConflictIdConfirmPostResponses,
   CreateBankAliasData,
   CreateBankAliasErrors,
   CreateBankAliasResponses,
@@ -86,6 +95,9 @@ import type {
   DeleteDocumentData,
   DeleteDocumentErrors,
   DeleteDocumentResponses,
+  DeleteInvalidatedMemoryData,
+  DeleteInvalidatedMemoryErrors,
+  DeleteInvalidatedMemoryResponses,
   DeleteKnowledgeBankData,
   DeleteKnowledgeBankErrors,
   DeleteKnowledgeBankOperationData,
@@ -98,6 +110,9 @@ import type {
   DeleteKnowledgeNodeData,
   DeleteKnowledgeNodeErrors,
   DeleteKnowledgeNodeResponses,
+  DeleteLocalModelV1DefaultServerSettingsModelsModelNameDeleteData,
+  DeleteLocalModelV1DefaultServerSettingsModelsModelNameDeleteErrors,
+  DeleteLocalModelV1DefaultServerSettingsModelsModelNameDeleteResponses,
   DeleteMentalModelData,
   DeleteMentalModelErrors,
   DeleteMentalModelResponses,
@@ -116,6 +131,9 @@ import type {
   DownloadFileData,
   DownloadFileErrors,
   DownloadFileResponses,
+  DownloadLocalModelV1DefaultServerSettingsDownloadModelPostData,
+  DownloadLocalModelV1DefaultServerSettingsDownloadModelPostErrors,
+  DownloadLocalModelV1DefaultServerSettingsDownloadModelPostResponses,
   DryRunExtractMemoriesData,
   DryRunExtractMemoriesErrors,
   DryRunExtractMemoriesResponses,
@@ -161,14 +179,14 @@ import type {
   GetBankProfileData,
   GetBankProfileErrors,
   GetBankProfileResponses,
+  GetBankSkillBundleData,
+  GetBankSkillBundleErrors,
+  GetBankSkillBundleResponses,
   GetBankTemplateSchemaData,
   GetBankTemplateSchemaResponses,
   GetChunkData,
   GetChunkErrors,
   GetChunkResponses,
-  GetConflictDetailV1DefaultSyncConflictsConflictIdGetData,
-  GetConflictDetailV1DefaultSyncConflictsConflictIdGetErrors,
-  GetConflictDetailV1DefaultSyncConflictsConflictIdGetResponses,
   GetDirectiveData,
   GetDirectiveErrors,
   GetDirectiveResponses,
@@ -178,6 +196,9 @@ import type {
   GetDocumentHistoryErrors,
   GetDocumentHistoryResponses,
   GetDocumentResponses,
+  GetDownloadProgressV1DefaultServerSettingsDownloadProgressGetData,
+  GetDownloadProgressV1DefaultServerSettingsDownloadProgressGetErrors,
+  GetDownloadProgressV1DefaultServerSettingsDownloadProgressGetResponses,
   GetEntityData,
   GetEntityErrors,
   GetEntityGraphData,
@@ -243,14 +264,17 @@ import type {
   GetPageTreeData,
   GetPageTreeErrors,
   GetPageTreeResponses,
+  GetPakeConfigV1AuthPakeConfigGetData,
+  GetPakeConfigV1AuthPakeConfigGetResponses,
+  GetPakeSessionV1AuthPakeSessionGetData,
+  GetPakeSessionV1AuthPakeSessionGetResponses,
   GetReadinessData,
   GetReadinessResponses,
+  GetServerSettingsV1DefaultServerSettingsGetData,
+  GetServerSettingsV1DefaultServerSettingsGetResponses,
   GetStatsSummaryData,
   GetStatsSummaryErrors,
   GetStatsSummaryResponses,
-  GetSyncStatusV1DefaultSyncStatusGetData,
-  GetSyncStatusV1DefaultSyncStatusGetErrors,
-  GetSyncStatusV1DefaultSyncStatusGetResponses,
   GetVersionData,
   GetVersionResponses,
   GetWorkingRuleData,
@@ -286,13 +310,10 @@ import type {
   ListBankAliasesResponses,
   ListBanksData,
   ListBanksErrors,
+  ListBankSkillsData,
+  ListBankSkillsErrors,
+  ListBankSkillsResponses,
   ListBanksResponses,
-  ListConflictsV1DefaultSyncConflictsGetData,
-  ListConflictsV1DefaultSyncConflictsGetErrors,
-  ListConflictsV1DefaultSyncConflictsGetResponses,
-  ListDevicesV1DefaultSyncDevicesGetData,
-  ListDevicesV1DefaultSyncDevicesGetErrors,
-  ListDevicesV1DefaultSyncDevicesGetResponses,
   ListDirectivesData,
   ListDirectivesErrors,
   ListDirectivesResponses,
@@ -302,6 +323,12 @@ import type {
   ListDocumentsData,
   ListDocumentsErrors,
   ListDocumentsResponses,
+  ListDreamProposalsData,
+  ListDreamProposalsErrors,
+  ListDreamProposalsResponses,
+  ListDreamRunsData,
+  ListDreamRunsErrors,
+  ListDreamRunsResponses,
   ListEntitiesData,
   ListEntitiesErrors,
   ListEntitiesResponses,
@@ -352,6 +379,14 @@ import type {
   MutateWorkingRulesData,
   MutateWorkingRulesErrors,
   MutateWorkingRulesResponses,
+  PostPakeChallengeV1AuthPakeLoginChallengePostData,
+  PostPakeChallengeV1AuthPakeLoginChallengePostErrors,
+  PostPakeChallengeV1AuthPakeLoginChallengePostResponses,
+  PostPakeLogoutV1AuthPakeLogoutPostData,
+  PostPakeLogoutV1AuthPakeLogoutPostResponses,
+  PostPakeVerifyV1AuthPakeLoginVerifyPostData,
+  PostPakeVerifyV1AuthPakeLoginVerifyPostErrors,
+  PostPakeVerifyV1AuthPakeLoginVerifyPostResponses,
   PreviewConsolidationStrategiesData,
   PreviewConsolidationStrategiesErrors,
   PreviewConsolidationStrategiesResponses,
@@ -379,9 +414,9 @@ import type {
   RegenerateEntityObservationsData,
   RegenerateEntityObservationsErrors,
   RegenerateEntityObservationsResponses,
-  RegisterDeviceV1DefaultSyncDevicesPostData,
-  RegisterDeviceV1DefaultSyncDevicesPostErrors,
-  RegisterDeviceV1DefaultSyncDevicesPostResponses,
+  RejectDreamProposalsData,
+  RejectDreamProposalsErrors,
+  RejectDreamProposalsResponses,
   ReprocessDocumentData,
   ReprocessDocumentErrors,
   ReprocessDocumentResponses,
@@ -391,9 +426,8 @@ import type {
   ResetKnowledgeBankConfigData,
   ResetKnowledgeBankConfigErrors,
   ResetKnowledgeBankConfigResponses,
-  RestoreConflictV1DefaultSyncConflictsConflictIdRestorePostData,
-  RestoreConflictV1DefaultSyncConflictsConflictIdRestorePostErrors,
-  RestoreConflictV1DefaultSyncConflictsConflictIdRestorePostResponses,
+  RestartApiServerV1DefaultServerSettingsRestartPostData,
+  RestartApiServerV1DefaultServerSettingsRestartPostResponses,
   RestoreWorkingRuleData,
   RestoreWorkingRuleErrors,
   RestoreWorkingRuleResponses,
@@ -406,12 +440,6 @@ import type {
   RetryOperationData,
   RetryOperationErrors,
   RetryOperationResponses,
-  RevokeDeviceV1DefaultSyncDevicesDeviceIdRevokePostData,
-  RevokeDeviceV1DefaultSyncDevicesDeviceIdRevokePostErrors,
-  RevokeDeviceV1DefaultSyncDevicesDeviceIdRevokePostResponses,
-  RotateDeviceV1DefaultSyncDevicesDeviceIdRotatePostData,
-  RotateDeviceV1DefaultSyncDevicesDeviceIdRotatePostErrors,
-  RotateDeviceV1DefaultSyncDevicesDeviceIdRotatePostResponses,
   SearchKnowledgeBankData,
   SearchKnowledgeBankErrors,
   SearchKnowledgeBankResponses,
@@ -427,12 +455,14 @@ import type {
   TestBankLlmData,
   TestBankLlmErrors,
   TestBankLlmResponses,
+  TestLlmConnectionV1DefaultServerSettingsTestLlmPostData,
+  TestLlmConnectionV1DefaultServerSettingsTestLlmPostResponses,
   TriggerConsolidationData,
   TriggerConsolidationErrors,
   TriggerConsolidationResponses,
-  TriggerSyncV1DefaultSyncTriggerPostData,
-  TriggerSyncV1DefaultSyncTriggerPostErrors,
-  TriggerSyncV1DefaultSyncTriggerPostResponses,
+  TriggerDreamData,
+  TriggerDreamErrors,
+  TriggerDreamResponses,
   UpdateBankConfigData,
   UpdateBankConfigErrors,
   UpdateBankConfigResponses,
@@ -463,6 +493,9 @@ import type {
   UpdatePageNodeData,
   UpdatePageNodeErrors,
   UpdatePageNodeResponses,
+  UpdateServerSettingsV1DefaultServerSettingsPatchData,
+  UpdateServerSettingsV1DefaultServerSettingsPatchErrors,
+  UpdateServerSettingsV1DefaultServerSettingsPatchResponses,
   UpdateWebhookData,
   UpdateWebhookErrors,
   UpdateWebhookResponses,
@@ -654,6 +687,33 @@ export const listKnowledgeDocuments = <ThrowOnError extends boolean = false>(
   >({ url: "/v1/default/knowledge-banks/{bank_id}/documents", ...options });
 
 /**
+ * Download a document's original file
+ */
+export const getKnowledgeDocumentFile = <ThrowOnError extends boolean = false>(
+  options: Options<GetKnowledgeDocumentFileData, ThrowOnError>
+) =>
+  (options.client ?? client).get<
+    GetKnowledgeDocumentFileResponses,
+    GetKnowledgeDocumentFileErrors,
+    ThrowOnError
+  >({ url: "/v1/default/knowledge-banks/{bank_id}/documents/{document_id}/file", ...options });
+
+/**
+ * Stream a passage's media (page image, image, audio or video window)
+ */
+export const getKnowledgePassageMedia = <ThrowOnError extends boolean = false>(
+  options: Options<GetKnowledgePassageMediaData, ThrowOnError>
+) =>
+  (options.client ?? client).get<
+    GetKnowledgePassageMediaResponses,
+    GetKnowledgePassageMediaErrors,
+    ThrowOnError
+  >({
+    url: "/v1/default/knowledge-banks/{bank_id}/documents/{document_id}/passages/{index}/media",
+    ...options,
+  });
+
+/**
  * Delete a document
  */
 export const deleteKnowledgeDocument = <ThrowOnError extends boolean = false>(
@@ -748,33 +808,6 @@ export const listKnowledgeBankTags = <ThrowOnError extends boolean = false>(
     ListKnowledgeBankTagsErrors,
     ThrowOnError
   >({ url: "/v1/default/knowledge-banks/{bank_id}/tags", ...options });
-
-/**
- * Download a document's original file
- */
-export const getKnowledgeDocumentFile = <ThrowOnError extends boolean = false>(
-  options: Options<GetKnowledgeDocumentFileData, ThrowOnError>
-) =>
-  (options.client ?? client).get<
-    GetKnowledgeDocumentFileResponses,
-    GetKnowledgeDocumentFileErrors,
-    ThrowOnError
-  >({ url: "/v1/default/knowledge-banks/{bank_id}/documents/{document_id}/file", ...options });
-
-/**
- * Stream a passage's media (page image, image, audio or video window)
- */
-export const getKnowledgePassageMedia = <ThrowOnError extends boolean = false>(
-  options: Options<GetKnowledgePassageMediaData, ThrowOnError>
-) =>
-  (options.client ?? client).get<
-    GetKnowledgePassageMediaResponses,
-    GetKnowledgePassageMediaErrors,
-    ThrowOnError
-  >({
-    url: "/v1/default/knowledge-banks/{bank_id}/documents/{document_id}/passages/{index}/media",
-    ...options,
-  });
 
 /**
  * Search passages by meaning: a text, image or video query, alone or combined
@@ -980,29 +1013,13 @@ export const promoteWorkingRule = <ThrowOnError extends boolean = false>(
   });
 
 /**
- * Get Sync Status
+ * Trigger an async Dream consolidation run
  */
-export const getSyncStatusV1DefaultSyncStatusGet = <ThrowOnError extends boolean = false>(
-  options?: Options<GetSyncStatusV1DefaultSyncStatusGetData, ThrowOnError>
+export const triggerDream = <ThrowOnError extends boolean = false>(
+  options: Options<TriggerDreamData, ThrowOnError>
 ) =>
-  (options?.client ?? client).get<
-    GetSyncStatusV1DefaultSyncStatusGetResponses,
-    GetSyncStatusV1DefaultSyncStatusGetErrors,
-    ThrowOnError
-  >({ url: "/v1/default/sync/status", ...options });
-
-/**
- * Trigger Sync
- */
-export const triggerSyncV1DefaultSyncTriggerPost = <ThrowOnError extends boolean = false>(
-  options: Options<TriggerSyncV1DefaultSyncTriggerPostData, ThrowOnError>
-) =>
-  (options.client ?? client).post<
-    TriggerSyncV1DefaultSyncTriggerPostResponses,
-    TriggerSyncV1DefaultSyncTriggerPostErrors,
-    ThrowOnError
-  >({
-    url: "/v1/default/sync/trigger",
+  (options.client ?? client).post<TriggerDreamResponses, TriggerDreamErrors, ThrowOnError>({
+    url: "/v1/default/banks/{bank_id}/dream",
     ...options,
     headers: {
       "Content-Type": "application/json",
@@ -1011,45 +1028,40 @@ export const triggerSyncV1DefaultSyncTriggerPost = <ThrowOnError extends boolean
   });
 
 /**
- * List Conflicts
+ * List recent Dream runs for a bank
  */
-export const listConflictsV1DefaultSyncConflictsGet = <ThrowOnError extends boolean = false>(
-  options?: Options<ListConflictsV1DefaultSyncConflictsGetData, ThrowOnError>
+export const listDreamRuns = <ThrowOnError extends boolean = false>(
+  options: Options<ListDreamRunsData, ThrowOnError>
 ) =>
-  (options?.client ?? client).get<
-    ListConflictsV1DefaultSyncConflictsGetResponses,
-    ListConflictsV1DefaultSyncConflictsGetErrors,
-    ThrowOnError
-  >({ url: "/v1/default/sync/conflicts", ...options });
+  (options.client ?? client).get<ListDreamRunsResponses, ListDreamRunsErrors, ThrowOnError>({
+    url: "/v1/default/banks/{bank_id}/dream/runs",
+    ...options,
+  });
 
 /**
- * Get Conflict Detail
+ * List Dream proposals for review
  */
-export const getConflictDetailV1DefaultSyncConflictsConflictIdGet = <
-  ThrowOnError extends boolean = false,
->(
-  options: Options<GetConflictDetailV1DefaultSyncConflictsConflictIdGetData, ThrowOnError>
+export const listDreamProposals = <ThrowOnError extends boolean = false>(
+  options: Options<ListDreamProposalsData, ThrowOnError>
 ) =>
   (options.client ?? client).get<
-    GetConflictDetailV1DefaultSyncConflictsConflictIdGetResponses,
-    GetConflictDetailV1DefaultSyncConflictsConflictIdGetErrors,
+    ListDreamProposalsResponses,
+    ListDreamProposalsErrors,
     ThrowOnError
-  >({ url: "/v1/default/sync/conflicts/{conflict_id}", ...options });
+  >({ url: "/v1/default/banks/{bank_id}/dream/proposals", ...options });
 
 /**
- * Confirm Conflict
+ * Apply approved Dream proposals
  */
-export const confirmConflictV1DefaultSyncConflictsConflictIdConfirmPost = <
-  ThrowOnError extends boolean = false,
->(
-  options: Options<ConfirmConflictV1DefaultSyncConflictsConflictIdConfirmPostData, ThrowOnError>
+export const applyDreamProposals = <ThrowOnError extends boolean = false>(
+  options: Options<ApplyDreamProposalsData, ThrowOnError>
 ) =>
   (options.client ?? client).post<
-    ConfirmConflictV1DefaultSyncConflictsConflictIdConfirmPostResponses,
-    ConfirmConflictV1DefaultSyncConflictsConflictIdConfirmPostErrors,
+    ApplyDreamProposalsResponses,
+    ApplyDreamProposalsErrors,
     ThrowOnError
   >({
-    url: "/v1/default/sync/conflicts/{conflict_id}/confirm",
+    url: "/v1/default/banks/{bank_id}/dream/proposals/apply",
     ...options,
     headers: {
       "Content-Type": "application/json",
@@ -1058,19 +1070,17 @@ export const confirmConflictV1DefaultSyncConflictsConflictIdConfirmPost = <
   });
 
 /**
- * Restore Conflict
+ * Reject Dream proposals with cooldown suppression
  */
-export const restoreConflictV1DefaultSyncConflictsConflictIdRestorePost = <
-  ThrowOnError extends boolean = false,
->(
-  options: Options<RestoreConflictV1DefaultSyncConflictsConflictIdRestorePostData, ThrowOnError>
+export const rejectDreamProposals = <ThrowOnError extends boolean = false>(
+  options: Options<RejectDreamProposalsData, ThrowOnError>
 ) =>
   (options.client ?? client).post<
-    RestoreConflictV1DefaultSyncConflictsConflictIdRestorePostResponses,
-    RestoreConflictV1DefaultSyncConflictsConflictIdRestorePostErrors,
+    RejectDreamProposalsResponses,
+    RejectDreamProposalsErrors,
     ThrowOnError
   >({
-    url: "/v1/default/sync/conflicts/{conflict_id}/restore",
+    url: "/v1/default/banks/{bank_id}/dream/proposals/reject",
     ...options,
     headers: {
       "Content-Type": "application/json",
@@ -1079,29 +1089,138 @@ export const restoreConflictV1DefaultSyncConflictsConflictIdRestorePost = <
   });
 
 /**
- * List Devices
+ * List managed procedural skills for a bank
  */
-export const listDevicesV1DefaultSyncDevicesGet = <ThrowOnError extends boolean = false>(
-  options?: Options<ListDevicesV1DefaultSyncDevicesGetData, ThrowOnError>
+export const listBankSkills = <ThrowOnError extends boolean = false>(
+  options: Options<ListBankSkillsData, ThrowOnError>
+) =>
+  (options.client ?? client).get<ListBankSkillsResponses, ListBankSkillsErrors, ThrowOnError>({
+    url: "/v1/default/banks/{bank_id}/skills",
+    ...options,
+  });
+
+/**
+ * Get SKILL.md bundle for local host sync
+ */
+export const getBankSkillBundle = <ThrowOnError extends boolean = false>(
+  options: Options<GetBankSkillBundleData, ThrowOnError>
+) =>
+  (options.client ?? client).get<
+    GetBankSkillBundleResponses,
+    GetBankSkillBundleErrors,
+    ThrowOnError
+  >({ url: "/v1/default/banks/{bank_id}/skills/{slug}/bundle", ...options });
+
+/**
+ * Issue Agent Token
+ */
+export const issueAgentTokenV1AuthPakeAgentTokenPost = <ThrowOnError extends boolean = false>(
+  options?: Options<IssueAgentTokenV1AuthPakeAgentTokenPostData, ThrowOnError>
+) =>
+  (options?.client ?? client).post<
+    IssueAgentTokenV1AuthPakeAgentTokenPostResponses,
+    unknown,
+    ThrowOnError
+  >({ url: "/v1/auth/pake/agent-token", ...options });
+
+/**
+ * Get Pake Config
+ */
+export const getPakeConfigV1AuthPakeConfigGet = <ThrowOnError extends boolean = false>(
+  options?: Options<GetPakeConfigV1AuthPakeConfigGetData, ThrowOnError>
+) =>
+  (options?.client ?? client).get<GetPakeConfigV1AuthPakeConfigGetResponses, unknown, ThrowOnError>(
+    { url: "/v1/auth/pake/config", ...options }
+  );
+
+/**
+ * Post Pake Challenge
+ */
+export const postPakeChallengeV1AuthPakeLoginChallengePost = <ThrowOnError extends boolean = false>(
+  options: Options<PostPakeChallengeV1AuthPakeLoginChallengePostData, ThrowOnError>
+) =>
+  (options.client ?? client).post<
+    PostPakeChallengeV1AuthPakeLoginChallengePostResponses,
+    PostPakeChallengeV1AuthPakeLoginChallengePostErrors,
+    ThrowOnError
+  >({
+    url: "/v1/auth/pake/login/challenge",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * Post Pake Verify
+ */
+export const postPakeVerifyV1AuthPakeLoginVerifyPost = <ThrowOnError extends boolean = false>(
+  options: Options<PostPakeVerifyV1AuthPakeLoginVerifyPostData, ThrowOnError>
+) =>
+  (options.client ?? client).post<
+    PostPakeVerifyV1AuthPakeLoginVerifyPostResponses,
+    PostPakeVerifyV1AuthPakeLoginVerifyPostErrors,
+    ThrowOnError
+  >({
+    url: "/v1/auth/pake/login/verify",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * Post Pake Logout
+ */
+export const postPakeLogoutV1AuthPakeLogoutPost = <ThrowOnError extends boolean = false>(
+  options?: Options<PostPakeLogoutV1AuthPakeLogoutPostData, ThrowOnError>
+) =>
+  (options?.client ?? client).post<
+    PostPakeLogoutV1AuthPakeLogoutPostResponses,
+    unknown,
+    ThrowOnError
+  >({ url: "/v1/auth/pake/logout", ...options });
+
+/**
+ * Get Pake Session
+ */
+export const getPakeSessionV1AuthPakeSessionGet = <ThrowOnError extends boolean = false>(
+  options?: Options<GetPakeSessionV1AuthPakeSessionGetData, ThrowOnError>
 ) =>
   (options?.client ?? client).get<
-    ListDevicesV1DefaultSyncDevicesGetResponses,
-    ListDevicesV1DefaultSyncDevicesGetErrors,
+    GetPakeSessionV1AuthPakeSessionGetResponses,
+    unknown,
     ThrowOnError
-  >({ url: "/v1/default/sync/devices", ...options });
+  >({ url: "/v1/auth/pake/session", ...options });
 
 /**
- * Register Device
+ * Get Server Settings
  */
-export const registerDeviceV1DefaultSyncDevicesPost = <ThrowOnError extends boolean = false>(
-  options: Options<RegisterDeviceV1DefaultSyncDevicesPostData, ThrowOnError>
+export const getServerSettingsV1DefaultServerSettingsGet = <ThrowOnError extends boolean = false>(
+  options?: Options<GetServerSettingsV1DefaultServerSettingsGetData, ThrowOnError>
 ) =>
-  (options.client ?? client).post<
-    RegisterDeviceV1DefaultSyncDevicesPostResponses,
-    RegisterDeviceV1DefaultSyncDevicesPostErrors,
+  (options?.client ?? client).get<
+    GetServerSettingsV1DefaultServerSettingsGetResponses,
+    unknown,
+    ThrowOnError
+  >({ url: "/v1/default/server-settings", ...options });
+
+/**
+ * Update Server Settings
+ */
+export const updateServerSettingsV1DefaultServerSettingsPatch = <
+  ThrowOnError extends boolean = false,
+>(
+  options: Options<UpdateServerSettingsV1DefaultServerSettingsPatchData, ThrowOnError>
+) =>
+  (options.client ?? client).patch<
+    UpdateServerSettingsV1DefaultServerSettingsPatchResponses,
+    UpdateServerSettingsV1DefaultServerSettingsPatchErrors,
     ThrowOnError
   >({
-    url: "/v1/default/sync/devices",
+    url: "/v1/default/server-settings",
     ...options,
     headers: {
       "Content-Type": "application/json",
@@ -1110,32 +1229,81 @@ export const registerDeviceV1DefaultSyncDevicesPost = <ThrowOnError extends bool
   });
 
 /**
- * Rotate Device
+ * Download Local Model
  */
-export const rotateDeviceV1DefaultSyncDevicesDeviceIdRotatePost = <
+export const downloadLocalModelV1DefaultServerSettingsDownloadModelPost = <
   ThrowOnError extends boolean = false,
 >(
-  options: Options<RotateDeviceV1DefaultSyncDevicesDeviceIdRotatePostData, ThrowOnError>
+  options: Options<DownloadLocalModelV1DefaultServerSettingsDownloadModelPostData, ThrowOnError>
 ) =>
   (options.client ?? client).post<
-    RotateDeviceV1DefaultSyncDevicesDeviceIdRotatePostResponses,
-    RotateDeviceV1DefaultSyncDevicesDeviceIdRotatePostErrors,
+    DownloadLocalModelV1DefaultServerSettingsDownloadModelPostResponses,
+    DownloadLocalModelV1DefaultServerSettingsDownloadModelPostErrors,
     ThrowOnError
-  >({ url: "/v1/default/sync/devices/{device_id}/rotate", ...options });
+  >({
+    url: "/v1/default/server-settings/download-model",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
 
 /**
- * Revoke Device
+ * Get Download Progress
  */
-export const revokeDeviceV1DefaultSyncDevicesDeviceIdRevokePost = <
+export const getDownloadProgressV1DefaultServerSettingsDownloadProgressGet = <
   ThrowOnError extends boolean = false,
 >(
-  options: Options<RevokeDeviceV1DefaultSyncDevicesDeviceIdRevokePostData, ThrowOnError>
+  options: Options<GetDownloadProgressV1DefaultServerSettingsDownloadProgressGetData, ThrowOnError>
 ) =>
-  (options.client ?? client).post<
-    RevokeDeviceV1DefaultSyncDevicesDeviceIdRevokePostResponses,
-    RevokeDeviceV1DefaultSyncDevicesDeviceIdRevokePostErrors,
+  (options.client ?? client).get<
+    GetDownloadProgressV1DefaultServerSettingsDownloadProgressGetResponses,
+    GetDownloadProgressV1DefaultServerSettingsDownloadProgressGetErrors,
     ThrowOnError
-  >({ url: "/v1/default/sync/devices/{device_id}/revoke", ...options });
+  >({ url: "/v1/default/server-settings/download-progress", ...options });
+
+/**
+ * Delete Local Model
+ */
+export const deleteLocalModelV1DefaultServerSettingsModelsModelNameDelete = <
+  ThrowOnError extends boolean = false,
+>(
+  options: Options<DeleteLocalModelV1DefaultServerSettingsModelsModelNameDeleteData, ThrowOnError>
+) =>
+  (options.client ?? client).delete<
+    DeleteLocalModelV1DefaultServerSettingsModelsModelNameDeleteResponses,
+    DeleteLocalModelV1DefaultServerSettingsModelsModelNameDeleteErrors,
+    ThrowOnError
+  >({ url: "/v1/default/server-settings/models/{model_name}", ...options });
+
+/**
+ * Test Llm Connection
+ */
+export const testLlmConnectionV1DefaultServerSettingsTestLlmPost = <
+  ThrowOnError extends boolean = false,
+>(
+  options?: Options<TestLlmConnectionV1DefaultServerSettingsTestLlmPostData, ThrowOnError>
+) =>
+  (options?.client ?? client).post<
+    TestLlmConnectionV1DefaultServerSettingsTestLlmPostResponses,
+    unknown,
+    ThrowOnError
+  >({ url: "/v1/default/server-settings/test-llm", ...options });
+
+/**
+ * Restart Api Server
+ */
+export const restartApiServerV1DefaultServerSettingsRestartPost = <
+  ThrowOnError extends boolean = false,
+>(
+  options?: Options<RestartApiServerV1DefaultServerSettingsRestartPostData, ThrowOnError>
+) =>
+  (options?.client ?? client).post<
+    RestartApiServerV1DefaultServerSettingsRestartPostResponses,
+    unknown,
+    ThrowOnError
+  >({ url: "/v1/default/server-settings/restart", ...options });
 
 /**
  * Health check endpoint
@@ -1267,6 +1435,20 @@ export const previewPrompt = <ThrowOnError extends boolean = false>(
   });
 
 /**
+ * Delete invalidated memory unit
+ *
+ * Permanently delete an invalidated memory unit from the curation archive. Only invalidated memories can be deleted; live memories must be invalidated first.
+ */
+export const deleteInvalidatedMemory = <ThrowOnError extends boolean = false>(
+  options: Options<DeleteInvalidatedMemoryData, ThrowOnError>
+) =>
+  (options.client ?? client).delete<
+    DeleteInvalidatedMemoryResponses,
+    DeleteInvalidatedMemoryErrors,
+    ThrowOnError
+  >({ url: "/v1/default/banks/{bank_id}/memories/{memory_id}", ...options });
+
+/**
  * Get memory unit
  *
  * Get a single memory unit by ID with all its metadata including entities and tags. Note: the 'history' field is deprecated and always returns an empty list - use GET /memories/{memory_id}/history instead.
@@ -1295,6 +1477,20 @@ export const updateMemory = <ThrowOnError extends boolean = false>(
       ...options.headers,
     },
   });
+
+/**
+ * Clear invalidated memory units
+ *
+ * Permanently delete invalidated memory units for a bank, optionally only entries invalidated before a cutoff timestamp or matching a fact type.
+ */
+export const clearInvalidatedMemories = <ThrowOnError extends boolean = false>(
+  options: Options<ClearInvalidatedMemoriesData, ThrowOnError>
+) =>
+  (options.client ?? client).delete<
+    ClearInvalidatedMemoriesResponses,
+    ClearInvalidatedMemoriesErrors,
+    ThrowOnError
+  >({ url: "/v1/default/banks/{bank_id}/memories/invalidated", ...options });
 
 /**
  * Get observation history
@@ -2125,6 +2321,19 @@ export const getChunk = <ThrowOnError extends boolean = false>(
   });
 
 /**
+ * Clear terminal operations
+ *
+ * Delete completed, failed, or cancelled async operation records for a bank, optionally before a cutoff timestamp.
+ */
+export const clearOperations = <ThrowOnError extends boolean = false>(
+  options: Options<ClearOperationsData, ThrowOnError>
+) =>
+  (options.client ?? client).delete<ClearOperationsResponses, ClearOperationsErrors, ThrowOnError>({
+    url: "/v1/default/banks/{bank_id}/operations",
+    ...options,
+  });
+
+/**
  * List async operations
  *
  * Get a list of async operations for a specific agent, with optional filtering by status and operation type. Results are sorted by most recent first.
@@ -2873,16 +3082,17 @@ export const fileRetain = <ThrowOnError extends boolean = false>(
   });
 
 /**
- * Issue a Coding Agent Bearer after PAKE administrator authentication.
+ * Clear audit logs
+ *
+ * Delete audit log entries for a bank, optionally only entries before a cutoff timestamp.
  */
-export const issueAgentTokenV1AuthPakeAgentTokenPost = <ThrowOnError extends boolean = false>(
-  options?: Options<IssueAgentTokenV1AuthPakeAgentTokenPostData, ThrowOnError>
+export const clearAuditLogs = <ThrowOnError extends boolean = false>(
+  options: Options<ClearAuditLogsData, ThrowOnError>
 ) =>
-  (options?.client ?? client).post<
-    IssueAgentTokenV1AuthPakeAgentTokenPostResponses,
-    unknown,
-    ThrowOnError
-  >({ url: "/v1/auth/pake/agent-token", ...options });
+  (options.client ?? client).delete<ClearAuditLogsResponses, ClearAuditLogsErrors, ThrowOnError>({
+    url: "/v1/default/banks/{bank_id}/audit-logs",
+    ...options,
+  });
 
 /**
  * List audit logs

@@ -7,7 +7,7 @@ export type ClientOptions = {
 /**
  * AddBackgroundRequest
  *
- * Request model for adding/merging background information. Deprecated: use SetMissionRequest instead.
+ * Request model for adding/merging background information. The route always returns HTTP 410.
  */
 export type AddBackgroundRequest = {
   /**
@@ -22,6 +22,20 @@ export type AddBackgroundRequest = {
    * Deprecated - disposition is no longer auto-inferred from mission
    */
   update_disposition?: boolean;
+};
+
+/**
+ * AgentTokenResponse
+ */
+export type AgentTokenResponse = {
+  /**
+   * Token
+   */
+  token: string;
+  /**
+   * Expires At
+   */
+  expires_at: number;
 };
 
 /**
@@ -223,7 +237,7 @@ export type AuditLogSummary = {
 /**
  * BackgroundResponse
  *
- * Response model for background update. Deprecated: use MissionResponse instead.
+ * Response model for background update. Used by the retired background routes.
  */
 export type BackgroundResponse = {
   /**
@@ -557,6 +571,20 @@ export type BankStatsResponse = {
    * Number of mental models whose last refresh failed, so the automatic triggers (`refresh_after_consolidation`, `refresh_cron`, `full_refresh_cron`) skip them until an explicit refresh succeeds. Their content stops updating, so alert on this being above 0. Each model's `last_refresh_failed_at` says which ones, and its history says why.
    */
   paused_mental_models?: number;
+  /**
+   * Storage Bytes
+   *
+   * Approximate stored byte size of this memory bank's data across core tables.
+   */
+  storage_bytes?: number;
+  /**
+   * Storage By Category
+   *
+   * Approximate stored byte size grouped by table category (memories, documents, chunks, links, entities, mental_models, operations, audit_logs).
+   */
+  storage_by_category?: {
+    [key: string]: number;
+  };
 };
 
 /**
@@ -661,7 +689,7 @@ export type BankTemplateConfig = {
   /**
    * Mental Model Delta Use Decision Model
    *
-   * When the server has a decision model, a delta page refresh asks it which new memories could change the page instead of running reflect
+   * Deprecated compatibility setting; delta refreshes now consume changed memories directly.
    */
   mental_model_delta_use_decision_model?: boolean | null;
   /**
@@ -1456,26 +1484,6 @@ export type ClearMemoryObservationsResponse = {
    * Deleted Count
    */
   deleted_count: number;
-};
-
-/**
- * ConfirmConflictRequest
- *
- * Request body to confirm review of an object conflict.
- */
-export type ConfirmConflictRequest = {
-  /**
-   * Note
-   *
-   * Optional audit review note
-   */
-  note?: string | null;
-  /**
-   * By
-   *
-   * Reviewer name override
-   */
-  by?: string | null;
 };
 
 /**
@@ -2504,6 +2512,106 @@ export type DocumentResponse = {
    * Attachments referenced by this document, when it was retained with inline content. Each carries a bank-scoped `url` serving the original bytes. Omitted when there are none.
    */
   attachments?: Array<ChunkAttachment> | null;
+};
+
+/**
+ * DownloadModelRequest
+ *
+ * Payload for triggering a GGUF preset download.
+ */
+export type DownloadModelRequest = {
+  /**
+   * Model
+   */
+  model: string;
+};
+
+/**
+ * DreamApplyRequest
+ *
+ * Request body for applying selected Dream proposals.
+ */
+export type DreamApplyRequest = {
+  /**
+   * Proposal Ids
+   */
+  proposal_ids: Array<string>;
+  /**
+   * Purge Promoted Sources
+   *
+   * When true, physically purges absorbed procedural memories after Skill creation/refinement
+   */
+  purge_promoted_sources?: boolean;
+};
+
+/**
+ * DreamRejectRequest
+ *
+ * Request body for rejecting selected Dream proposals.
+ */
+export type DreamRejectRequest = {
+  /**
+   * Proposal Ids
+   */
+  proposal_ids: Array<string>;
+  /**
+   * Cooldown Days
+   */
+  cooldown_days?: number;
+};
+
+/**
+ * DreamRunRequest
+ *
+ * Request body for triggering a Dream run on a bank.
+ */
+export type DreamRunRequest = {
+  /**
+   * Modes
+   *
+   * Dream phases to run
+   */
+  modes?: Array<"compact" | "prune" | "promote_rules" | "promote_skills">;
+  /**
+   * Dry Run
+   *
+   * When true, evaluates without persisting proposals
+   */
+  dry_run?: boolean;
+  /**
+   * Auto Apply High Confidence
+   *
+   * When true, automatically applies high-confidence exact duplicates
+   */
+  auto_apply_high_confidence?: boolean;
+  /**
+   * Max Llm Calls
+   *
+   * LLM call budget cap for this run
+   */
+  max_llm_calls?: number;
+  /**
+   * Project Id
+   *
+   * Limit the run to this project's memory scope
+   */
+  project_id?: string | null;
+};
+
+/**
+ * DreamTriggerResponse
+ *
+ * Response from triggering an async Dream operation.
+ */
+export type DreamTriggerResponse = {
+  /**
+   * Operation Id
+   */
+  operation_id: string;
+  /**
+   * Deduplicated
+   */
+  deduplicated?: boolean;
 };
 
 /**
@@ -4716,6 +4824,128 @@ export type LlmOperationHealth = {
 };
 
 /**
+ * ManagedSkillBundle
+ */
+export type ManagedSkillBundle = {
+  /**
+   * Bank Id
+   */
+  bank_id: string;
+  /**
+   * Slug
+   */
+  slug: string;
+  /**
+   * Title
+   */
+  title: string;
+  /**
+   * Trigger Description
+   */
+  trigger_description: string;
+  /**
+   * Content Markdown
+   */
+  content_markdown: string;
+  /**
+   * Target Scope
+   */
+  target_scope: string;
+  /**
+   * Project Id
+   */
+  project_id: string | null;
+  /**
+   * Version
+   */
+  version: number;
+  /**
+   * Updated At
+   */
+  updated_at: string;
+  /**
+   * Relative Path
+   */
+  relative_path: string;
+};
+
+/**
+ * ManagedSkillPage
+ */
+export type ManagedSkillPage = {
+  /**
+   * Bank Id
+   */
+  bank_id: string;
+  /**
+   * Skills
+   */
+  skills: Array<ManagedSkillSummary>;
+  /**
+   * Total
+   */
+  total: number;
+  /**
+   * Limit
+   */
+  limit: number;
+  /**
+   * Offset
+   */
+  offset: number;
+};
+
+/**
+ * ManagedSkillSummary
+ */
+export type ManagedSkillSummary = {
+  /**
+   * Id
+   */
+  id: string;
+  /**
+   * Bank Id
+   */
+  bank_id: string;
+  /**
+   * Slug
+   */
+  slug: string;
+  /**
+   * Title
+   */
+  title: string;
+  /**
+   * Trigger Description
+   */
+  trigger_description: string;
+  /**
+   * Target Scope
+   */
+  target_scope: string;
+  /**
+   * Project Id
+   */
+  project_id: string | null;
+  /**
+   * Version
+   */
+  version: number;
+  /**
+   * Source Memory Ids
+   */
+  source_memory_ids: Array<string>;
+  /**
+   * Created At
+   */
+  created_at: string;
+  /**
+   * Updated At
+   */
+  updated_at: string;
+};
+
+/**
  * MapField
  *
  * A field within a map-type entity label group. Supports recursion via type='map'.
@@ -4821,7 +5051,7 @@ export type MemoryGraphEdgeData = {
   /**
    * Id
    *
-   * Edge ID (``<source>-<target>-<linkType>``)
+   * Edge ID (``<source>-<target>-<linkType>``, plus ``-<entityName>`` for entity edges)
    */
   id: string;
   /**
@@ -5280,6 +5510,217 @@ export type MemoryUnitListItem = {
    */
   source_memory_ids?: Array<string>;
 };
+
+/**
+ * MemoryUnitResponse
+ *
+ * One memory unit, as GET and PATCH /memories/{memory_id} return it.
+ *
+ * The routes answer with the store's dict as-is: they are served with
+ * ``response_model_exclude_unset``, so a key the store did not emit (``history``,
+ * ``source_memory_ids``, ``source_memories``, ``attachments``) stays absent rather than
+ * turning into a null, and ``extra="allow"`` keeps any key not declared here.
+ */
+export type MemoryUnitResponse = {
+  /**
+   * Id
+   *
+   * Memory unit ID
+   */
+  id: string;
+  /**
+   * Text
+   *
+   * The fact text
+   */
+  text?: string;
+  /**
+   * Context
+   *
+   * Context the memory was captured in
+   */
+  context?: string;
+  /**
+   * Date
+   *
+   * Event date (ISO 8601), empty when unknown
+   */
+  date?: string;
+  /**
+   * Type
+   *
+   * Fact type: world, experience or observation
+   */
+  type?: string | null;
+  /**
+   * Mentioned At
+   *
+   * When the memory was mentioned (ISO 8601)
+   */
+  mentioned_at?: string | null;
+  /**
+   * Occurred Start
+   *
+   * Start of the event interval (ISO 8601)
+   */
+  occurred_start?: string | null;
+  /**
+   * Occurred End
+   *
+   * End of the event interval (ISO 8601)
+   */
+  occurred_end?: string | null;
+  /**
+   * Entities
+   *
+   * Canonical names of the entities the memory mentions
+   */
+  entities?: Array<string>;
+  /**
+   * Document Id
+   *
+   * Source document ID
+   */
+  document_id?: string | null;
+  /**
+   * Chunk Id
+   *
+   * Source chunk ID
+   */
+  chunk_id?: string | null;
+  /**
+   * Tags
+   *
+   * Tags on this memory unit
+   */
+  tags?: Array<string>;
+  /**
+   * Metadata
+   *
+   * Arbitrary metadata stored with the memory
+   */
+  metadata?: {
+    [key: string]: unknown;
+  };
+  /**
+   * Observation Scopes
+   *
+   * Observation scopes the memory was retained with
+   */
+  observation_scopes?: string | Array<Array<string>> | null;
+  /**
+   * Curation state: 'valid' or 'invalidated'
+   */
+  state?: MemoryUnitState;
+  /**
+   * Invalidation Reason
+   *
+   * Why the fact was invalidated, if it was
+   */
+  invalidation_reason?: string | null;
+  /**
+   * Invalidated At
+   *
+   * When the fact was invalidated (ISO 8601)
+   */
+  invalidated_at?: string | null;
+  /**
+   * Edited At
+   *
+   * When the fact was last edited by hand (ISO 8601)
+   */
+  edited_at?: string | null;
+  /**
+   * Consolidated At
+   *
+   * When consolidation last succeeded (ISO 8601)
+   */
+  consolidated_at?: string | null;
+  /**
+   * Consolidation Failed At
+   *
+   * When consolidation last failed permanently (ISO 8601)
+   */
+  consolidation_failed_at?: string | null;
+  /**
+   * History
+   *
+   * Deprecated, always empty, observations only. Use GET /memories/{memory_id}/history.
+   *
+   * @deprecated
+   */
+  history?: Array<unknown> | null;
+  /**
+   * Source Memory Ids
+   *
+   * An observation's source facts. Absent for a source fact.
+   */
+  source_memory_ids?: Array<string> | null;
+  /**
+   * Source Memories
+   *
+   * An observation's source facts, resolved. Absent for a source fact.
+   */
+  source_memories?: Array<MemoryUnitSourceMemory> | null;
+  /**
+   * Attachments
+   *
+   * Attachments the memory came from. Omitted when there are none.
+   */
+  attachments?: Array<ChunkAttachment> | null;
+};
+
+/**
+ * MemoryUnitSourceMemory
+ *
+ * A source fact an observation was consolidated from, as the detail view shows it.
+ */
+export type MemoryUnitSourceMemory = {
+  /**
+   * Id
+   *
+   * Source memory unit ID
+   */
+  id: string;
+  /**
+   * Text
+   *
+   * The source fact text
+   */
+  text?: string;
+  /**
+   * Type
+   *
+   * Fact type of the source fact
+   */
+  type?: string | null;
+  /**
+   * Context
+   *
+   * Context the source fact was captured in
+   */
+  context?: string | null;
+  /**
+   * Occurred Start
+   *
+   * Start of the event interval (ISO 8601)
+   */
+  occurred_start?: string | null;
+  /**
+   * Mentioned At
+   *
+   * When the source fact was mentioned (ISO 8601)
+   */
+  mentioned_at?: string | null;
+};
+
+/**
+ * MemoryUnitState
+ *
+ * Curation state of a memory unit. A named enum, not a Literal, so generated clients
+ * don't name it after the field (see ``ObservationTreeFileKind``).
+ */
+export type MemoryUnitState = "valid" | "invalidated";
 
 /**
  * MentalModelDeltaOperations
@@ -5891,7 +6332,7 @@ export type MentalModelTriggerInput = {
   /**
    * Mode
    *
-   * Refresh mode. 'full' (default) regenerates the mental model content from scratch on each refresh. 'delta' performs surgical edits against the existing content: unchanged sections are preserved byte-for-byte, stale content is removed, new content is added. If the mental model has no existing content, or if the source_query has changed since the last refresh, delta mode falls back to a full regeneration automatically.
+   * Refresh mode. 'full' regenerates the mental model content from scratch on each refresh. 'delta' (default) performs surgical edits against the existing content: unchanged sections are preserved byte-for-byte, stale content is removed, new content is added. If the mental model has no existing content, or if the source_query has changed since the last refresh, delta mode falls back to a full regeneration automatically.
    */
   mode?: "full" | "delta";
   /**
@@ -5915,7 +6356,7 @@ export type MentalModelTriggerInput = {
   /**
    * Min Refresh Interval Seconds
    *
-   * Minimum seconds between two automatic refreshes of this mental model. A triggered refresh that arrives sooner is not dropped: it is queued and parked until the window expires, and every further trigger in the meantime folds into that one queued refresh, so a burst of retains costs one refresh instead of one per retain. Applies to every automatic trigger: refresh_after_consolidation, refresh_cron and full_refresh_cron. Explicit refreshes (API, MCP, control plane) ignore it and run immediately. 0 disables the floor for this model; null falls back to the bank/global mental_model_min_refresh_interval_seconds setting (itself 0 by default, i.e. no floor).
+   * Minimum seconds between two automatic refreshes of this mental model. A triggered refresh that arrives sooner is not dropped: it is queued and parked until the window expires, and every further trigger in the meantime folds into that one queued refresh, so a burst of retains costs one refresh instead of one per retain. Applies to every automatic trigger: refresh_after_consolidation, refresh_cron and full_refresh_cron. Explicit refreshes (API, MCP, control plane) ignore it and run immediately. 0 disables the floor for this model; null falls back to the bank/global mental_model_min_refresh_interval_seconds setting (itself 300 by default).
    */
   min_refresh_interval_seconds?: number | null;
   /**
@@ -6014,7 +6455,7 @@ export type MentalModelTriggerOutput = {
   /**
    * Mode
    *
-   * Refresh mode. 'full' (default) regenerates the mental model content from scratch on each refresh. 'delta' performs surgical edits against the existing content: unchanged sections are preserved byte-for-byte, stale content is removed, new content is added. If the mental model has no existing content, or if the source_query has changed since the last refresh, delta mode falls back to a full regeneration automatically.
+   * Refresh mode. 'full' regenerates the mental model content from scratch on each refresh. 'delta' (default) performs surgical edits against the existing content: unchanged sections are preserved byte-for-byte, stale content is removed, new content is added. If the mental model has no existing content, or if the source_query has changed since the last refresh, delta mode falls back to a full regeneration automatically.
    */
   mode?: "full" | "delta";
   /**
@@ -6038,7 +6479,7 @@ export type MentalModelTriggerOutput = {
   /**
    * Min Refresh Interval Seconds
    *
-   * Minimum seconds between two automatic refreshes of this mental model. A triggered refresh that arrives sooner is not dropped: it is queued and parked until the window expires, and every further trigger in the meantime folds into that one queued refresh, so a burst of retains costs one refresh instead of one per retain. Applies to every automatic trigger: refresh_after_consolidation, refresh_cron and full_refresh_cron. Explicit refreshes (API, MCP, control plane) ignore it and run immediately. 0 disables the floor for this model; null falls back to the bank/global mental_model_min_refresh_interval_seconds setting (itself 0 by default, i.e. no floor).
+   * Minimum seconds between two automatic refreshes of this mental model. A triggered refresh that arrives sooner is not dropped: it is queued and parked until the window expires, and every further trigger in the meantime folds into that one queued refresh, so a burst of retains costs one refresh instead of one per retain. Applies to every automatic trigger: refresh_after_consolidation, refresh_cron and full_refresh_cron. Explicit refreshes (API, MCP, control plane) ignore it and run immediately. 0 disables the floor for this model; null falls back to the bank/global mental_model_min_refresh_interval_seconds setting (itself 300 by default).
    */
   min_refresh_interval_seconds?: number | null;
   /**
@@ -6567,6 +7008,36 @@ export type OperationResponse = {
    * Last-known progress snapshot for a running operation; null if none was recorded.
    */
   progress?: OperationProgress | null;
+  /**
+   * Live worker stage and heartbeat metadata for an in-flight operation.
+   */
+  runtime?: OperationRuntimeState | null;
+};
+
+/**
+ * OperationRuntimeState
+ *
+ * Live worker execution stage for an in-flight async operation.
+ */
+export type OperationRuntimeState = {
+  /**
+   * Stage
+   *
+   * Current or last reported worker stage (e.g. 'embedding.local').
+   */
+  stage: string;
+  /**
+   * Stage Started At
+   *
+   * ISO timestamp when the operation entered `stage`.
+   */
+  stage_started_at?: string | null;
+  /**
+   * Worker Id
+   *
+   * Identifier of the worker executing this operation.
+   */
+  worker_id?: string | null;
 };
 
 /**
@@ -6643,6 +7114,10 @@ export type OperationStatusResponse = {
    * Last-known progress snapshot for a running operation; null if none was recorded.
    */
   progress?: OperationProgress | null;
+  /**
+   * Live worker stage and heartbeat metadata for an in-flight operation.
+   */
+  runtime?: OperationRuntimeState | null;
   /**
    * Result Metadata
    *
@@ -7589,6 +8064,12 @@ export type ReflectRequest = {
    */
   max_tokens?: number;
   /**
+   * Reasoning Effort
+   *
+   * Optional reasoning effort override for this reflect request (e.g. 'none', 'low', 'medium', 'high').
+   */
+  reasoning_effort?: string | null;
+  /**
    * Options for including additional data (disabled by default)
    */
   include?: ReflectIncludeOptions;
@@ -7821,94 +8302,6 @@ export type RefreshMentalModelRequest = {
 };
 
 /**
- * RegisterDeviceRequest
- *
- * Request body to register a named device credential on the relay.
- */
-export type RegisterDeviceRequest = {
-  /**
-   * Name
-   *
-   * Human-readable device label
-   */
-  name: string;
-  /**
-   * Device Id
-   *
-   * Optional explicit device identifier
-   */
-  device_id?: string | null;
-};
-
-/**
- * RelayDeviceInfo
- *
- * Relay device entry returned by the relay device registry.
- */
-export type RelayDeviceInfo = {
-  /**
-   * Device Id
-   */
-  device_id: string;
-  /**
-   * Name
-   */
-  name: string;
-  /**
-   * Created At
-   */
-  created_at: string;
-  /**
-   * Rotated At
-   */
-  rotated_at?: string | null;
-  /**
-   * Revoked At
-   */
-  revoked_at?: string | null;
-  /**
-   * Last Seen At
-   */
-  last_seen_at?: string | null;
-  /**
-   * Active
-   */
-  active?: boolean;
-};
-
-/**
- * RelayDeviceProvisioned
- *
- * Newly issued or rotated device credential (token is returned once).
- */
-export type RelayDeviceProvisioned = {
-  /**
-   * Device Id
-   */
-  device_id: string;
-  /**
-   * Name
-   */
-  name: string;
-  /**
-   * Token
-   */
-  token: string;
-  /**
-   * Created At
-   */
-  created_at?: string | null;
-  /**
-   * Rotated At
-   */
-  rotated_at?: string | null;
-  /**
-   * Active
-   */
-  active?: boolean;
-};
-
-/**
  * ReprocessDocumentResponse
  *
  * Response model for reprocess document endpoint.
@@ -7947,38 +8340,6 @@ export type RerankOptions = {
    * Drop a result that repeats a better-ranked one, so the same fact comes back once. Costs one more decision-model request after the ranking one. When omitted, uses the bank/global recall_decision_model_dedup config (false unless configured).
    */
   dedup?: boolean | null;
-};
-
-/**
- * RestoreConflictRequest
- *
- * Request body to restore one side of a conflict with optimistic version checking.
- */
-export type RestoreConflictRequest = {
-  /**
-   * Side
-   *
-   * Conflict side to apply: 'local' or 'remote'
-   */
-  side: "local" | "remote";
-  /**
-   * Expected Version
-   *
-   * Current local sync version; prevents overwriting newer edits
-   */
-  expected_version: number;
-  /**
-   * Note
-   *
-   * Optional audit note
-   */
-  note?: string | null;
-  /**
-   * By
-   *
-   * Reviewer name override
-   */
-  by?: string | null;
 };
 
 /**
@@ -8107,6 +8468,20 @@ export type RunSettingModel = {
    * Whether this bank may override the field via the bank config API.
    */
   editable?: boolean;
+};
+
+/**
+ * ServerSettingsUpdateRequest
+ *
+ * Payload for updating server .env configuration.
+ */
+export type ServerSettingsUpdateRequest = {
+  /**
+   * Values
+   */
+  values?: {
+    [key: string]: string | null;
+  };
 };
 
 /**
@@ -8317,348 +8692,6 @@ export type SummaryMemory = {
    * Facts backing it (observations only).
    */
   proof_count?: number | null;
-};
-
-/**
- * SyncConflictConfirmation
- *
- * Audit confirmation metadata for a resolved object conflict.
- */
-export type SyncConflictConfirmation = {
-  /**
-   * At
-   */
-  at: string;
-  /**
-   * By
-   */
-  by: string;
-  /**
-   * Note
-   */
-  note?: string | null;
-};
-
-/**
- * SyncConflictDetailResponse
- *
- * Full conflict record enriched with current local object version for safe restore.
- */
-export type SyncConflictDetailResponse = {
-  conflict: SyncObjectConflictRecord;
-  /**
-   * Current Object Version
-   */
-  current_object_version?: number;
-  /**
-   * Current Object Deleted
-   */
-  current_object_deleted?: boolean;
-};
-
-/**
- * SyncConflictPage
- *
- * Paginated list of object sync conflict records.
- */
-export type SyncConflictPage = {
-  /**
-   * Items
-   */
-  items: Array<SyncObjectConflictRecord>;
-  /**
-   * Total
-   */
-  total: number;
-  /**
-   * Limit
-   */
-  limit: number;
-  /**
-   * Offset
-   */
-  offset: number;
-};
-
-/**
- * SyncDevicesResponse
- *
- * List of devices registered with the configured sync relay.
- */
-export type SyncDevicesResponse = {
-  /**
-   * Devices
-   */
-  devices: Array<RelayDeviceInfo>;
-  /**
-   * Total
-   */
-  total: number;
-  /**
-   * Current Device Id
-   */
-  current_device_id?: string | null;
-};
-
-/**
- * SyncExchangeResult
- *
- * Outcome summary returned by one v3 sync cycle or status check.
- */
-export type SyncExchangeResult = {
-  /**
-   * Status
-   */
-  status: "idle" | "synced" | "deferred" | "needs_prefer" | "auth_error" | "error";
-  /**
-   * Message
-   */
-  message: string;
-  /**
-   * Device Id
-   */
-  device_id?: string;
-  /**
-   * Relay Version
-   */
-  relay_version?: number;
-  /**
-   * Last Seq
-   */
-  last_seq?: number;
-  /**
-   * Out Seq
-   */
-  out_seq?: number;
-  /**
-   * In Seq
-   */
-  in_seq?: number;
-  /**
-   * Pushed Count
-   */
-  pushed_count?: number;
-  /**
-   * Pulled Count
-   */
-  pulled_count?: number;
-  /**
-   * Conflicts Created
-   */
-  conflicts_created?: number;
-  /**
-   * Upload Bytes
-   */
-  upload_bytes?: number;
-  /**
-   * Download Bytes
-   */
-  download_bytes?: number;
-  /**
-   * Blobs Uploaded
-   */
-  blobs_uploaded?: number;
-  /**
-   * Blobs Downloaded
-   */
-  blobs_downloaded?: number;
-  /**
-   * Local Objects Scanned
-   */
-  local_objects_scanned?: number;
-  /**
-   * Db Writes
-   */
-  db_writes?: number;
-  /**
-   * Auth Status
-   */
-  auth_status?: string;
-};
-
-/**
- * SyncObjectConflictRecord
- *
- * Per-object sync conflict audit record persisted before applying auto-resolution.
- */
-export type SyncObjectConflictRecord = {
-  /**
-   * Id
-   */
-  id: string;
-  /**
-   * Kind
-   */
-  kind?: "object";
-  /**
-   * Detected At
-   */
-  detected_at: string;
-  /**
-   * Object Type
-   */
-  object_type: string;
-  /**
-   * Bank Id
-   */
-  bank_id?: string;
-  /**
-   * Object Id
-   */
-  object_id: string;
-  /**
-   * Resolution
-   */
-  resolution: "local" | "remote";
-  /**
-   * Automatic
-   */
-  automatic: boolean;
-  /**
-   * Base Version
-   */
-  base_version?: number | null;
-  /**
-   * Local Version
-   */
-  local_version: number;
-  /**
-   * Remote Version
-   */
-  remote_version: number;
-  /**
-   * Local Device Id
-   */
-  local_device_id?: string;
-  /**
-   * Remote Device Id
-   */
-  remote_device_id?: string;
-  /**
-   * Local Content Hash
-   */
-  local_content_hash?: string;
-  /**
-   * Remote Content Hash
-   */
-  remote_content_hash?: string;
-  /**
-   * Local Payload
-   */
-  local_payload?: {
-    [key: string]: unknown;
-  } | null;
-  /**
-   * Remote Payload
-   */
-  remote_payload?: {
-    [key: string]: unknown;
-  } | null;
-  /**
-   * Applied Version
-   */
-  applied_version?: number | null;
-  /**
-   * Applied At
-   */
-  applied_at?: string | null;
-  confirmation?: SyncConflictConfirmation | null;
-  /**
-   * Restored At
-   */
-  restored_at?: string | null;
-  /**
-   * Restored By
-   */
-  restored_by?: string | null;
-  /**
-   * Restored Side
-   */
-  restored_side?: "local" | "remote" | null;
-  /**
-   * Restored Version
-   */
-  restored_version?: number | null;
-};
-
-/**
- * SyncStatusSnapshot
- *
- * Current synchronization state exposed to CLI and Control Plane.
- */
-export type SyncStatusSnapshot = {
-  /**
-   * Configured
-   */
-  configured: boolean;
-  /**
-   * Auto Enabled
-   */
-  auto_enabled: boolean;
-  /**
-   * Running
-   */
-  running: boolean;
-  /**
-   * Syncing
-   */
-  syncing: boolean;
-  /**
-   * Interval Seconds
-   */
-  interval_seconds: number;
-  /**
-   * Relay Url
-   */
-  relay_url?: string | null;
-  /**
-   * Device Id
-   */
-  device_id?: string | null;
-  /**
-   * Auth Status
-   */
-  auth_status?: string;
-  /**
-   * Out Seq
-   */
-  out_seq?: number;
-  /**
-   * In Seq
-   */
-  in_seq?: number;
-  /**
-   * Local High Water
-   */
-  local_high_water?: number;
-  /**
-   * Relay Version
-   */
-  relay_version?: number;
-  /**
-   * Joined
-   */
-  joined?: boolean;
-  /**
-   * Last Error
-   */
-  last_error?: string | null;
-  /**
-   * Last Checked At
-   */
-  last_checked_at?: string | null;
-  /**
-   * Last Synced At
-   */
-  last_synced_at?: string | null;
-  /**
-   * Last Status
-   */
-  last_status?: string | null;
-  /**
-   * Last Message
-   */
-  last_message?: string | null;
 };
 
 /**
@@ -8879,26 +8912,6 @@ export type ToolCallsIncludeOptions = {
 };
 
 /**
- * TriggerSyncRequest
- *
- * Request body for triggering a manual or window-focus sync check.
- */
-export type TriggerSyncRequest = {
-  /**
-   * Prefer
-   *
-   * Explicit winner when joining unjoined libraries
-   */
-  prefer?: "local" | "remote" | null;
-  /**
-   * Automatic
-   *
-   * True for event-triggered background checks such as window focus
-   */
-  automatic?: boolean;
-};
-
-/**
  * UpdateDirectiveRequest
  *
  * Request model for updating a directive.
@@ -9048,6 +9061,18 @@ export type UpdateMemoryRequest = {
    * Replace the fact's entities. How each name is matched to an entity is governed by 'resolve_entities'. '[]' detaches all entities. Omit to leave unchanged.
    */
   entities?: Array<string> | null;
+  /**
+   * Tags
+   *
+   * Replace the fact's visibility/scope tags. '[]' clears all tags; omit to leave unchanged.
+   */
+  tags?: Array<string> | null;
+  /**
+   * Document Id
+   *
+   * Reassign the fact to another existing document in the bank. '' detaches it into a standalone memory; omit to leave unchanged.
+   */
+  document_id?: string | null;
   /**
    * Resolve Entities
    *
@@ -9750,6 +9775,30 @@ export type WorkingRulesUsage = {
   archived_count: number;
 };
 
+/**
+ * _ChallengeRequest
+ */
+export type ChallengeRequest = {
+  /**
+   * Client Public
+   */
+  client_public: string;
+};
+
+/**
+ * _VerifyRequest
+ */
+export type VerifyRequest = {
+  /**
+   * Challenge Id
+   */
+  challenge_id: string;
+  /**
+   * Client Proof
+   */
+  client_proof: string;
+};
+
 export type ListKnowledgeBanksData = {
   body?: never;
   headers?: {
@@ -10214,6 +10263,88 @@ export type ListKnowledgeDocumentsResponses = {
 export type ListKnowledgeDocumentsResponse =
   ListKnowledgeDocumentsResponses[keyof ListKnowledgeDocumentsResponses];
 
+export type GetKnowledgeDocumentFileData = {
+  body?: never;
+  headers?: {
+    /**
+     * Authorization
+     */
+    authorization?: string | null;
+  };
+  path: {
+    /**
+     * Bank Id
+     */
+    bank_id: string;
+    /**
+     * Document Id
+     */
+    document_id: string;
+  };
+  query?: never;
+  url: "/v1/default/knowledge-banks/{bank_id}/documents/{document_id}/file";
+};
+
+export type GetKnowledgeDocumentFileErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError;
+};
+
+export type GetKnowledgeDocumentFileError =
+  GetKnowledgeDocumentFileErrors[keyof GetKnowledgeDocumentFileErrors];
+
+export type GetKnowledgeDocumentFileResponses = {
+  /**
+   * Successful Response
+   */
+  200: unknown;
+};
+
+export type GetKnowledgePassageMediaData = {
+  body?: never;
+  headers?: {
+    /**
+     * Authorization
+     */
+    authorization?: string | null;
+  };
+  path: {
+    /**
+     * Bank Id
+     */
+    bank_id: string;
+    /**
+     * Document Id
+     */
+    document_id: string;
+    /**
+     * Index
+     */
+    index: number;
+  };
+  query?: never;
+  url: "/v1/default/knowledge-banks/{bank_id}/documents/{document_id}/passages/{index}/media";
+};
+
+export type GetKnowledgePassageMediaErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError;
+};
+
+export type GetKnowledgePassageMediaError =
+  GetKnowledgePassageMediaErrors[keyof GetKnowledgePassageMediaErrors];
+
+export type GetKnowledgePassageMediaResponses = {
+  /**
+   * Successful Response
+   */
+  200: unknown;
+};
+
 export type DeleteKnowledgeDocumentData = {
   body?: never;
   headers?: {
@@ -10594,88 +10725,6 @@ export type ListKnowledgeBankTagsResponses = {
 
 export type ListKnowledgeBankTagsResponse =
   ListKnowledgeBankTagsResponses[keyof ListKnowledgeBankTagsResponses];
-
-export type GetKnowledgeDocumentFileData = {
-  body?: never;
-  headers?: {
-    /**
-     * Authorization
-     */
-    authorization?: string | null;
-  };
-  path: {
-    /**
-     * Bank Id
-     */
-    bank_id: string;
-    /**
-     * Document Id
-     */
-    document_id: string;
-  };
-  query?: never;
-  url: "/v1/default/knowledge-banks/{bank_id}/documents/{document_id}/file";
-};
-
-export type GetKnowledgeDocumentFileErrors = {
-  /**
-   * Validation Error
-   */
-  422: HttpValidationError;
-};
-
-export type GetKnowledgeDocumentFileError =
-  GetKnowledgeDocumentFileErrors[keyof GetKnowledgeDocumentFileErrors];
-
-export type GetKnowledgeDocumentFileResponses = {
-  /**
-   * Successful Response
-   */
-  200: unknown;
-};
-
-export type GetKnowledgePassageMediaData = {
-  body?: never;
-  headers?: {
-    /**
-     * Authorization
-     */
-    authorization?: string | null;
-  };
-  path: {
-    /**
-     * Bank Id
-     */
-    bank_id: string;
-    /**
-     * Document Id
-     */
-    document_id: string;
-    /**
-     * Index
-     */
-    index: number;
-  };
-  query?: never;
-  url: "/v1/default/knowledge-banks/{bank_id}/documents/{document_id}/passages/{index}/media";
-};
-
-export type GetKnowledgePassageMediaErrors = {
-  /**
-   * Validation Error
-   */
-  422: HttpValidationError;
-};
-
-export type GetKnowledgePassageMediaError =
-  GetKnowledgePassageMediaErrors[keyof GetKnowledgePassageMediaErrors];
-
-export type GetKnowledgePassageMediaResponses = {
-  /**
-   * Successful Response
-   */
-  200: unknown;
-};
 
 export type SearchKnowledgeBankData = {
   body: KnowledgeSearchRequest;
@@ -11153,7 +11202,43 @@ export type PromoteWorkingRuleResponses = {
 export type PromoteWorkingRuleResponse =
   PromoteWorkingRuleResponses[keyof PromoteWorkingRuleResponses];
 
-export type GetSyncStatusV1DefaultSyncStatusGetData = {
+export type TriggerDreamData = {
+  body: DreamRunRequest;
+  headers?: {
+    /**
+     * Authorization
+     */
+    authorization?: string | null;
+  };
+  path: {
+    /**
+     * Bank Id
+     */
+    bank_id: string;
+  };
+  query?: never;
+  url: "/v1/default/banks/{bank_id}/dream";
+};
+
+export type TriggerDreamErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError;
+};
+
+export type TriggerDreamError = TriggerDreamErrors[keyof TriggerDreamErrors];
+
+export type TriggerDreamResponses = {
+  /**
+   * Successful Response
+   */
+  200: DreamTriggerResponse;
+};
+
+export type TriggerDreamResponse = TriggerDreamResponses[keyof TriggerDreamResponses];
+
+export type ListDreamRunsData = {
   body?: never;
   headers?: {
     /**
@@ -11161,74 +11246,66 @@ export type GetSyncStatusV1DefaultSyncStatusGetData = {
      */
     authorization?: string | null;
   };
-  path?: never;
-  query?: never;
-  url: "/v1/default/sync/status";
-};
-
-export type GetSyncStatusV1DefaultSyncStatusGetErrors = {
-  /**
-   * Validation Error
-   */
-  422: HttpValidationError;
-};
-
-export type GetSyncStatusV1DefaultSyncStatusGetError =
-  GetSyncStatusV1DefaultSyncStatusGetErrors[keyof GetSyncStatusV1DefaultSyncStatusGetErrors];
-
-export type GetSyncStatusV1DefaultSyncStatusGetResponses = {
-  /**
-   * Successful Response
-   */
-  200: SyncStatusSnapshot;
-};
-
-export type GetSyncStatusV1DefaultSyncStatusGetResponse =
-  GetSyncStatusV1DefaultSyncStatusGetResponses[keyof GetSyncStatusV1DefaultSyncStatusGetResponses];
-
-export type TriggerSyncV1DefaultSyncTriggerPostData = {
-  body: TriggerSyncRequest;
-  headers?: {
+  path: {
     /**
-     * Authorization
+     * Bank Id
      */
-    authorization?: string | null;
+    bank_id: string;
   };
-  path?: never;
-  query?: never;
-  url: "/v1/default/sync/trigger";
-};
-
-export type TriggerSyncV1DefaultSyncTriggerPostErrors = {
-  /**
-   * Validation Error
-   */
-  422: HttpValidationError;
-};
-
-export type TriggerSyncV1DefaultSyncTriggerPostError =
-  TriggerSyncV1DefaultSyncTriggerPostErrors[keyof TriggerSyncV1DefaultSyncTriggerPostErrors];
-
-export type TriggerSyncV1DefaultSyncTriggerPostResponses = {
-  /**
-   * Successful Response
-   */
-  200: SyncExchangeResult;
-};
-
-export type TriggerSyncV1DefaultSyncTriggerPostResponse =
-  TriggerSyncV1DefaultSyncTriggerPostResponses[keyof TriggerSyncV1DefaultSyncTriggerPostResponses];
-
-export type ListConflictsV1DefaultSyncConflictsGetData = {
-  body?: never;
-  headers?: {
-    /**
-     * Authorization
-     */
-    authorization?: string | null;
-  };
-  path?: never;
   query?: {
+    /**
+     * Limit
+     */
+    limit?: number;
+  };
+  url: "/v1/default/banks/{bank_id}/dream/runs";
+};
+
+export type ListDreamRunsErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError;
+};
+
+export type ListDreamRunsError = ListDreamRunsErrors[keyof ListDreamRunsErrors];
+
+export type ListDreamRunsResponses = {
+  /**
+   * Response List Dream Runs
+   *
+   * Successful Response
+   */
+  200: {
+    [key: string]: unknown;
+  };
+};
+
+export type ListDreamRunsResponse = ListDreamRunsResponses[keyof ListDreamRunsResponses];
+
+export type ListDreamProposalsData = {
+  body?: never;
+  headers?: {
+    /**
+     * Authorization
+     */
+    authorization?: string | null;
+  };
+  path: {
+    /**
+     * Bank Id
+     */
+    bank_id: string;
+  };
+  query?: {
+    /**
+     * Status
+     */
+    status?: string;
+    /**
+     * Action Type
+     */
+    action_type?: string | null;
     /**
      * Limit
      */
@@ -11237,35 +11314,117 @@ export type ListConflictsV1DefaultSyncConflictsGetData = {
      * Offset
      */
     offset?: number;
-    /**
-     * Unconfirmed Only
-     */
-    unconfirmed_only?: boolean;
   };
-  url: "/v1/default/sync/conflicts";
+  url: "/v1/default/banks/{bank_id}/dream/proposals";
 };
 
-export type ListConflictsV1DefaultSyncConflictsGetErrors = {
+export type ListDreamProposalsErrors = {
   /**
    * Validation Error
    */
   422: HttpValidationError;
 };
 
-export type ListConflictsV1DefaultSyncConflictsGetError =
-  ListConflictsV1DefaultSyncConflictsGetErrors[keyof ListConflictsV1DefaultSyncConflictsGetErrors];
+export type ListDreamProposalsError = ListDreamProposalsErrors[keyof ListDreamProposalsErrors];
 
-export type ListConflictsV1DefaultSyncConflictsGetResponses = {
+export type ListDreamProposalsResponses = {
   /**
+   * Response List Dream Proposals
+   *
    * Successful Response
    */
-  200: SyncConflictPage;
+  200: {
+    [key: string]: unknown;
+  };
 };
 
-export type ListConflictsV1DefaultSyncConflictsGetResponse =
-  ListConflictsV1DefaultSyncConflictsGetResponses[keyof ListConflictsV1DefaultSyncConflictsGetResponses];
+export type ListDreamProposalsResponse =
+  ListDreamProposalsResponses[keyof ListDreamProposalsResponses];
 
-export type GetConflictDetailV1DefaultSyncConflictsConflictIdGetData = {
+export type ApplyDreamProposalsData = {
+  body: DreamApplyRequest;
+  headers?: {
+    /**
+     * Authorization
+     */
+    authorization?: string | null;
+  };
+  path: {
+    /**
+     * Bank Id
+     */
+    bank_id: string;
+  };
+  query?: never;
+  url: "/v1/default/banks/{bank_id}/dream/proposals/apply";
+};
+
+export type ApplyDreamProposalsErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError;
+};
+
+export type ApplyDreamProposalsError = ApplyDreamProposalsErrors[keyof ApplyDreamProposalsErrors];
+
+export type ApplyDreamProposalsResponses = {
+  /**
+   * Response Apply Dream Proposals
+   *
+   * Successful Response
+   */
+  200: {
+    [key: string]: unknown;
+  };
+};
+
+export type ApplyDreamProposalsResponse =
+  ApplyDreamProposalsResponses[keyof ApplyDreamProposalsResponses];
+
+export type RejectDreamProposalsData = {
+  body: DreamRejectRequest;
+  headers?: {
+    /**
+     * Authorization
+     */
+    authorization?: string | null;
+  };
+  path: {
+    /**
+     * Bank Id
+     */
+    bank_id: string;
+  };
+  query?: never;
+  url: "/v1/default/banks/{bank_id}/dream/proposals/reject";
+};
+
+export type RejectDreamProposalsErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError;
+};
+
+export type RejectDreamProposalsError =
+  RejectDreamProposalsErrors[keyof RejectDreamProposalsErrors];
+
+export type RejectDreamProposalsResponses = {
+  /**
+   * Response Reject Dream Proposals
+   *
+   * Successful Response
+   */
+  200: {
+    [key: string]: unknown;
+  };
+};
+
+export type RejectDreamProposalsResponse =
+  RejectDreamProposalsResponses[keyof RejectDreamProposalsResponses];
+
+export type ListBankSkillsData = {
   body?: never;
   headers?: {
     /**
@@ -11275,111 +11434,50 @@ export type GetConflictDetailV1DefaultSyncConflictsConflictIdGetData = {
   };
   path: {
     /**
-     * Conflict Id
+     * Bank Id
      */
-    conflict_id: string;
+    bank_id: string;
   };
-  query?: never;
-  url: "/v1/default/sync/conflicts/{conflict_id}";
+  query?: {
+    /**
+     * Project Id
+     */
+    project_id?: string | null;
+    /**
+     * Include All
+     */
+    include_all?: boolean;
+    /**
+     * Limit
+     */
+    limit?: number;
+    /**
+     * Offset
+     */
+    offset?: number;
+  };
+  url: "/v1/default/banks/{bank_id}/skills";
 };
 
-export type GetConflictDetailV1DefaultSyncConflictsConflictIdGetErrors = {
+export type ListBankSkillsErrors = {
   /**
    * Validation Error
    */
   422: HttpValidationError;
 };
 
-export type GetConflictDetailV1DefaultSyncConflictsConflictIdGetError =
-  GetConflictDetailV1DefaultSyncConflictsConflictIdGetErrors[keyof GetConflictDetailV1DefaultSyncConflictsConflictIdGetErrors];
+export type ListBankSkillsError = ListBankSkillsErrors[keyof ListBankSkillsErrors];
 
-export type GetConflictDetailV1DefaultSyncConflictsConflictIdGetResponses = {
+export type ListBankSkillsResponses = {
   /**
    * Successful Response
    */
-  200: SyncConflictDetailResponse;
+  200: ManagedSkillPage;
 };
 
-export type GetConflictDetailV1DefaultSyncConflictsConflictIdGetResponse =
-  GetConflictDetailV1DefaultSyncConflictsConflictIdGetResponses[keyof GetConflictDetailV1DefaultSyncConflictsConflictIdGetResponses];
+export type ListBankSkillsResponse = ListBankSkillsResponses[keyof ListBankSkillsResponses];
 
-export type ConfirmConflictV1DefaultSyncConflictsConflictIdConfirmPostData = {
-  body: ConfirmConflictRequest;
-  headers?: {
-    /**
-     * Authorization
-     */
-    authorization?: string | null;
-  };
-  path: {
-    /**
-     * Conflict Id
-     */
-    conflict_id: string;
-  };
-  query?: never;
-  url: "/v1/default/sync/conflicts/{conflict_id}/confirm";
-};
-
-export type ConfirmConflictV1DefaultSyncConflictsConflictIdConfirmPostErrors = {
-  /**
-   * Validation Error
-   */
-  422: HttpValidationError;
-};
-
-export type ConfirmConflictV1DefaultSyncConflictsConflictIdConfirmPostError =
-  ConfirmConflictV1DefaultSyncConflictsConflictIdConfirmPostErrors[keyof ConfirmConflictV1DefaultSyncConflictsConflictIdConfirmPostErrors];
-
-export type ConfirmConflictV1DefaultSyncConflictsConflictIdConfirmPostResponses = {
-  /**
-   * Successful Response
-   */
-  200: SyncObjectConflictRecord;
-};
-
-export type ConfirmConflictV1DefaultSyncConflictsConflictIdConfirmPostResponse =
-  ConfirmConflictV1DefaultSyncConflictsConflictIdConfirmPostResponses[keyof ConfirmConflictV1DefaultSyncConflictsConflictIdConfirmPostResponses];
-
-export type RestoreConflictV1DefaultSyncConflictsConflictIdRestorePostData = {
-  body: RestoreConflictRequest;
-  headers?: {
-    /**
-     * Authorization
-     */
-    authorization?: string | null;
-  };
-  path: {
-    /**
-     * Conflict Id
-     */
-    conflict_id: string;
-  };
-  query?: never;
-  url: "/v1/default/sync/conflicts/{conflict_id}/restore";
-};
-
-export type RestoreConflictV1DefaultSyncConflictsConflictIdRestorePostErrors = {
-  /**
-   * Validation Error
-   */
-  422: HttpValidationError;
-};
-
-export type RestoreConflictV1DefaultSyncConflictsConflictIdRestorePostError =
-  RestoreConflictV1DefaultSyncConflictsConflictIdRestorePostErrors[keyof RestoreConflictV1DefaultSyncConflictsConflictIdRestorePostErrors];
-
-export type RestoreConflictV1DefaultSyncConflictsConflictIdRestorePostResponses = {
-  /**
-   * Successful Response
-   */
-  200: SyncObjectConflictRecord;
-};
-
-export type RestoreConflictV1DefaultSyncConflictsConflictIdRestorePostResponse =
-  RestoreConflictV1DefaultSyncConflictsConflictIdRestorePostResponses[keyof RestoreConflictV1DefaultSyncConflictsConflictIdRestorePostResponses];
-
-export type ListDevicesV1DefaultSyncDevicesGetData = {
+export type GetBankSkillBundleData = {
   body?: never;
   headers?: {
     /**
@@ -11387,139 +11485,382 @@ export type ListDevicesV1DefaultSyncDevicesGetData = {
      */
     authorization?: string | null;
   };
+  path: {
+    /**
+     * Bank Id
+     */
+    bank_id: string;
+    /**
+     * Slug
+     */
+    slug: string;
+  };
+  query?: {
+    /**
+     * Project Id
+     */
+    project_id?: string | null;
+  };
+  url: "/v1/default/banks/{bank_id}/skills/{slug}/bundle";
+};
+
+export type GetBankSkillBundleErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError;
+};
+
+export type GetBankSkillBundleError = GetBankSkillBundleErrors[keyof GetBankSkillBundleErrors];
+
+export type GetBankSkillBundleResponses = {
+  /**
+   * Successful Response
+   */
+  200: ManagedSkillBundle;
+};
+
+export type GetBankSkillBundleResponse =
+  GetBankSkillBundleResponses[keyof GetBankSkillBundleResponses];
+
+export type IssueAgentTokenV1AuthPakeAgentTokenPostData = {
+  body?: never;
   path?: never;
   query?: never;
-  url: "/v1/default/sync/devices";
+  url: "/v1/auth/pake/agent-token";
 };
 
-export type ListDevicesV1DefaultSyncDevicesGetErrors = {
-  /**
-   * Validation Error
-   */
-  422: HttpValidationError;
-};
-
-export type ListDevicesV1DefaultSyncDevicesGetError =
-  ListDevicesV1DefaultSyncDevicesGetErrors[keyof ListDevicesV1DefaultSyncDevicesGetErrors];
-
-export type ListDevicesV1DefaultSyncDevicesGetResponses = {
+export type IssueAgentTokenV1AuthPakeAgentTokenPostResponses = {
   /**
    * Successful Response
    */
-  200: SyncDevicesResponse;
+  200: AgentTokenResponse;
 };
 
-export type ListDevicesV1DefaultSyncDevicesGetResponse =
-  ListDevicesV1DefaultSyncDevicesGetResponses[keyof ListDevicesV1DefaultSyncDevicesGetResponses];
+export type IssueAgentTokenV1AuthPakeAgentTokenPostResponse =
+  IssueAgentTokenV1AuthPakeAgentTokenPostResponses[keyof IssueAgentTokenV1AuthPakeAgentTokenPostResponses];
 
-export type RegisterDeviceV1DefaultSyncDevicesPostData = {
-  body: RegisterDeviceRequest;
-  headers?: {
-    /**
-     * Authorization
-     */
-    authorization?: string | null;
-  };
+export type GetPakeConfigV1AuthPakeConfigGetData = {
+  body?: never;
   path?: never;
   query?: never;
-  url: "/v1/default/sync/devices";
+  url: "/v1/auth/pake/config";
 };
 
-export type RegisterDeviceV1DefaultSyncDevicesPostErrors = {
+export type GetPakeConfigV1AuthPakeConfigGetResponses = {
+  /**
+   * Response Get Pake Config V1 Auth Pake Config Get
+   *
+   * Successful Response
+   */
+  200: {
+    [key: string]: unknown;
+  };
+};
+
+export type GetPakeConfigV1AuthPakeConfigGetResponse =
+  GetPakeConfigV1AuthPakeConfigGetResponses[keyof GetPakeConfigV1AuthPakeConfigGetResponses];
+
+export type PostPakeChallengeV1AuthPakeLoginChallengePostData = {
+  body: ChallengeRequest;
+  path?: never;
+  query?: never;
+  url: "/v1/auth/pake/login/challenge";
+};
+
+export type PostPakeChallengeV1AuthPakeLoginChallengePostErrors = {
   /**
    * Validation Error
    */
   422: HttpValidationError;
 };
 
-export type RegisterDeviceV1DefaultSyncDevicesPostError =
-  RegisterDeviceV1DefaultSyncDevicesPostErrors[keyof RegisterDeviceV1DefaultSyncDevicesPostErrors];
+export type PostPakeChallengeV1AuthPakeLoginChallengePostError =
+  PostPakeChallengeV1AuthPakeLoginChallengePostErrors[keyof PostPakeChallengeV1AuthPakeLoginChallengePostErrors];
 
-export type RegisterDeviceV1DefaultSyncDevicesPostResponses = {
+export type PostPakeChallengeV1AuthPakeLoginChallengePostResponses = {
   /**
+   * Response Post Pake Challenge V1 Auth Pake Login Challenge Post
+   *
    * Successful Response
    */
-  200: RelayDeviceProvisioned;
+  200: {
+    [key: string]: string;
+  };
 };
 
-export type RegisterDeviceV1DefaultSyncDevicesPostResponse =
-  RegisterDeviceV1DefaultSyncDevicesPostResponses[keyof RegisterDeviceV1DefaultSyncDevicesPostResponses];
+export type PostPakeChallengeV1AuthPakeLoginChallengePostResponse =
+  PostPakeChallengeV1AuthPakeLoginChallengePostResponses[keyof PostPakeChallengeV1AuthPakeLoginChallengePostResponses];
 
-export type RotateDeviceV1DefaultSyncDevicesDeviceIdRotatePostData = {
-  body?: never;
-  headers?: {
-    /**
-     * Authorization
-     */
-    authorization?: string | null;
+export type PostPakeVerifyV1AuthPakeLoginVerifyPostData = {
+  body: VerifyRequest;
+  path?: never;
+  query?: never;
+  url: "/v1/auth/pake/login/verify";
+};
+
+export type PostPakeVerifyV1AuthPakeLoginVerifyPostErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError;
+};
+
+export type PostPakeVerifyV1AuthPakeLoginVerifyPostError =
+  PostPakeVerifyV1AuthPakeLoginVerifyPostErrors[keyof PostPakeVerifyV1AuthPakeLoginVerifyPostErrors];
+
+export type PostPakeVerifyV1AuthPakeLoginVerifyPostResponses = {
+  /**
+   * Response Post Pake Verify V1 Auth Pake Login Verify Post
+   *
+   * Successful Response
+   */
+  200: {
+    [key: string]: unknown;
   };
+};
+
+export type PostPakeVerifyV1AuthPakeLoginVerifyPostResponse =
+  PostPakeVerifyV1AuthPakeLoginVerifyPostResponses[keyof PostPakeVerifyV1AuthPakeLoginVerifyPostResponses];
+
+export type PostPakeLogoutV1AuthPakeLogoutPostData = {
+  body?: never;
+  path?: never;
+  query?: never;
+  url: "/v1/auth/pake/logout";
+};
+
+export type PostPakeLogoutV1AuthPakeLogoutPostResponses = {
+  /**
+   * Response Post Pake Logout V1 Auth Pake Logout Post
+   *
+   * Successful Response
+   */
+  200: {
+    [key: string]: boolean;
+  };
+};
+
+export type PostPakeLogoutV1AuthPakeLogoutPostResponse =
+  PostPakeLogoutV1AuthPakeLogoutPostResponses[keyof PostPakeLogoutV1AuthPakeLogoutPostResponses];
+
+export type GetPakeSessionV1AuthPakeSessionGetData = {
+  body?: never;
+  path?: never;
+  query?: never;
+  url: "/v1/auth/pake/session";
+};
+
+export type GetPakeSessionV1AuthPakeSessionGetResponses = {
+  /**
+   * Response Get Pake Session V1 Auth Pake Session Get
+   *
+   * Successful Response
+   */
+  200: {
+    [key: string]: boolean;
+  };
+};
+
+export type GetPakeSessionV1AuthPakeSessionGetResponse =
+  GetPakeSessionV1AuthPakeSessionGetResponses[keyof GetPakeSessionV1AuthPakeSessionGetResponses];
+
+export type GetServerSettingsV1DefaultServerSettingsGetData = {
+  body?: never;
+  path?: never;
+  query?: never;
+  url: "/v1/default/server-settings";
+};
+
+export type GetServerSettingsV1DefaultServerSettingsGetResponses = {
+  /**
+   * Response Get Server Settings V1 Default Server Settings Get
+   *
+   * Successful Response
+   */
+  200: {
+    [key: string]: unknown;
+  };
+};
+
+export type GetServerSettingsV1DefaultServerSettingsGetResponse =
+  GetServerSettingsV1DefaultServerSettingsGetResponses[keyof GetServerSettingsV1DefaultServerSettingsGetResponses];
+
+export type UpdateServerSettingsV1DefaultServerSettingsPatchData = {
+  body: ServerSettingsUpdateRequest;
+  path?: never;
+  query?: never;
+  url: "/v1/default/server-settings";
+};
+
+export type UpdateServerSettingsV1DefaultServerSettingsPatchErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError;
+};
+
+export type UpdateServerSettingsV1DefaultServerSettingsPatchError =
+  UpdateServerSettingsV1DefaultServerSettingsPatchErrors[keyof UpdateServerSettingsV1DefaultServerSettingsPatchErrors];
+
+export type UpdateServerSettingsV1DefaultServerSettingsPatchResponses = {
+  /**
+   * Response Update Server Settings V1 Default Server Settings Patch
+   *
+   * Successful Response
+   */
+  200: {
+    [key: string]: unknown;
+  };
+};
+
+export type UpdateServerSettingsV1DefaultServerSettingsPatchResponse =
+  UpdateServerSettingsV1DefaultServerSettingsPatchResponses[keyof UpdateServerSettingsV1DefaultServerSettingsPatchResponses];
+
+export type DownloadLocalModelV1DefaultServerSettingsDownloadModelPostData = {
+  body: DownloadModelRequest;
+  path?: never;
+  query?: never;
+  url: "/v1/default/server-settings/download-model";
+};
+
+export type DownloadLocalModelV1DefaultServerSettingsDownloadModelPostErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError;
+};
+
+export type DownloadLocalModelV1DefaultServerSettingsDownloadModelPostError =
+  DownloadLocalModelV1DefaultServerSettingsDownloadModelPostErrors[keyof DownloadLocalModelV1DefaultServerSettingsDownloadModelPostErrors];
+
+export type DownloadLocalModelV1DefaultServerSettingsDownloadModelPostResponses = {
+  /**
+   * Response Download Local Model V1 Default Server Settings Download Model Post
+   *
+   * Successful Response
+   */
+  200: {
+    [key: string]: unknown;
+  };
+};
+
+export type DownloadLocalModelV1DefaultServerSettingsDownloadModelPostResponse =
+  DownloadLocalModelV1DefaultServerSettingsDownloadModelPostResponses[keyof DownloadLocalModelV1DefaultServerSettingsDownloadModelPostResponses];
+
+export type GetDownloadProgressV1DefaultServerSettingsDownloadProgressGetData = {
+  body?: never;
+  path?: never;
+  query: {
+    /**
+     * Model
+     */
+    model: string;
+  };
+  url: "/v1/default/server-settings/download-progress";
+};
+
+export type GetDownloadProgressV1DefaultServerSettingsDownloadProgressGetErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError;
+};
+
+export type GetDownloadProgressV1DefaultServerSettingsDownloadProgressGetError =
+  GetDownloadProgressV1DefaultServerSettingsDownloadProgressGetErrors[keyof GetDownloadProgressV1DefaultServerSettingsDownloadProgressGetErrors];
+
+export type GetDownloadProgressV1DefaultServerSettingsDownloadProgressGetResponses = {
+  /**
+   * Response Get Download Progress V1 Default Server Settings Download Progress Get
+   *
+   * Successful Response
+   */
+  200: {
+    [key: string]: unknown;
+  };
+};
+
+export type GetDownloadProgressV1DefaultServerSettingsDownloadProgressGetResponse =
+  GetDownloadProgressV1DefaultServerSettingsDownloadProgressGetResponses[keyof GetDownloadProgressV1DefaultServerSettingsDownloadProgressGetResponses];
+
+export type DeleteLocalModelV1DefaultServerSettingsModelsModelNameDeleteData = {
+  body?: never;
   path: {
     /**
-     * Device Id
+     * Model Name
      */
-    device_id: string;
+    model_name: string;
   };
   query?: never;
-  url: "/v1/default/sync/devices/{device_id}/rotate";
+  url: "/v1/default/server-settings/models/{model_name}";
 };
 
-export type RotateDeviceV1DefaultSyncDevicesDeviceIdRotatePostErrors = {
+export type DeleteLocalModelV1DefaultServerSettingsModelsModelNameDeleteErrors = {
   /**
    * Validation Error
    */
   422: HttpValidationError;
 };
 
-export type RotateDeviceV1DefaultSyncDevicesDeviceIdRotatePostError =
-  RotateDeviceV1DefaultSyncDevicesDeviceIdRotatePostErrors[keyof RotateDeviceV1DefaultSyncDevicesDeviceIdRotatePostErrors];
+export type DeleteLocalModelV1DefaultServerSettingsModelsModelNameDeleteError =
+  DeleteLocalModelV1DefaultServerSettingsModelsModelNameDeleteErrors[keyof DeleteLocalModelV1DefaultServerSettingsModelsModelNameDeleteErrors];
 
-export type RotateDeviceV1DefaultSyncDevicesDeviceIdRotatePostResponses = {
+export type DeleteLocalModelV1DefaultServerSettingsModelsModelNameDeleteResponses = {
   /**
+   * Response Delete Local Model V1 Default Server Settings Models  Model Name  Delete
+   *
    * Successful Response
    */
-  200: RelayDeviceProvisioned;
+  200: {
+    [key: string]: unknown;
+  };
 };
 
-export type RotateDeviceV1DefaultSyncDevicesDeviceIdRotatePostResponse =
-  RotateDeviceV1DefaultSyncDevicesDeviceIdRotatePostResponses[keyof RotateDeviceV1DefaultSyncDevicesDeviceIdRotatePostResponses];
+export type DeleteLocalModelV1DefaultServerSettingsModelsModelNameDeleteResponse =
+  DeleteLocalModelV1DefaultServerSettingsModelsModelNameDeleteResponses[keyof DeleteLocalModelV1DefaultServerSettingsModelsModelNameDeleteResponses];
 
-export type RevokeDeviceV1DefaultSyncDevicesDeviceIdRevokePostData = {
+export type TestLlmConnectionV1DefaultServerSettingsTestLlmPostData = {
   body?: never;
-  headers?: {
-    /**
-     * Authorization
-     */
-    authorization?: string | null;
-  };
-  path: {
-    /**
-     * Device Id
-     */
-    device_id: string;
-  };
+  path?: never;
   query?: never;
-  url: "/v1/default/sync/devices/{device_id}/revoke";
+  url: "/v1/default/server-settings/test-llm";
 };
 
-export type RevokeDeviceV1DefaultSyncDevicesDeviceIdRevokePostErrors = {
+export type TestLlmConnectionV1DefaultServerSettingsTestLlmPostResponses = {
   /**
-   * Validation Error
-   */
-  422: HttpValidationError;
-};
-
-export type RevokeDeviceV1DefaultSyncDevicesDeviceIdRevokePostError =
-  RevokeDeviceV1DefaultSyncDevicesDeviceIdRevokePostErrors[keyof RevokeDeviceV1DefaultSyncDevicesDeviceIdRevokePostErrors];
-
-export type RevokeDeviceV1DefaultSyncDevicesDeviceIdRevokePostResponses = {
-  /**
+   * Response Test Llm Connection V1 Default Server Settings Test Llm Post
+   *
    * Successful Response
    */
-  200: RelayDeviceInfo;
+  200: {
+    [key: string]: unknown;
+  };
 };
 
-export type RevokeDeviceV1DefaultSyncDevicesDeviceIdRevokePostResponse =
-  RevokeDeviceV1DefaultSyncDevicesDeviceIdRevokePostResponses[keyof RevokeDeviceV1DefaultSyncDevicesDeviceIdRevokePostResponses];
+export type TestLlmConnectionV1DefaultServerSettingsTestLlmPostResponse =
+  TestLlmConnectionV1DefaultServerSettingsTestLlmPostResponses[keyof TestLlmConnectionV1DefaultServerSettingsTestLlmPostResponses];
+
+export type RestartApiServerV1DefaultServerSettingsRestartPostData = {
+  body?: never;
+  path?: never;
+  query?: never;
+  url: "/v1/default/server-settings/restart";
+};
+
+export type RestartApiServerV1DefaultServerSettingsRestartPostResponses = {
+  /**
+   * Response Restart Api Server V1 Default Server Settings Restart Post
+   *
+   * Successful Response
+   */
+  200: {
+    [key: string]: boolean;
+  };
+};
+
+export type RestartApiServerV1DefaultServerSettingsRestartPostResponse =
+  RestartApiServerV1DefaultServerSettingsRestartPostResponses[keyof RestartApiServerV1DefaultServerSettingsRestartPostResponses];
 
 export type HealthEndpointHealthGetData = {
   body?: never;
@@ -11851,6 +12192,45 @@ export type PreviewPromptResponses = {
 
 export type PreviewPromptResponse = PreviewPromptResponses[keyof PreviewPromptResponses];
 
+export type DeleteInvalidatedMemoryData = {
+  body?: never;
+  headers?: {
+    /**
+     * Authorization
+     */
+    authorization?: string | null;
+  };
+  path: {
+    /**
+     * Bank Id
+     */
+    bank_id: string;
+    /**
+     * Memory Id
+     */
+    memory_id: string;
+  };
+  query?: never;
+  url: "/v1/default/banks/{bank_id}/memories/{memory_id}";
+};
+
+export type DeleteInvalidatedMemoryErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError;
+};
+
+export type DeleteInvalidatedMemoryError =
+  DeleteInvalidatedMemoryErrors[keyof DeleteInvalidatedMemoryErrors];
+
+export type DeleteInvalidatedMemoryResponses = {
+  /**
+   * Successful Response
+   */
+  200: unknown;
+};
+
 export type GetMemoryData = {
   body?: never;
   headers?: {
@@ -11886,8 +12266,10 @@ export type GetMemoryResponses = {
   /**
    * Successful Response
    */
-  200: unknown;
+  200: MemoryUnitResponse;
 };
+
+export type GetMemoryResponse = GetMemoryResponses[keyof GetMemoryResponses];
 
 export type UpdateMemoryData = {
   body: UpdateMemoryRequest;
@@ -11921,6 +12303,56 @@ export type UpdateMemoryErrors = {
 export type UpdateMemoryError = UpdateMemoryErrors[keyof UpdateMemoryErrors];
 
 export type UpdateMemoryResponses = {
+  /**
+   * Successful Response
+   */
+  200: MemoryUnitResponse;
+};
+
+export type UpdateMemoryResponse = UpdateMemoryResponses[keyof UpdateMemoryResponses];
+
+export type ClearInvalidatedMemoriesData = {
+  body?: never;
+  headers?: {
+    /**
+     * Authorization
+     */
+    authorization?: string | null;
+  };
+  path: {
+    /**
+     * Bank Id
+     */
+    bank_id: string;
+  };
+  query?: {
+    /**
+     * Before
+     *
+     * Delete entries with invalidated_at strictly before this ISO datetime. Omit to clear all.
+     */
+    before?: string | null;
+    /**
+     * Fact Type
+     *
+     * Optional fact_type filter ('world' or 'experience').
+     */
+    fact_type?: string | null;
+  };
+  url: "/v1/default/banks/{bank_id}/memories/invalidated";
+};
+
+export type ClearInvalidatedMemoriesErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError;
+};
+
+export type ClearInvalidatedMemoriesError =
+  ClearInvalidatedMemoriesErrors[keyof ClearInvalidatedMemoriesErrors];
+
+export type ClearInvalidatedMemoriesResponses = {
   /**
    * Successful Response
    */
@@ -12363,12 +12795,6 @@ export type GetObservationTreeData = {
     bank_id: string;
   };
   query?: {
-    /**
-     * Page Tree Detail
-     *
-     * Detail level: 'basic' (no staleness — skips a scan of each page's memories), 'metadata' (adds is_stale — the default).
-     */
-    detail?: "basic" | "metadata";
     /**
      * Tags
      *
@@ -13013,6 +13439,12 @@ export type GetKnowledgeBaseTreeData = {
   };
   query?: {
     /**
+     * Page Tree Detail
+     *
+     * Detail level: 'basic' (no staleness — skips a scan of each page's memories), 'metadata' (adds is_stale — the default).
+     */
+    detail?: "basic" | "metadata";
+    /**
      * Tags
      *
      * Only return pages carrying these tags (matched per `tags_match`, like recall).
@@ -13073,6 +13505,12 @@ export type GetPageTreeData = {
     bank_id: string;
   };
   query?: {
+    /**
+     * Page Tree Detail
+     *
+     * Detail level: 'basic' (no staleness — skips a scan of each page's memories), 'metadata' (adds is_stale — the default).
+     */
+    detail?: "basic" | "metadata";
     /**
      * Tags
      *
@@ -14404,6 +14842,51 @@ export type GetChunkResponses = {
 };
 
 export type GetChunkResponse = GetChunkResponses[keyof GetChunkResponses];
+
+export type ClearOperationsData = {
+  body?: never;
+  headers?: {
+    /**
+     * Authorization
+     */
+    authorization?: string | null;
+  };
+  path: {
+    /**
+     * Bank Id
+     */
+    bank_id: string;
+  };
+  query?: {
+    /**
+     * Before
+     *
+     * Delete terminal operations with created_at strictly before this ISO datetime. Omit to clear all terminal operations.
+     */
+    before?: string | null;
+  };
+  url: "/v1/default/banks/{bank_id}/operations";
+};
+
+export type ClearOperationsErrors = {
+  /**
+   * The bank does not exist.
+   */
+  404: unknown;
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError;
+};
+
+export type ClearOperationsError = ClearOperationsErrors[keyof ClearOperationsErrors];
+
+export type ClearOperationsResponses = {
+  /**
+   * Successful Response
+   */
+  200: unknown;
+};
 
 export type ListOperationsData = {
   body?: never;
@@ -16243,6 +16726,51 @@ export type FileRetainResponses = {
 
 export type FileRetainResponse2 = FileRetainResponses[keyof FileRetainResponses];
 
+export type ClearAuditLogsData = {
+  body?: never;
+  headers?: {
+    /**
+     * Authorization
+     */
+    authorization?: string | null;
+  };
+  path: {
+    /**
+     * Bank Id
+     */
+    bank_id: string;
+  };
+  query?: {
+    /**
+     * Before
+     *
+     * Delete entries with started_at strictly before this ISO datetime. Omit to clear all.
+     */
+    before?: string | null;
+  };
+  url: "/v1/default/banks/{bank_id}/audit-logs";
+};
+
+export type ClearAuditLogsErrors = {
+  /**
+   * The bank does not exist.
+   */
+  404: unknown;
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError;
+};
+
+export type ClearAuditLogsError = ClearAuditLogsErrors[keyof ClearAuditLogsErrors];
+
+export type ClearAuditLogsResponses = {
+  /**
+   * Successful Response
+   */
+  200: unknown;
+};
+
 export type ListAuditLogsData = {
   body?: never;
   headers?: {
@@ -16612,22 +17140,3 @@ export type LlmRequestStatsResponses = {
 };
 
 export type LlmRequestStatsResponse2 = LlmRequestStatsResponses[keyof LlmRequestStatsResponses];
-
-export type AgentTokenResponse = {
-  token: string;
-  expires_at: number;
-};
-
-export type IssueAgentTokenV1AuthPakeAgentTokenPostData = {
-  body?: never;
-  path?: never;
-  query?: never;
-  url: "/v1/auth/pake/agent-token";
-};
-
-export type IssueAgentTokenV1AuthPakeAgentTokenPostResponses = {
-  200: AgentTokenResponse;
-};
-
-export type IssueAgentTokenV1AuthPakeAgentTokenPostResponse =
-  IssueAgentTokenV1AuthPakeAgentTokenPostResponses[keyof IssueAgentTokenV1AuthPakeAgentTokenPostResponses];

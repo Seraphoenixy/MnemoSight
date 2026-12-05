@@ -7,6 +7,7 @@ This module provides the core tool logic used by both:
 
 import json
 import logging
+import re
 import time
 from collections.abc import Awaitable, Iterable
 from dataclasses import dataclass
@@ -856,17 +857,18 @@ def register_mcp_tools(
 
 
 class BankServerInstructionsMiddleware(Middleware):
-    """Send the bank's ``mcp_server_instructions`` as the initialize response's instructions.
+    """Send the bank's ``mcp_server_instructions`` in the handshake response.
 
-    The MCP SDK builds a session's initialization options, instructions included,
-    when the session starts, and the initialize response is sent from them before
-    any middleware sees it. So the bank's text is written onto the session's options
-    here, before the handler runs. ``_init_options`` is private to the SDK's
-    ``ServerSession``; ``test_mcp_server_instructions.py`` drives a real initialize
-    so an SDK change that moves it fails there rather than silently sending nothing.
+    MCP SDK 2.x (FastMCP 4.x) sends whatever the middleware returns, for both
+    handshakes: ``initialize`` and the newer ``server/discover``. So the bank's text
+    is written onto the returned result.
 
-    The options are copied, not mutated: they may be shared, and one bank's text must
-    never reach another bank's session.
+    MCP SDK 1.x (FastMCP 3.x) sends the initialize response from the session's
+    options before the middleware gets the result back, so there the text is also
+    written onto a copy of those options (``_init_options``, private to the SDK).
+    Copied, not mutated: they may be shared, and one bank's text must never reach
+    another bank's session. ``test_mcp_server_instructions.py`` drives a real
+    handshake so an SDK change that breaks either path fails there.
     """
 
     def __init__(self, memory: MemoryEngine, config: MCPToolsConfig) -> None:
@@ -883,7 +885,20 @@ class BankServerInstructionsMiddleware(Middleware):
         options = getattr(session, "_init_options", None)
         if instructions and options is not None:
             session._init_options = options.model_copy(update={"instructions": instructions})
-        return await call_next(context)
+        result = await call_next(context)
+        if instructions and result is not None:
+            result = result.model_copy(update={"instructions": instructions})
+        return result
+
+    async def on_discover(self, context: MiddlewareContext[Any], call_next: CallNext[Any, Any]) -> Any:
+        # SDK 2.x only. The result may be a model or its serialized dict.
+        result = await call_next(context)
+        instructions = await self._bank_instructions()
+        if not instructions:
+            return result
+        if isinstance(result, dict):
+            return {**result, "instructions": instructions}
+        return result.model_copy(update={"instructions": instructions})
 
     async def _bank_instructions(self) -> str | None:
         bank_id = self._config.bank_id_resolver()
@@ -1336,6 +1351,22 @@ def _register_sync_retain(mcp: FastMCP, memory: MemoryEngine, config: MCPToolsCo
                 return {"status": "error", "message": str(e)}
 
 
+_RECALL_NOISY_FACT_FIELDS = frozenset({"metadata", "chunk_id", "document_id", "scores"})
+
+
+def _compact_recall_dict(recall_result: Any, *, include_entities: bool = False) -> dict[str, Any]:
+    """Serialize a RecallResult for MCP agents without null fields or internal tracking metadata."""
+    if isinstance(recall_result, BaseModel):
+        payload = recall_result.model_dump(exclude_none=True)
+        for item in payload.get("results") or ():
+            for key in _RECALL_NOISY_FACT_FIELDS:
+                item.pop(key, None)
+            if not include_entities:
+                item.pop("entities", None)
+        return payload
+    return recall_result.model_dump()
+
+
 def _register_recall(mcp: FastMCP, memory: MemoryEngine, config: MCPToolsConfig) -> None:
     """Register the recall tool."""
     description = config.recall_description or DEFAULT_MCP_RECALL_DESCRIPTION
@@ -1468,6 +1499,11 @@ def _register_recall(mcp: FastMCP, memory: MemoryEngine, config: MCPToolsConfig)
                 # Compact, as FastMCP already sends the session-bank copy's dict. This
                 # used indent=2, which was about a fifth of a recall response that
                 # lands whole in the calling agent's context.
+                if isinstance(recall_result, BaseModel):
+                    return json.dumps(
+                        _compact_recall_dict(recall_result, include_entities=include_entities),
+                        separators=(",", ":"),
+                    )
                 return recall_result.model_dump_json()
             except OperationValidationError as e:
                 logger.warning(f"Recall rejected: {e}")
@@ -1601,7 +1637,7 @@ def _register_recall(mcp: FastMCP, memory: MemoryEngine, config: MCPToolsConfig)
 
                 recall_result = await memory.recall_async(**recall_kwargs)
 
-                return recall_result.model_dump()
+                return _compact_recall_dict(recall_result, include_entities=include_entities)
             except OperationValidationError as e:
                 logger.warning(f"Recall rejected: {e}")
                 return {"error": str(e), "results": []}
@@ -2669,6 +2705,19 @@ async def _do_get_page_tree(memory: MemoryEngine, target_bank: str, request_cont
     return {"roots": _page_tree_json(nodes)}
 
 
+_PAGE_SCOPE_RE = re.compile(r"\s*Scope this page to [\s\S]*$", re.IGNORECASE)
+
+
+def _concise_page_description(source_query: str | None, max_chars: int = 160) -> str | None:
+    """Trim a page's source_query to a concise single-line summary for search hits."""
+    if not source_query:
+        return None
+    trimmed = _PAGE_SCOPE_RE.sub("", source_query).strip() or source_query.strip()
+    if len(trimmed) > max_chars:
+        return trimmed[: max_chars - 1].rstrip() + "…"
+    return trimmed
+
+
 async def _do_search_pages(
     memory: MemoryEngine, target_bank: str, request_context: RequestContext, *, query: str, limit: int
 ) -> dict[str, Any]:
@@ -2678,9 +2727,20 @@ async def _do_search_pages(
     out-of-range limit with a 422, but an agent that asked for 500 pages wants
     results, not a validation round trip.
     """
-    results = await memory.search_pages(
+    raw_results = await memory.search_pages(
         bank_id=target_bank, query=query, limit=max(1, min(limit, 50)), request_context=request_context
     )
+    results = []
+    for r in raw_results:
+        item: dict[str, Any] = {
+            "id": r["id"],
+            "name": r["name"],
+            "snippet": r.get("snippet", ""),
+        }
+        desc = _concise_page_description(r.get("source_query"))
+        if desc:
+            item["description"] = desc
+        results.append(item)
     return {"results": results, "total": len(results)}
 
 
@@ -2692,13 +2752,12 @@ async def _do_get_page(
     if node is None:
         return {"error": f"Page '{page_id}' not found in bank '{target_bank}'"}
     page = page_markdown.page_type(node.get("tags"))
-    # The rendered document already carries the body under a frontmatter block,
-    # so it is returned once rather than alongside a duplicate `body` field.
+    # The rendered document already carries the body and description under a frontmatter block,
+    # so description is not duplicated at top level.
     return {
         "id": node["id"],
         "name": node["name"],
         "type": page.type,
-        "description": node.get("source_query"),
         "tags": page.display_tags,
         "timestamp": node.get("last_refreshed_at") or node.get("created_at"),
         "markdown": page_markdown.render_document(node, notice_when_empty=True),

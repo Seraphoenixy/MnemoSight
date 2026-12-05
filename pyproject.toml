@@ -2,6 +2,8 @@
 members = ["hindsight-api-slim", "hindsight-dev"]
 
 [tool.uv]
+# LiteLLM 1.109+ allows the patched filelock 4.x line.
+override-dependencies = ["filelock>=4.2.1,<5"]
 # Allow uv to search all configured indexes for packages, not just the first one
 # This prevents dependency resolution failures when using pytorch index + PyPI
 index-strategy = "unsafe-best-match"

@@ -72,6 +72,27 @@ describe("loadConfig layering", () => {
     expect(loadConfig({ path: globalCfg }).disabled).toBe(true);
   });
 
+  it("applies a global session pause ahead of harness, bank and path settings", () => {
+    for (const bankMode of ["project", "shared"] as const) {
+      const raw = {
+        bankMode,
+        harnesses: {
+          codex: { sessionRetainPaused: false },
+          "claude-code": { sessionRetainPaused: true },
+        },
+        banks: { bank: { retainSessions: true } },
+        paths: { [root]: { retainSessions: true } },
+      };
+      const resolved = (harness: string) =>
+        applyBankConfig(loadConfig({ path: globalCfg, harness }), "bank", root).cfg;
+      writeFileSync(globalCfg, JSON.stringify({ ...raw, sessionRetainPaused: true }));
+      expect(resolved("codex")).toMatchObject({ disabled: false, sessionRetainPaused: true });
+      writeFileSync(globalCfg, JSON.stringify({ ...raw, sessionRetainPaused: false }));
+      expect(resolved("codex")).toMatchObject({ disabled: false, sessionRetainPaused: false });
+      expect(resolved("claude-code")).toMatchObject({ disabled: false, sessionRetainPaused: true });
+    }
+  });
+
   it("resolves harness to the ASKING harness when the file sets none — not the opencode default (#3247)", () => {
     writeJson(globalCfg, { bankId: "shared" }); // no explicit `harness:` field
     expect(loadConfig({ path: globalCfg, harness: "claude-code" }).harness).toBe("claude-code");

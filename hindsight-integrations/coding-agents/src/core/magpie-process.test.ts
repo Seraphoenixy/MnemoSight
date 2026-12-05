@@ -156,124 +156,139 @@ it("uses PAKE proof messages to configure a bearer without publishing secrets", 
   expect(readFileSync(file, "utf8")).not.toContain(session);
   expect(fetchMock.mock.calls[3][1].headers.Cookie).toBe(`hindsight_ui_session=${session}`);
 });
-it("toggles global host injection in coding-agent.json while preserving existing fields", async () => {
-  const prevConfigEnv = process.env.HINDSIGHT_CONFIG;
-  delete process.env.HINDSIGHT_CONFIG;
+it("sets automatic write-back for only the selected host", async () => {
+  const cfgDir = join(state.home, ".hindsight");
+  const cfgFile = join(cfgDir, "coding-agent.json");
+  mkdirSync(cfgDir, { recursive: true });
+  const raw = {
+    serverMode: "daemon",
+    apiPort: 9077,
+    disabled: false,
+    harnesses: { "antigravity-cli": { autoReflect: false }, codex: { retainSessions: false } },
+  };
+  writeFileSync(cfgFile, JSON.stringify(raw));
+  const host = "antigravity-cli";
+  const hostState = async () =>
+    (await publishProcessState(cfg, 19100, file)).injection.hosts.find(
+      (entry) => entry.name === host
+    );
+  expect(await hostState()).toMatchObject({
+    sessionRetainPaused: false,
+    integrationDisabled: false,
+  });
+
+  const disableReq = { ...request("host-retain-disable"), host };
+  await executeProcessRequest(cfg, 19100, disableReq, file);
+  expect(await hostState()).toMatchObject({
+    sessionRetainPaused: true,
+    integrationDisabled: false,
+  });
+  expect(JSON.parse(readFileSync(cfgFile, "utf8"))).toEqual({
+    ...raw,
+    harnesses: { ...raw.harnesses, [host]: { autoReflect: false, sessionRetainPaused: true } },
+  });
+
+  const sid = "retain-block-test-" + Date.now();
+  sessionRetainBlocked(host, sid, true);
   try {
-    const cfgDir = join(state.home, ".hindsight");
-    const cfgFile = join(cfgDir, "coding-agent.json");
-    mkdirSync(cfgDir, { recursive: true });
-    writeFileSync(cfgFile, JSON.stringify({ serverMode: "daemon", apiPort: 9077 }));
-
-    expect((await publishProcessState(cfg, 19100, file)).injection).toMatchObject({
-      enabled: true,
-      configPath: cfgFile,
-    });
-    expect(
-      (await publishProcessState(cfg, 19100, file)).injection.hosts.some(
-        (h) => h.name === "antigravity-cli"
-      )
-    ).toBe(true);
-
-    const disableReq = { id: "1795380000001-abcdefghij", action: "injection-disable" as const };
-    await executeProcessRequest(cfg, 19100, disableReq, file);
-    expect(JSON.parse(readFileSync(cfgFile, "utf8"))).toEqual({
-      serverMode: "daemon",
-      apiPort: 9077,
-      disabled: true,
-    });
-    expect(await publishProcessState(cfg, 19100, file, disableReq)).toMatchObject({
-      injection: { enabled: false, configPath: cfgFile },
-      operation: { phase: "done", message: "已暂停宿主注入" },
-    });
-
-    const enableReq = { id: "1795380000002-abcdefghij", action: "injection-enable" as const };
+    const enableReq = {
+      id: "1795380000007-abcdefghij",
+      action: "host-retain-enable" as const,
+      host,
+    };
     await executeProcessRequest(cfg, 19100, enableReq, file);
+    expect(await hostState()).toMatchObject({
+      sessionRetainPaused: false,
+      integrationDisabled: false,
+    });
     expect(JSON.parse(readFileSync(cfgFile, "utf8"))).toEqual({
-      serverMode: "daemon",
-      apiPort: 9077,
-      disabled: false,
+      ...raw,
+      harnesses: { ...raw.harnesses, [host]: { autoReflect: false, sessionRetainPaused: false } },
     });
-    expect(await publishProcessState(cfg, 19100, file, enableReq)).toMatchObject({
-      injection: { enabled: true, configPath: cfgFile },
-      operation: { phase: "done", message: "已开启宿主注入" },
-    });
-
-    const hostDisableReq = {
-      id: "1795380000003-abcdefghij",
-      action: "host-disable" as const,
-      host: "antigravity-cli",
-    };
-    await executeProcessRequest(cfg, 19100, hostDisableReq, file);
-    expect(JSON.parse(readFileSync(cfgFile, "utf8"))).toEqual({
-      serverMode: "daemon",
-      apiPort: 9077,
-      disabled: false,
-      harnesses: { "antigravity-cli": { disabled: true } },
-    });
-
-    const hostUninstallReq = {
-      id: "1795380000004-abcdefghij",
-      action: "host-uninstall" as const,
-      host: "antigravity-cli",
-    };
-    await executeProcessRequest(cfg, 19100, hostUninstallReq, file);
-    expect(runHostInstaller).toHaveBeenCalledWith("uninstall", "antigravity-cli");
-
-    const hostInstallReq = {
-      id: "1795380000005-abcdefghij",
-      action: "host-install" as const,
-      host: "claude-code",
-    };
-    vi.mocked(runHostInstaller).mockResolvedValueOnce({
-      version: "0.9.1",
-      warnings: [
-        "codex: add `hooks = true` under your existing [features] section in ~/.codex/config.toml",
-      ],
-    });
-    await executeProcessRequest(cfg, 19100, hostInstallReq, file);
-    expect(runHostInstaller).toHaveBeenCalledWith("install", "claude-code");
-    expect(
-      (await publishProcessState(cfg, 19100, file, hostInstallReq)).operation?.message
-    ).toContain("add `hooks = true`");
-
-    await expect(
-      executeProcessRequest(
-        cfg,
-        19100,
-        { id: "1795380000006-abcdefghij", action: "host-uninstall", host: "unknown-host" },
-        file
-      )
-    ).rejects.toThrow("Invalid host");
+    expect(sessionRetainBlocked(host, sid)).toBe(true);
   } finally {
-    if (prevConfigEnv === undefined) delete process.env.HINDSIGHT_CONFIG;
-    else process.env.HINDSIGHT_CONFIG = prevConfigEnv;
+    rmSync(join(tmpdir(), `hindsight-${host}`, `${sid}.retain-blocked`), { force: true });
   }
 });
 
-it("clears retain-blocked markers when re-enabling global or per-host injection", async () => {
-  const sid = "retain-block-test-" + Date.now();
-  sessionRetainBlocked("antigravity-cli", sid, true);
-  sessionRetainBlocked("codex", sid, true);
-  expect(sessionRetainBlocked("antigravity-cli", sid)).toBe(true);
-  expect(sessionRetainBlocked("codex", sid)).toBe(true);
+it("pauses globally without changing individual host settings", async () => {
+  const cfgFile = join(state.home, "global-retain.json");
+  process.env.HINDSIGHT_CONFIG = cfgFile;
+  const raw = { harnesses: { codex: { sessionRetainPaused: true } } };
+  writeFileSync(cfgFile, JSON.stringify(raw));
+  await executeProcessRequest(cfg, 19100, request("retain-disable"), file);
+  expect((await publishProcessState(cfg, 19100, file)).injection.sessionRetainPaused).toBe(true);
+  expect(JSON.parse(readFileSync(cfgFile, "utf8"))).toEqual({ ...raw, sessionRetainPaused: true });
 
-  await executeProcessRequest(
-    cfg,
-    19100,
-    { id: "1795380000007-abcdefghij", action: "host-enable", host: "antigravity-cli" },
-    file
-  );
-  expect(sessionRetainBlocked("antigravity-cli", sid)).toBe(false);
-  expect(sessionRetainBlocked("codex", sid)).toBe(true);
+  const enableReq = { id: "1795380000001-abcdefghij", action: "retain-enable" as const };
+  await executeProcessRequest(cfg, 19100, enableReq, file);
+  const { injection } = await publishProcessState(cfg, 19100, file);
+  expect(injection.sessionRetainPaused).toBe(false);
+  expect(injection.hosts.find(({ name }) => name === "codex")?.sessionRetainPaused).toBe(true);
+  expect(JSON.parse(readFileSync(cfgFile, "utf8"))).toEqual({ ...raw, sessionRetainPaused: false });
+});
 
-  await executeProcessRequest(
-    cfg,
-    19100,
-    { id: "1795380000008-abcdefghij", action: "injection-enable" },
-    file
+it("migrates a verified legacy pause and leaves independently disabled hosts off", async () => {
+  const base = join(state.home, ".hindsight");
+  const receipts = join(base, "magpie", "requests");
+  mkdirSync(receipts, { recursive: true });
+  const cfgFile = join(base, "coding-agent.json");
+  writeFileSync(
+    cfgFile,
+    JSON.stringify({
+      disabled: true,
+      sessionRetainPaused: false,
+      harnesses: { codex: { disabled: true } },
+    })
   );
-  expect(sessionRetainBlocked("codex", sid)).toBe(false);
+  writeFileSync(
+    join(receipts, "1795380000001-abcdefghij.json"),
+    JSON.stringify({ action: "injection-disable", phase: "done" })
+  );
+  const { injection } = await publishProcessState(cfg, 19100, file);
+  expect(injection.sessionRetainPaused).toBe(false);
+  expect(injection.hosts.find(({ name }) => name === "codex")?.integrationDisabled).toBe(true);
+  expect(JSON.parse(readFileSync(cfgFile, "utf8"))).toEqual({
+    sessionRetainPaused: false,
+    magpieRetainMigrated: true,
+    harnesses: { codex: { disabled: true } },
+  });
+});
+
+it("installs and uninstalls supported hosts", async () => {
+  const hostUninstallReq = {
+    id: "1795380000004-abcdefghij",
+    action: "host-uninstall" as const,
+    host: "antigravity-cli",
+  };
+  await executeProcessRequest(cfg, 19100, hostUninstallReq, file);
+  expect(runHostInstaller).toHaveBeenCalledWith("uninstall", "antigravity-cli");
+
+  const hostInstallReq = {
+    id: "1795380000005-abcdefghij",
+    action: "host-install" as const,
+    host: "claude-code",
+  };
+  vi.mocked(runHostInstaller).mockResolvedValueOnce({
+    version: "0.9.1",
+    warnings: [
+      "codex: add `hooks = true` under your existing [features] section in ~/.codex/config.toml",
+    ],
+  });
+  await executeProcessRequest(cfg, 19100, hostInstallReq, file);
+  expect(runHostInstaller).toHaveBeenCalledWith("install", "claude-code");
+  expect(
+    (await publishProcessState(cfg, 19100, file, hostInstallReq)).operation?.message
+  ).toContain("add `hooks = true`");
+
+  await expect(
+    executeProcessRequest(
+      cfg,
+      19100,
+      { id: "1795380000006-abcdefghij", action: "host-uninstall", host: "unknown-host" },
+      file
+    )
+  ).rejects.toThrow("Invalid host");
 });
 
 it("leaves unconfigured apiUrl empty and persists set-api-url as self-hosted", async () => {

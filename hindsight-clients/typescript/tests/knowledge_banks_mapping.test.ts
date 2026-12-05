@@ -13,15 +13,9 @@ import * as sdk from "../generated/sdk.gen";
 vi.mock("../generated/sdk.gen");
 
 const mockedSearch = sdk.searchKnowledgeBank as MockedFunction<typeof sdk.searchKnowledgeBank>;
-const mockedTexts = sdk.ingestKnowledgeTexts as MockedFunction<
-  typeof sdk.ingestKnowledgeTexts
->;
-const mockedFiles = sdk.ingestKnowledgeFiles as MockedFunction<
-  typeof sdk.ingestKnowledgeFiles
->;
-const mockedDocs = sdk.listKnowledgeDocuments as MockedFunction<
-  typeof sdk.listKnowledgeDocuments
->;
+const mockedTexts = sdk.ingestKnowledgeTexts as MockedFunction<typeof sdk.ingestKnowledgeTexts>;
+const mockedFiles = sdk.ingestKnowledgeFiles as MockedFunction<typeof sdk.ingestKnowledgeFiles>;
+const mockedDocs = sdk.listKnowledgeDocuments as MockedFunction<typeof sdk.listKnowledgeDocuments>;
 const mockedConfig = sdk.updateKnowledgeBankConfig as MockedFunction<
   typeof sdk.updateKnowledgeBankConfig
 >;

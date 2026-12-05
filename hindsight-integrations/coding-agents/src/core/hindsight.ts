@@ -277,6 +277,15 @@ export class RateLimitedError extends Error {
   }
 }
 
+class HindsightHttpError extends Error {
+  constructor(
+    readonly status: number,
+    message: string
+  ) {
+    super(message);
+  }
+}
+
 /** Parse a `Retry-After` header (delta-seconds or HTTP-date) into ms; 0 when absent or unusable. */
 export function retryAfterMs(header: string | null | undefined): number {
   if (!header) return 0;
@@ -441,7 +450,12 @@ export interface EngineeringMemory {
   edited_at?: string | null;
   invalidated_at?: string | null;
   invalidation_reason?: string | null;
-  scores?: { semantic?: number | null; keyword?: number | null };
+  scores?: {
+    final?: number | null;
+    reranker?: number | null;
+    semantic?: number | null;
+    keyword?: number | null;
+  };
 }
 
 export const DEFAULT_RECALL_OPTIONS: Record<string, unknown> = {
@@ -490,16 +504,34 @@ const RATE_LIMIT_BACKOFF_MS = 1000;
  * Applied inside `getPage`, not by the read tool: it used to live in page-tools, which left
  * `getPage` itself returning both copies to any other caller (#4836).
  */
+function stripMarkdownFrontmatter(markdown: string): string {
+  const stripped = markdown.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n*/, "").trim();
+  return stripped || markdown;
+}
+
+function conciseDescription(sourceQuery?: string): string | undefined {
+  if (!sourceQuery) return undefined;
+  const trimmed = sourceQuery.replace(/\s*Scope this page to [\s\S]*$/i, "").trim();
+  return trimmed || sourceQuery.trim();
+}
+
 function shapePage(page: unknown): unknown {
   const p = (page ?? {}) as Record<string, unknown>;
-  const body = typeof p.body === "string" && p.body.trim() ? p.body : p.markdown;
+  const rawBody =
+    typeof p.body === "string" && p.body.trim()
+      ? p.body
+      : typeof p.markdown === "string"
+        ? stripMarkdownFrontmatter(p.markdown)
+        : p.markdown;
+  const description =
+    typeof p.description === "string" ? conciseDescription(p.description) : undefined;
   return {
     id: p.id,
     name: p.name,
-    ...(p.description ? { description: p.description } : {}),
+    ...(description ? { description } : {}),
     ...(Array.isArray(p.tags) && p.tags.length ? { tags: p.tags } : {}),
     ...(p.timestamp ? { last_updated_at: p.timestamp } : {}),
-    body,
+    body: rawBody,
   };
 }
 
@@ -780,15 +812,17 @@ export class HindsightClient {
     const payload = body ? JSON.stringify(body) : undefined;
     let r: Response;
     for (let attempt = 0, waited = 0; ; attempt++) {
-      r = await this.fetchWithAuth(
-        url,
-        {
-          method,
-          body: payload,
-          signal: AbortSignal.timeout(timeoutMs),
-        },
-        timeoutMs
-      );
+      const signal = AbortSignal.timeout(timeoutMs);
+      try {
+        r = await this.fetchWithAuth(url, { method, body: payload, signal }, timeoutMs);
+      } catch (error) {
+        if (signal.aborted) {
+          const timeout = new Error(`Hindsight HTTP ${method} timed out after ${timeoutMs} ms.`);
+          timeout.name = "TimeoutError";
+          throw timeout;
+        }
+        throw error;
+      }
       if (r.status !== 429 || tolerate.includes(429)) break;
       const asked = retryAfterMs(r.headers.get("retry-after"));
       const backoff = Math.min(RETRY_AFTER_CEILING_MS, RATE_LIMIT_BACKOFF_MS * 2 ** attempt);
@@ -799,7 +833,8 @@ export class HindsightClient {
       waited += wait;
     }
     if (!r.ok && r.status !== 404 && !tolerate.includes(r.status))
-      throw new Error(
+      throw new HindsightHttpError(
+        r.status,
         // Query dropped: an encoded search query filled the 200-char error cap and pushed the
         // status and the server's reason out of the tool error (#6341).
         `${method} ${url.split("?")[0]} -> ${r.status} ${await r.text()}${this.authHint(r.status)}`
@@ -910,7 +945,18 @@ export class HindsightClient {
     });
   }
 
+  private sharedBankMinScores(): Record<string, unknown> | undefined {
+    const existing =
+      this.recallOptions.min_scores && typeof this.recallOptions.min_scores === "object"
+        ? (this.recallOptions.min_scores as Record<string, unknown>)
+        : undefined;
+    if (!this.projectTag) return existing;
+    if (existing && typeof existing.keyword === "number") return existing;
+    return { ...(existing ?? {}), keyword: 12 };
+  }
+
   async engineeringRecords(query: string, maxResults = 20): Promise<EngineeringMemory[]> {
+    const minScores = this.sharedBankMinScores();
     const response = await this.req(
       "POST",
       this.bankUrl("/memories/recall"),
@@ -919,6 +965,8 @@ export class HindsightClient {
         types: ["world", "experience"],
         budget: "mid",
         max_tokens: 12000,
+        include: { entities: null },
+        ...(minScores ? { min_scores: minScores } : {}),
         ...this.readScope(),
       },
       [],
@@ -969,13 +1017,30 @@ export class HindsightClient {
       reason?: string;
     }
   ): Promise<EngineeringMemory> {
-    const response = await this.req(
-      "PATCH",
-      this.bankUrl(`/memories/${encodeURIComponent(id)}`),
-      update
-    );
-    if (!response.ok) throw new Error(`Memory ${id} is no longer available.`);
-    return (await response.json()) as EngineeringMemory;
+    try {
+      const response = await this.req(
+        "PATCH",
+        this.bankUrl(`/memories/${encodeURIComponent(id)}`),
+        update
+      );
+      if (response.status === 404) {
+        throw new HindsightHttpError(404, `Memory ${id} is no longer available (HTTP 404).`);
+      }
+      return (await response.json()) as EngineeringMemory;
+    } catch (error) {
+      if (
+        error instanceof RateLimitedError ||
+        (error instanceof HindsightHttpError &&
+          [400, 401, 403, 404, 409, 422].includes(error.status))
+      ) {
+        throw error;
+      }
+      // The API can commit the mutation before response handling fails. Do not replay the PATCH.
+      throw new Error(
+        `Edit outcome unknown for ${id}. The write may have committed. Check hindsight_recall with memory_id before retrying.`,
+        { cause: error }
+      );
+    }
   }
 
   /**
@@ -1389,6 +1454,7 @@ export class HindsightClient {
    * importers for a cosmetic gain. The doc above is the contract, not the name.
    */
   async recallObservations(query: string, opts: { timeoutMs: number }): Promise<string[]> {
+    const minScores = this.sharedBankMinScores();
     const r = await this.req(
       "POST",
       this.bankUrl("/memories/recall"),
@@ -1396,7 +1462,13 @@ export class HindsightClient {
       // config that could replace the goal with a fixed string would silently recall for the
       // wrong question on every turn.
       this.projectTag
-        ? { ...this.recallOptions, tag_groups: undefined, query, ...this.readScope() }
+        ? {
+            ...this.recallOptions,
+            ...(minScores ? { min_scores: minScores } : {}),
+            tag_groups: undefined,
+            query,
+            ...this.readScope(),
+          }
         : { ...this.recallOptions, ...this.tagFilter, query },
       [],
       opts.timeoutMs
@@ -1477,9 +1549,18 @@ export class HindsightClient {
    * The bank's page tree (folders + pages, nested). The tree carries names and source
    * queries but NOT synthesized content or staleness (see `TREE`), so it is cheap enough to poll.
    */
-  async tree(timeoutMs?: number): Promise<PageNode[]> {
+  async tree(timeoutMs?: number, compact = false): Promise<PageNode[]> {
     if (this.pagesSupported === false) throw new PagesUnavailableError();
-    const r = await this.pagesReq("GET", TREE, undefined, [], timeoutMs);
+    let r = await this.pagesReq(
+      "GET",
+      compact ? "/tree?detail=compact" : TREE,
+      undefined,
+      compact ? [422] : [],
+      timeoutMs
+    );
+    if (compact && r?.status === 422) {
+      r = await this.pagesReq("GET", TREE, undefined, [], timeoutMs);
+    }
     if (!r) throw new PagesUnavailableError();
     // Bank not created yet: it genuinely has no pages, and the capability stays UNKNOWN so the
     // next call (after the first retain mints the bank) asks again instead of short-circuiting.
@@ -1501,23 +1582,26 @@ export class HindsightClient {
    * page read/update in this client goes through the same page ids, so a page id from
    * here, from `searchPages`, or from a `[[page:<id>]]` link all resolve identically.
    */
-  async listPages(opts: { timeoutMs?: number; allProjects?: boolean } = {}): Promise<unknown> {
+  async listPages(
+    opts: { timeoutMs?: number; allProjects?: boolean; compact?: boolean } = {}
+  ): Promise<unknown> {
     const items: { id: string; name: string; description?: string; folder?: string }[] = [];
     const walk = (nodes: PageNode[], folder?: string): void => {
       for (const n of nodes) {
         if (!n?.id || !n?.name) continue;
         if (n.kind === "page") {
+          const description = opts.compact ? undefined : conciseDescription(n.description);
           items.push({
             id: n.id,
             name: n.name,
-            ...(n.description ? { description: n.description } : {}),
+            ...(description ? { description } : {}),
             ...(folder ? { folder } : {}),
           });
         }
         if (n.children?.length) walk(n.children, n.kind === "folder" ? n.name : folder);
       }
     };
-    const roots = await this.tree(opts.timeoutMs);
+    const roots = await this.tree(opts.timeoutMs, Boolean(opts.compact));
     const project = opts.allProjects ? undefined : this.projectFolderName();
     if (project) {
       const folder = roots.find((node) => node.kind === "folder" && node.name === project);
@@ -1542,7 +1626,7 @@ export class HindsightClient {
     const allProjects = typeof allProjectsOrOpts === "boolean" ? allProjectsOrOpts : false;
     const opts = typeof allProjectsOrOpts === "object" ? allProjectsOrOpts : maybeOpts;
     if (this.projectTag && !allProjects) {
-      const pages = (await this.listPages({ timeoutMs: opts.timeoutMs })) as {
+      const pages = (await this.listPages({ timeoutMs: opts.timeoutMs, compact: true })) as {
         items: { id: string }[];
       };
       if (!pages.items.some((page) => page.id === pageId))
@@ -1589,7 +1673,7 @@ export class HindsightClient {
       this.projectTag && !opts.allProjects
         ? `&tags=${encodeURIComponent(this.projectTag)}&tags_match=all_strict`
         : "";
-    const q = `?q=${encodeURIComponent(query)}&limit=${opts.limit ?? this.pageSearchLimit}${tag}`;
+    const q = `?q=${encodeURIComponent(query)}&limit=${opts.limit ?? this.pageSearchLimit}&concise=true${tag}`;
     const r = await this.pagesReq("GET", `/search${q}`, undefined, [], opts.timeoutMs);
     // Routed through the same check as every other page endpoint. Without it a server with no
     // pages API parsed its own 404 body into zero hits and reported "nothing matched"
@@ -1607,7 +1691,7 @@ export class HindsightClient {
     };
     let hits = j.results ?? [];
     if (tag && hits.length) {
-      const pages = (await this.listPages({ timeoutMs: opts.timeoutMs })) as {
+      const pages = (await this.listPages({ timeoutMs: opts.timeoutMs, compact: true })) as {
         items: { id: string }[];
       };
       const ids = new Set(pages.items.map((page) => page.id));

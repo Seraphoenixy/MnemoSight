@@ -2,7 +2,8 @@
 Request context for memory system operations.
 """
 
-from dataclasses import dataclass, field
+import copy
+from dataclasses import dataclass, field, fields
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -66,6 +67,23 @@ class RequestContext:
     # three identity lookups per request for a single caller. Scoped to this
     # object, which the transports build per request; `internal` and
     authenticated_schema: str | None = None
+
+    def derive(self, **changes: object) -> "RequestContext":
+        """A copy of this context with ``changes`` applied to its fields.
+
+        Use this rather than ``dataclasses.replace``, which builds a new instance from the declared
+        fields only: anything a TenantExtension attached to the context while authenticating it (an
+        access scope, for instance) would be missing from the copy, and a validator that reads it
+        would see a caller it knows less about than the one who made the request. The copy shares
+        the field values it does not change, exactly as ``replace`` does.
+        """
+        unknown = set(changes) - {f.name for f in fields(self)}
+        if unknown:
+            raise TypeError(f"RequestContext has no field(s): {', '.join(sorted(unknown))}")
+        derived = copy.copy(self)
+        for name, value in changes.items():
+            setattr(derived, name, value)
+        return derived
 
     def raise_if_cancelled(self) -> None:
         """Abort the current operation if its cancellation token has fired.

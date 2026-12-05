@@ -121,7 +121,24 @@ const ENGINEERING_ADMISSION_RULE =
   'the product with "[project:<id>] "; retain the host scope for conclusions about the maintenance workflow. ' +
   "If ownership cannot be established, omit the scoped fact from active memory and preserve the transcript.";
 
-export const CONVERSATION_MISSION = PRE_ADMISSION_CONVERSATION_MISSION + ENGINEERING_ADMISSION_RULE;
+const PRE_GENERAL_SHARED_SCOPE_CONVERSATION_MISSION =
+  PRE_ADMISSION_CONVERSATION_MISSION + ENGINEERING_ADMISSION_RULE;
+
+const GENERAL_SHARED_SCOPE_RULE =
+  ' Tighten "[shared] " admission to genuinely cross-project reusable knowledge: ' +
+  "use \"[shared] \" for cross-repository troubleshooting methods, runtime/OS/shell/database/tool constraints, " +
+  "and domain-agnostic engineering or specification/requirement-writing principles (such as condition-first/" +
+  "action-second clause structure, single observable action per clause, and self-contained clauses) that remain " +
+  "valid without any single repository's private code, paths, hardware registers, or project-only units. " +
+  "When a rule mixes a general principle with project-specific registers, schemas, or scripts, emit the " +
+  'repository-independent principle as "[shared] " (stripping single-repo identifiers) and route the ' +
+  'project-specific part to "[project:<id>] " or the host project. ' +
+  'Never emit "[shared] " for a single repository\'s own implementation, patches, release artifacts, ' +
+  "installer/MCP wiring changes, or deployment steps — including Hindsight/MnemoSight/Magpie's own codebase " +
+  "when working on or inspecting that repository (route those to the repository's project scope instead).";
+
+export const CONVERSATION_MISSION =
+  PRE_GENERAL_SHARED_SCOPE_CONVERSATION_MISSION + GENERAL_SHARED_SCOPE_RULE;
 
 const PRE_REUSABLE_EXPERIENCE_INSTRUCTION_RULE =
   "Never emit both a world fact and an assistant fact for the same " +
@@ -188,8 +205,11 @@ const PRE_TRANSIENT_OPS_CONVERSATION_INSTRUCTIONS =
 const PRE_ADMISSION_CONVERSATION_INSTRUCTIONS =
   PRE_TRANSIENT_OPS_CONVERSATION_INSTRUCTIONS + TRANSIENT_OPERATIONS_FILTER_RULE;
 
-export const CONVERSATION_INSTRUCTIONS =
+const PRE_GENERAL_SHARED_SCOPE_CONVERSATION_INSTRUCTIONS =
   PRE_ADMISSION_CONVERSATION_INSTRUCTIONS + ENGINEERING_ADMISSION_RULE;
+
+export const CONVERSATION_INSTRUCTIONS =
+  PRE_GENERAL_SHARED_SCOPE_CONVERSATION_INSTRUCTIONS + GENERAL_SHARED_SCOPE_RULE;
 
 export const REFLECT_MISSION =
   "You are a debugging assistant with the project's past decisions in memory (git rationale and " +
@@ -238,7 +258,7 @@ const PRE_ADMISSION_ENGINEERING_OBSERVATIONS_MISSION =
   "unstated causes, or invent a broad rule without direct evidence; better to omit an ungrounded " +
   "fragment than to invent a conclusion.";
 
-const ENGINEERING_OBSERVATIONS_MISSION =
+const PRE_GENERAL_SHARED_SCOPE_ENGINEERING_OBSERVATIONS_MISSION =
   PRE_ADMISSION_ENGINEERING_OBSERVATIONS_MISSION +
   " Leave a source fact on its own when a new observation would only paraphrase it. Create or update an " +
   "observation when it integrates independent evidence, clarifies applicability, or records an evidenced " +
@@ -246,6 +266,13 @@ const ENGINEERING_OBSERVATIONS_MISSION =
   "explicitly corrects a cause or replaces a state, update the existing observation with the verified " +
   "conclusion and keep the older interpretation only as dated context when needed. Use the project " +
   "the conclusion describes and preserve the source references.";
+
+const ENGINEERING_OBSERVATIONS_MISSION =
+  PRE_GENERAL_SHARED_SCOPE_ENGINEERING_OBSERVATIONS_MISSION +
+  " For cross-project shared observations, retain only repository-independent principles, trigger conditions, " +
+  "and verified methods (including domain-agnostic specification/requirement-writing principles), stripping " +
+  "single-repository identifiers, paths, and patches; do not merge Hindsight/MnemoSight or single-project " +
+  "implementation details into shared observations.";
 
 export const OBSERVATIONS_MISSION =
   "Synthesize durable engineering knowledge — recurring patterns, conventions, module responsibilities, " +
@@ -499,9 +526,11 @@ const PAGE_TAXONOMY: readonly PageSpec[] = [
 export const SHARED_PLAYBOOKS_PAGE: PageSpec = {
   name: "Shared engineering playbooks",
   source_query:
-    "Which cross-project troubleshooting methods, runtime/OS/shell/database constraints, and " +
-    "reusable engineering conventions apply across repositories? Include trigger conditions, " +
-    "verified methods or fallbacks, and rationale. Keep items concise and de-duplicated.",
+    "Which cross-project troubleshooting methods, runtime/OS/shell/database constraints, reusable " +
+    "engineering conventions, and domain-agnostic specification/requirement-writing principles apply " +
+    "across repositories? Include trigger conditions, verified methods or fallbacks, and rationale. " +
+    "Exclude single-repository implementation details, patches, or project-specific register/file layouts. " +
+    "Keep items concise and de-duplicated.",
   tags: ["scope:shared"],
 };
 
@@ -1009,7 +1038,8 @@ export function codingBankManifest(
     (current.observations_mission === LEGACY_ENGINEERING_OBSERVATIONS_MISSION ||
       current.observations_mission === PRE_TRANSIENT_OPS_ENGINEERING_OBSERVATIONS_MISSION ||
       current.observations_mission === PREVIOUS_ENGINEERING_OBSERVATIONS_MISSION ||
-      current.observations_mission === PRE_ADMISSION_ENGINEERING_OBSERVATIONS_MISSION)
+      current.observations_mission === PRE_ADMISSION_ENGINEERING_OBSERVATIONS_MISSION ||
+      current.observations_mission === PRE_GENERAL_SHARED_SCOPE_ENGINEERING_OBSERVATIONS_MISSION)
   ) {
     // Upgrade only the exact mission this plugin previously seeded. A bank owner who rewrote it
     // keeps their wording, following the same additive rule as the rest of the manifest.
@@ -1045,7 +1075,8 @@ export function codingBankManifest(
         have.retain_mission === PRE_SELF_CONTAINED_CONVERSATION_MISSION ||
         have.retain_mission === PRE_SHARED_SCOPE_V2_CONVERSATION_MISSION ||
         have.retain_mission === PRE_TRANSIENT_OPS_CONVERSATION_MISSION ||
-        have.retain_mission === PRE_ADMISSION_CONVERSATION_MISSION) &&
+        have.retain_mission === PRE_ADMISSION_CONVERSATION_MISSION ||
+        have.retain_mission === PRE_GENERAL_SHARED_SCOPE_CONVERSATION_MISSION) &&
       have.retain_extraction_mode === def.retain_extraction_mode &&
       have.retain_chunk_size === def.retain_chunk_size &&
       (have.retain_custom_instructions === LEGACY_CONVERSATION_INSTRUCTIONS ||
@@ -1055,7 +1086,8 @@ export function codingBankManifest(
         have.retain_custom_instructions === PRE_SELF_CONTAINED_CONVERSATION_INSTRUCTIONS ||
         have.retain_custom_instructions === PRE_SHARED_SCOPE_V2_CONVERSATION_INSTRUCTIONS ||
         have.retain_custom_instructions === PRE_TRANSIENT_OPS_CONVERSATION_INSTRUCTIONS ||
-        have.retain_custom_instructions === PRE_ADMISSION_CONVERSATION_INSTRUCTIONS)
+        have.retain_custom_instructions === PRE_ADMISSION_CONVERSATION_INSTRUCTIONS ||
+        have.retain_custom_instructions === PRE_GENERAL_SHARED_SCOPE_CONVERSATION_INSTRUCTIONS)
     ) {
       // Upgrade only exact prompts previously emitted by this plugin. An owner-edited mission,
       // mode, chunk size or instruction set remains unchanged.

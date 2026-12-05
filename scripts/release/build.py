@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import json
 import os
 import shutil
 import subprocess
@@ -13,7 +12,6 @@ ROOT = Path(__file__).resolve().parents[2]
 CP_DIR = ROOT / "hindsight-control-plane"
 API_DIR = ROOT / "hindsight-api-slim"
 CODING_AGENTS_DIR = ROOT / "hindsight-integrations" / "coding-agents"
-MAGPIE_DIR = CODING_AGENTS_DIR / "magpie"
 PKG_UI_DIR = API_DIR / "hindsight_api" / "ui"
 RELEASE_DIR = ROOT / "dist"
 
@@ -21,59 +19,9 @@ PACKAGE_NAME = "mnemosight_api"
 PACKAGE_DIST_NAME = "mnemosight-api"
 PACKAGE_VERSION = "1.2.3"
 
-CLIENT_FILES = (
-    "dist",
-    "hooks",
-    "skill",
-    "index.js",
-    "package.json",
-    "plugin.json",
-    "cordis.patch.yml",
-    "README.md",
-)
-
 SERVER_FILES = ("README.md", "pyproject.toml", "setup.py", "MANIFEST.in")
 
 EXCLUDED_SUFFIXES = {".pyc", ".pyo", ".pyd", ".so"}
-
-
-def _copy_client(outdir: Path) -> Path:
-    """Stage the client as a directory; callers upload it without packing."""
-    manifest = json.loads((CODING_AGENTS_DIR / "package.json").read_text(encoding="utf-8"))
-    destination = outdir / f"mnemosight-coding-agents-{manifest['version']}"
-    if destination.exists():
-        shutil.rmtree(destination)
-    destination.mkdir(parents=True)
-
-    missing = [name for name in CLIENT_FILES if not (CODING_AGENTS_DIR / name).exists()]
-    if missing:
-        raise FileNotFoundError(f"Coding Agents build is missing: {', '.join(missing)}")
-    for name in CLIENT_FILES:
-        source = CODING_AGENTS_DIR / name
-        if source.is_dir():
-            shutil.copytree(source, destination / name)
-        else:
-            shutil.copy2(source, destination / name)
-
-    if not MAGPIE_DIR.is_dir():
-        raise FileNotFoundError(f"Magpie build is missing: {MAGPIE_DIR}")
-    shutil.copytree(
-        MAGPIE_DIR,
-        destination / "magpie",
-        ignore=shutil.ignore_patterns(".runtime"),
-    )
-
-    required = (
-        destination / "dist" / "build-id",
-        destination / "dist" / "installer.js",
-        destination / "magpie" / "dist" / "index.js",
-        destination / "magpie" / "page" / "index.html",
-    )
-    absent = [str(path) for path in required if not path.is_file()]
-    if absent:
-        raise FileNotFoundError(f"Client staging is incomplete: {', '.join(absent)}")
-    print(f"Built unpacked client -> {destination}")
-    return destination
 
 
 def _copy_server(outdir: Path) -> Path:
@@ -149,8 +97,11 @@ def main() -> int:
     if not args.skip_client:
         assert npm_bin is not None
         print("Building coding-agent and Magpie integration")
-        subprocess.run([npm_bin, "run", "build"], cwd=str(CODING_AGENTS_DIR), check=True)
-        _copy_client(outdir)
+        subprocess.run(
+            [npm_bin, "run", "build", "--", "--outdir", str(outdir.resolve())],
+            cwd=CODING_AGENTS_DIR,
+            check=True,
+        )
 
     if not args.skip_ui:
         if npm_bin is None:

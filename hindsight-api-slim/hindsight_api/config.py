@@ -999,6 +999,7 @@ ENV_CONSOLIDATION_SOURCE_FACTS_MAX_TOKENS_PER_OBSERVATION = (
 )
 ENV_CONSOLIDATION_RECALL_BUDGET = "HINDSIGHT_API_CONSOLIDATION_RECALL_BUDGET"
 ENV_CONSOLIDATION_MAX_ATTEMPTS = "HINDSIGHT_API_CONSOLIDATION_MAX_ATTEMPTS"
+ENV_CONSOLIDATION_MAX_OUTAGE_RETRIES = "HINDSIGHT_API_CONSOLIDATION_MAX_OUTAGE_RETRIES"
 ENV_CONSOLIDATION_USE_DECISION_MODEL = "HINDSIGHT_API_CONSOLIDATION_USE_DECISION_MODEL"
 ENV_OBSERVATIONS_MISSION = "HINDSIGHT_API_OBSERVATIONS_MISSION"
 ENV_MAX_OBSERVATIONS_PER_SCOPE = "HINDSIGHT_API_MAX_OBSERVATIONS_PER_SCOPE"
@@ -2079,6 +2080,8 @@ DEFAULT_REFLECT_DEFAULT_OPTIONS: dict | None = None
 DEFAULT_MENTAL_MODEL_HISTORY_MAX_ENTRIES = 50
 DEFAULT_OBSERVATION_HISTORY_MAX_ENTRIES = 50
 DEFAULT_CONSOLIDATION_MAX_ATTEMPTS = 3  # Outer retry attempts for consolidation LLM batch calls
+# Runs a provider outage may stop on one memory before it is marked failed (#7025 follow-up)
+DEFAULT_CONSOLIDATION_MAX_OUTAGE_RETRIES = 5
 DEFAULT_CONSOLIDATION_BATCH_SIZE = 50  # Memories to load per batch (internal memory optimization)
 DEFAULT_CONSOLIDATION_MAX_MEMORIES_PER_ROUND = (
     100  # Max memories per consolidation round (0 = unlimited). Limits how long one bank holds a worker slot.
@@ -3842,6 +3845,7 @@ class HindsightConfig:
     consolidation_source_facts_max_tokens: int
     consolidation_source_facts_max_tokens_per_observation: int
     consolidation_max_attempts: int
+    consolidation_max_outage_retries: int
     observations_mission: str | None
     consolidation_group_by_conclusion: bool
     max_observations_per_scope: int
@@ -5702,6 +5706,10 @@ class HindsightConfig:
             ),
             consolidation_max_attempts=int(
                 os.getenv(ENV_CONSOLIDATION_MAX_ATTEMPTS, str(DEFAULT_CONSOLIDATION_MAX_ATTEMPTS))
+            ),
+            # At least 1: 1 marks a fact failed on its first outage, as before #7025.
+            consolidation_max_outage_retries=max(
+                1, int(os.getenv(ENV_CONSOLIDATION_MAX_OUTAGE_RETRIES, str(DEFAULT_CONSOLIDATION_MAX_OUTAGE_RETRIES)))
             ),
             observations_mission=os.getenv(ENV_OBSERVATIONS_MISSION) or DEFAULT_OBSERVATIONS_MISSION,
             consolidation_group_by_conclusion=False,

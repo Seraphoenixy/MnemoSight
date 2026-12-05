@@ -19,9 +19,7 @@ import * as sdk from "../generated/sdk.gen";
 vi.mock("../generated/sdk.gen");
 
 const mockedExport = sdk.exportBankTransfer as MockedFunction<typeof sdk.exportBankTransfer>;
-const mockedExportDocuments = sdk.exportDocuments as MockedFunction<
-  typeof sdk.exportDocuments
->;
+const mockedExportDocuments = sdk.exportDocuments as MockedFunction<typeof sdk.exportDocuments>;
 const mockedImport = sdk.importBankTransfer as MockedFunction<typeof sdk.importBankTransfer>;
 const mockedStatus = sdk.getOperationStatus as MockedFunction<typeof sdk.getOperationStatus>;
 const mockedClone = sdk.cloneBank as MockedFunction<typeof sdk.cloneBank>;

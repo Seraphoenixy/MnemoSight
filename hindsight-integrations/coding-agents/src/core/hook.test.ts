@@ -265,7 +265,7 @@ describe("buildHookOutput", () => {
     });
     await vi.waitFor(() => expect(client.recallObservations).toHaveBeenCalled());
     // Recall has not answered, yet the page list already went out with its own limit.
-    expect(client.listPages).toHaveBeenCalledWith({ timeoutMs: 1234 });
+    expect(client.listPages).toHaveBeenCalledWith({ timeoutMs: 1234, compact: true });
     finishRecall(["RECALL_ANSWER"]);
     const out = await pending;
     expect(out.pages.map((p) => p.title)).toEqual(["Uploader guide"]);

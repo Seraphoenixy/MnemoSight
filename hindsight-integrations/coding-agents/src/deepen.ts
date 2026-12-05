@@ -41,6 +41,7 @@ import { pool } from "./core/util";
 import { getHarness, HARNESS_NAMES } from "./harness/registry";
 import { diag } from "./core/diag";
 import { buildRetainStamp } from "./core/retain-stamp";
+import { sessionRetainBlocked } from "./core/session-cache";
 import { describeError, log as plog, setLogLevel } from "./core/log";
 
 const DIFF_BATCH = 50; // per-run cap on per-commit diff ingestion (bounded session cost)
@@ -188,12 +189,15 @@ async function main() {
     // in only one of the two places would leave the opt-out cosmetic. Git ingest, pages
     // and bank configuration below are untouched by it.
     let sessions: ChatSession[] = [];
-    if (!cfg.retainSessions) {
-      log("[chat] retainSessions: false — skipping conversation import");
+    if (cfg.sessionRetainPaused || !cfg.retainSessions) {
+      log("[chat] session write-back disabled — skipping conversation import");
     } else if (CONV || cfg.importChatHistory) {
       const chatIds = await client.listChatDocumentIds().catch(() => new Set<string>());
       const all = await harness.chatReader.read({ conversations: CONV, repo: REPO });
-      sessions = all.filter((s, i) => !chatIds.has(`chat:${s.id || `s${i}`}`));
+      sessions = all.filter(
+        (s, i) =>
+          !chatIds.has(`chat:${s.id || `s${i}`}`) && (!s.id || !sessionRetainBlocked(HARNESS, s.id))
+      );
       if (all.length !== sessions.length)
         log(
           `[chat] ${all.length - sessions.length} conversations already ingested — skipping those`

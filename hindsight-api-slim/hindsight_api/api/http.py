@@ -596,8 +596,8 @@ class IncludeOptions(BaseModel):
     """Options for including additional data in recall results."""
 
     entities: EntityIncludeOptions | None = Field(
-        default=EntityIncludeOptions(),
-        description="Include entity observations. Set to null to disable entity inclusion.",
+        default=None,
+        description="Include entity observations. Set to {} to enable, null to disable (default: disabled).",
     )
     chunks: ChunkIncludeOptions | None = Field(
         default=None, description="Include raw chunks. Set to {} to enable, null to disable (default: disabled)."
@@ -663,7 +663,7 @@ class RecallRequest(BaseModel):
     )
     include: IncludeOptions = FieldWithDefault(
         IncludeOptions,
-        description="Options for including additional data (entities are included by default)",
+        description="Options for including additional data (all disabled by default)",
     )
     tags: list[str] | None = Field(
         default=None,
@@ -2552,6 +2552,78 @@ class MemoryUnitListItem(OpenRowModel):
     )
 
 
+class MemoryUnitState(StrEnum):
+    """Curation state of a memory unit. A named enum, not a Literal, so generated clients
+    don't name it after the field (see ``ObservationTreeFileKind``)."""
+
+    VALID = "valid"
+    INVALIDATED = "invalidated"
+
+
+class MemoryUnitSourceMemory(OpenRowModel):
+    """A source fact an observation was consolidated from, as the detail view shows it."""
+
+    id: str = Field(description="Source memory unit ID")
+    text: str = Field(default="", description="The source fact text")
+    type: str | None = Field(default=None, description="Fact type of the source fact")
+    context: str | None = Field(default=None, description="Context the source fact was captured in")
+    occurred_start: str | None = Field(default=None, description="Start of the event interval (ISO 8601)")
+    mentioned_at: str | None = Field(default=None, description="When the source fact was mentioned (ISO 8601)")
+
+
+class MemoryUnitResponse(OpenRowModel):
+    """One memory unit, as GET and PATCH /memories/{memory_id} return it.
+
+    The routes answer with the store's dict as-is: they are served with
+    ``response_model_exclude_unset``, so a key the store did not emit (``history``,
+    ``source_memory_ids``, ``source_memories``, ``attachments``) stays absent rather than
+    turning into a null, and ``extra="allow"`` keeps any key not declared here.
+    """
+
+    # Only the id is required: a store that owns its rows renders this dict itself and may
+    # leave out keys, and validating the response must not turn that into a 500.
+    id: str = Field(description="Memory unit ID")
+    text: str = Field(default="", description="The fact text")
+    context: str = Field(default="", description="Context the memory was captured in")
+    date: str = Field(default="", description="Event date (ISO 8601), empty when unknown")
+    type: str | None = Field(default=None, description="Fact type: world, experience or observation")
+    mentioned_at: str | None = Field(default=None, description="When the memory was mentioned (ISO 8601)")
+    occurred_start: str | None = Field(default=None, description="Start of the event interval (ISO 8601)")
+    occurred_end: str | None = Field(default=None, description="End of the event interval (ISO 8601)")
+    entities: list[str] = FieldWithDefault(list, description="Canonical names of the entities the memory mentions")
+    document_id: str | None = Field(default=None, description="Source document ID")
+    chunk_id: str | None = Field(default=None, description="Source chunk ID")
+    tags: list[str] = FieldWithDefault(list, description="Tags on this memory unit")
+    metadata: dict[str, Any] = FieldWithDefault(dict, description="Arbitrary metadata stored with the memory")
+    observation_scopes: str | list[list[str]] | None = Field(
+        default=None, description="Observation scopes the memory was retained with"
+    )
+    state: MemoryUnitState = Field(
+        default=MemoryUnitState.VALID, description="Curation state: 'valid' or 'invalidated'"
+    )
+    invalidation_reason: str | None = Field(default=None, description="Why the fact was invalidated, if it was")
+    invalidated_at: str | None = Field(default=None, description="When the fact was invalidated (ISO 8601)")
+    edited_at: str | None = Field(default=None, description="When the fact was last edited by hand (ISO 8601)")
+    consolidated_at: str | None = Field(default=None, description="When consolidation last succeeded (ISO 8601)")
+    consolidation_failed_at: str | None = Field(
+        default=None, description="When consolidation last failed permanently (ISO 8601)"
+    )
+    history: list[Any] | None = Field(
+        default=None,
+        deprecated=True,
+        description="Deprecated, always empty, observations only. Use GET /memories/{memory_id}/history.",
+    )
+    source_memory_ids: list[str] | None = Field(
+        default=None, description="An observation's source facts. Absent for a source fact."
+    )
+    source_memories: list[MemoryUnitSourceMemory] | None = Field(
+        default=None, description="An observation's source facts, resolved. Absent for a source fact."
+    )
+    attachments: list[ChunkAttachment] | None = Field(
+        default=None, description="Attachments the memory came from. Omitted when there are none."
+    )
+
+
 class ListMemoryUnitsResponse(BaseModel):
     """Response model for list memory units endpoint."""
 
@@ -3764,12 +3836,13 @@ class PageSearchResult(BaseModel):
             "produced on the way out; the stored body stays empty and out of the search index."
         )
     )
-    score: float = Field(
+    score: float | None = Field(
+        default=None,
         description=(
             "Rank-fusion score in 0..1, where 1.0 means every search arm placed this page first. "
             "It reflects where the page ranked for this query, not how well its text matched, so "
             "it is only comparable within one result set."
-        )
+        ),
     )
     updated_at: str | None = None
 
@@ -3823,9 +3896,20 @@ def _page_tag_filter(
     return PageTagFilter(tags=tags or None, tags_match=tags_match, tag_groups=groups)
 
 
-def _build_page_tree(nodes: list[dict[str, Any]]) -> list[PageNode]:
+def _build_page_tree(nodes: list[dict[str, Any]], *, compact: bool = False) -> list[PageNode]:
     """Assemble the flat node list into a nested tree of roots."""
-    models = {n["id"]: _page_node_model(n) for n in nodes}
+    if compact:
+        models = {
+            n["id"]: PageNode(
+                id=n["id"],
+                kind=n["kind"],
+                name=n["name"],
+                parent_id=n.get("parent_id"),
+            )
+            for n in nodes
+        }
+    else:
+        models = {n["id"]: _page_node_model(n) for n in nodes}
     roots: list[PageNode] = []
     for node in nodes:
         model = models[node["id"]]
@@ -3943,9 +4027,7 @@ class OperationRuntimeState(BaseModel):
     """Live worker execution stage for an in-flight async operation."""
 
     stage: str = Field(description="Current or last reported worker stage (e.g. 'embedding.local').")
-    stage_started_at: str | None = Field(
-        default=None, description="ISO timestamp when the operation entered `stage`."
-    )
+    stage_started_at: str | None = Field(default=None, description="ISO timestamp when the operation entered `stage`.")
     worker_id: str | None = Field(default=None, description="Identifier of the worker executing this operation.")
 
 
@@ -5660,6 +5742,8 @@ def _register_routes(app: FastAPI, *, enforce_network_auth: bool) -> None:
         summary="Get memory unit",
         description="Get a single memory unit by ID with all its metadata including entities and tags. Note: the 'history' field is deprecated and always returns an empty list - use GET /memories/{memory_id}/history instead.",
         operation_id="get_memory",
+        response_model=MemoryUnitResponse,
+        response_model_exclude_unset=True,
         tags=["Memory"],
     )
     async def api_get_memory(
@@ -5695,6 +5779,8 @@ def _register_routes(app: FastAPI, *, enforce_network_auth: bool) -> None:
         "consolidation, and graph maintenance but kept for audit (reversible). "
         "Only world/experience facts can be curated; observations are derived.",
         operation_id="update_memory",
+        response_model=MemoryUnitResponse,
+        response_model_exclude_unset=True,
         tags=["Memory"],
     )
     @audited("update_memory")
@@ -7212,12 +7298,13 @@ def _register_routes(app: FastAPI, *, enforce_network_auth: bool) -> None:
         tag_filter: PageTagFilter = Depends(_page_tag_filter),
         # Own title, so generated clients give it its own type rather than merging it
         # with the mental-model endpoints' wider "Detail" enum.
-        detail: Literal["basic", "metadata"] = Query(
+        detail: Literal["basic", "metadata", "compact"] = Query(
             "metadata",
             title="Page Tree Detail",
             description=(
                 "Detail level: 'basic' (no staleness — skips a scan of each page's memories), "
-                "'metadata' (adds is_stale — the default)."
+                "'metadata' (adds is_stale — the default), "
+                "'compact' (only id, kind, name, parent_id, children — skips staleness and descriptions)."
             ),
         ),
         request_context: RequestContext = Depends(get_request_context),
@@ -7226,11 +7313,11 @@ def _register_routes(app: FastAPI, *, enforce_network_auth: bool) -> None:
         try:
             nodes = await app.state.memory.list_page_nodes(
                 bank_id=bank_id,
-                with_staleness=detail != "basic",
+                with_staleness=detail == "metadata",
                 tag_filter=tag_filter,
                 request_context=request_context,
             )
-            return PageTreeResponse(roots=_build_page_tree(nodes))
+            return PageTreeResponse(roots=_build_page_tree(nodes, compact=detail == "compact"))
         except OperationValidationError as e:
             raise HTTPException(status_code=e.status_code, detail=e.reason)
         except (AuthenticationError, HTTPException):
@@ -7431,16 +7518,34 @@ def _register_routes(app: FastAPI, *, enforce_network_auth: bool) -> None:
             int, Query(ge=1, description="Maximum results to return. Values above 50 are trimmed to 50."), trim_to(50)
         ] = 10,
         tag_filter: PageTagFilter = Depends(_page_tag_filter),
+        concise: bool = Query(
+            False,
+            description="When true, omit internal fields (mental_model_id, score) and trim source_query.",
+        ),
         request_context: RequestContext = Depends(get_request_context),
     ):
         """Return pages ranked by fused BM25 + vector relevance."""
         try:
+            from ..mcp_tools import _concise_page_description
+
             results = await app.state.memory.search_pages(
                 bank_id=bank_id, query=q, limit=limit, tag_filter=tag_filter, request_context=request_context
             )
+            if concise:
+                shaped = [
+                    PageSearchResult(
+                        id=r["id"],
+                        name=r["name"],
+                        source_query=_concise_page_description(r.get("source_query")),
+                        snippet=r.get("snippet", ""),
+                    )
+                    for r in results
+                ]
+            else:
+                shaped = [PageSearchResult(**r) for r in results]
             return PageSearchResponse(
-                results=[PageSearchResult(**r) for r in results],
-                total=len(results),
+                results=shaped,
+                total=len(shaped),
             )
         except OperationValidationError as e:
             raise HTTPException(status_code=e.status_code, detail=e.reason)

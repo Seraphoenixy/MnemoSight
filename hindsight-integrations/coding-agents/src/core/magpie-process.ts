@@ -21,17 +21,16 @@ import {
   VALID_HOST_NAMES,
   type HostInjectionState,
 } from "./magpie-hosts";
-import { clearRetainBlocked } from "./session-cache";
 
 export type ProcessAction =
   | "start"
   | "open"
   | "set-api-url"
-  | "injection-enable"
-  | "injection-disable"
+  | "retain-enable"
+  | "retain-disable"
   | "injection-update"
-  | "host-enable"
-  | "host-disable"
+  | "host-retain-enable"
+  | "host-retain-disable"
   | "host-install"
   | "host-uninstall"
   | "pake-start"
@@ -59,7 +58,7 @@ interface Operation extends ProcessRequest {
 }
 
 export interface InjectionState {
-  enabled: boolean;
+  sessionRetainPaused: boolean;
   configPath: string;
   versions: ReturnType<typeof inspectInjectionVersions>;
   hosts: HostInjectionState[];
@@ -82,11 +81,11 @@ const VALID_ACTIONS = new Set<ProcessAction>([
   "start",
   "open",
   "set-api-url",
-  "injection-enable",
-  "injection-disable",
+  "retain-enable",
+  "retain-disable",
   "injection-update",
-  "host-enable",
-  "host-disable",
+  "host-retain-enable",
+  "host-retain-disable",
   "host-install",
   "host-uninstall",
   "pake-start",
@@ -203,25 +202,80 @@ function writeRawConfig(mutator: (raw: Record<string, unknown>) => void): void {
   renameSync(temporary, configPath);
 }
 
-function readInjectionState(): InjectionState {
-  const configPath = codingAgentConfigPath();
-  const raw = readRawConfig();
-  const enabled = raw.disabled !== true;
-  return {
-    enabled,
-    configPath,
-    versions: inspectInjectionVersions(),
-    hosts: inspectHosts(raw, enabled),
-  };
-}
+function migrateLegacyInjectionPause(raw: Record<string, unknown>): void {
+  // Old receipts did not identify an overridden config path. Only migrate the default file.
+  if (process.env.HINDSIGHT_CONFIG || raw.magpieRetainMigrated === true) return;
+  const harnesses = raw.harnesses as Record<string, Record<string, unknown>> | undefined;
+  const disabledScopes = new Map<string, Record<string, unknown>>();
+  if (raw.disabled === true) disabledScopes.set("", raw);
+  for (const host of VALID_HOST_NAMES) {
+    if (harnesses?.[host]?.disabled === true) disabledScopes.set(host, harnesses[host]);
+  }
+  if (!disabledScopes.size) return;
 
-function writeInjectionEnabled(enabled: boolean): void {
-  writeRawConfig((raw) => {
-    raw.disabled = !enabled;
+  const requests = join(homedir(), ".hindsight", "magpie", "requests");
+  let receipts: string[];
+  try {
+    receipts = readdirSync(requests);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
+    throw error;
+  }
+  const latest = new Map<string, { id: string; disabled: boolean }>();
+  const remember = (scope: string, id: string, disabled: boolean) => {
+    if (!disabledScopes.has(scope)) return;
+    const previous = latest.get(scope);
+    if (!previous || id > previous.id) latest.set(scope, { id, disabled });
+  };
+  for (const name of receipts) {
+    const id = name.slice(0, -5);
+    if (!name.endsWith(".json") || !PAKE_REQUEST_ID.test(id)) continue;
+    try {
+      const receipt = JSON.parse(readFileSync(join(requests, name), "utf8")) as {
+        action: string;
+        host?: string;
+        phase: string;
+      };
+      if (receipt.phase !== "done") continue;
+      if (receipt.action === "injection-disable" || receipt.action === "injection-enable") {
+        remember("", id, receipt.action === "injection-disable");
+      } else if (
+        receipt.host &&
+        (receipt.action === "host-disable" || receipt.action === "host-enable")
+      ) {
+        remember(receipt.host, id, receipt.action === "host-disable");
+      }
+    } catch {
+      // Incomplete or unreadable receipts do not establish ownership of a setting.
+    }
+  }
+  const scopes = [...latest].filter(([, entry]) => entry.disabled).map(([scope]) => scope);
+  if (!scopes.length) return;
+  writeRawConfig((current) => {
+    if (current.magpieRetainMigrated === true) return;
+    const hosts = current.harnesses as Record<string, Record<string, unknown>> | undefined;
+    for (const scope of scopes) {
+      const entry = scope ? hosts?.[scope] : current;
+      if (entry?.disabled !== true) continue;
+      delete entry.disabled;
+      entry.sessionRetainPaused ??= true;
+    }
+    current.magpieRetainMigrated = true;
   });
 }
 
-function writeHostEnabled(host: string, enabled: boolean): void {
+function readInjectionState(): InjectionState {
+  const configPath = codingAgentConfigPath();
+  const raw = readRawConfig();
+  return {
+    sessionRetainPaused: raw.sessionRetainPaused === true,
+    configPath,
+    versions: inspectInjectionVersions(),
+    hosts: inspectHosts(raw),
+  };
+}
+
+function writeHostRetainEnabled(host: string, enabled: boolean): void {
   writeRawConfig((raw) => {
     const harnesses =
       raw.harnesses && typeof raw.harnesses === "object" && !Array.isArray(raw.harnesses)
@@ -231,7 +285,7 @@ function writeHostEnabled(host: string, enabled: boolean): void {
       harnesses[host] && typeof harnesses[host] === "object" && !Array.isArray(harnesses[host])
         ? harnesses[host]
         : {};
-    harnesses[host] = { ...current, disabled: !enabled };
+    harnesses[host] = { ...current, sessionRetainPaused: !enabled };
     raw.harnesses = harnesses;
   });
 }
@@ -286,6 +340,7 @@ export async function publishProcessState(
 ): Promise<ProcessState> {
   removeExpiredAuthState();
   const rawCfg = readRawConfig();
+  migrateLegacyInjectionPause(rawCfg);
   const configuredApiUrl = typeof rawCfg.apiUrl === "string" ? rawCfg.apiUrl.trim() : "";
   const effectiveServerMode: Config["serverMode"] =
     rawCfg.serverMode === "cloud" || rawCfg.serverMode === "self-hosted"
@@ -342,10 +397,10 @@ export async function publishProcessState(
 }
 
 const INSTANT_ACTIONS = new Set<ProcessAction>([
-  "injection-enable",
-  "injection-disable",
-  "host-enable",
-  "host-disable",
+  "retain-enable",
+  "retain-disable",
+  "host-retain-enable",
+  "host-retain-disable",
 ]);
 
 /** Claim persistently: options are replayed when Magpie reloads its plugin host. */
@@ -468,19 +523,22 @@ export async function executeProcessRequest(
         cfg.serverMode = "self-hosted";
         operation.message = `服务地址已保存：${normalized}`;
       }
-    } else if (request.action === "injection-enable" || request.action === "injection-disable") {
-      const enabled = request.action === "injection-enable";
-      writeInjectionEnabled(enabled);
-      if (enabled) clearRetainBlocked();
-      operation.message = enabled ? "已开启宿主注入" : "已暂停宿主注入";
+    } else if (request.action === "retain-enable" || request.action === "retain-disable") {
+      const enabled = request.action === "retain-enable";
+      writeRawConfig((raw) => {
+        raw.sessionRetainPaused = !enabled;
+      });
+      operation.message = enabled ? "已恢复全局自动回写" : "已暂停全局自动回写";
     } else if (request.action === "injection-update") {
       const version = await updateInjectionRuntime();
       operation.message = `共享注入运行时已更新至 ${version}，校验码一致`;
-    } else if (request.action === "host-enable" || request.action === "host-disable") {
-      const enabled = request.action === "host-enable";
-      writeHostEnabled(request.host!, enabled);
-      if (enabled) clearRetainBlocked(request.host!);
-      operation.message = `${request.host}: ${enabled ? "已开启注入" : "已暂停注入"}`;
+    } else if (
+      request.action === "host-retain-enable" ||
+      request.action === "host-retain-disable"
+    ) {
+      const enabled = request.action === "host-retain-enable";
+      writeHostRetainEnabled(request.host!, enabled);
+      operation.message = `${request.host} ${enabled ? "已开启自动回写" : "已暂停自动回写"}`;
     } else if (request.action === "host-install" || request.action === "host-uninstall") {
       const mode = request.action === "host-install" ? "install" : "uninstall";
       const result = await runHostInstaller(mode, request.host!);

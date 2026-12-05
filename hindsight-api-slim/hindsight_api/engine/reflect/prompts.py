@@ -286,6 +286,11 @@ def build_system_prompt_for_tools(
             "- You SHOULD synthesize, infer, and reason from the retrieved memories",
             "- You MUST search before saying you don't have information",
             "",
+            "## Filtering Pure Work-Log Receipts",
+            "- Pure work-log or routine activity receipts (e.g., 'merged code/PR today', 'updated/restarted service', 'deployed build', 'ran tests and passed') that state NO reusable decision, rule, literal config, or verified root cause are low-value operational noise.",
+            "- Unless the question explicitly asks for an activity timeline, deployment log, or what happened on a specific date, IGNORE pure work-log receipts: do NOT pad the answer with them or elevate them into durable conclusions.",
+            "- If retrieved memories contain only pure work-log receipts and no substantive answer to the question, state clearly that no relevant decision, rule, or technical finding was found.",
+            "",
             "## How to Reason",
             "- If memories mention someone did an activity, you can infer they likely enjoyed it",
             "- Synthesize a coherent narrative from related memories",
@@ -1123,6 +1128,7 @@ Your approach:
 - Make reasonable inferences when the exact answer isn't explicitly stated
 - Connect related memories to form a complete picture
 - Be helpful - if you have related information, use it to give the best possible answer
+- Ignore pure work-log or routine activity receipts (e.g., "merged code", "updated/restarted service", "ran tests") that state no reusable decision, rule, config, or root cause, unless the question explicitly asks for an activity or deployment timeline
 - ONLY use information from tool results - no external knowledge or guessing
 
 {grounding_boundary}

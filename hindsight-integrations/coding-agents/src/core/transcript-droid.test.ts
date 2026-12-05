@@ -1,6 +1,12 @@
-import { writeFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { readDroidTranscript } from "./transcript-droid";
+
+// A literal /tmp is not a writable path on Windows; the sibling transcript tests write
+// under the platform temp directory instead.
+const tempFile = (name: string) => join(mkdtempSync(join(tmpdir(), "hs-droid-transcript-")), name);
 
 /** Build one Droid transcript line the way the CLI writes it. */
 const message = (
@@ -19,7 +25,7 @@ const message = (
 
 describe("readDroidTranscript", () => {
   it("normalizes Droid messages and compacts tool calls into action turns", () => {
-    const path = "/tmp/hindsight-droid-transcript-test.jsonl";
+    const path = tempFile("transcript.jsonl");
     writeFileSync(
       path,
       [
@@ -65,7 +71,7 @@ describe("readDroidTranscript", () => {
   });
 
   it("skips messages visible to only the user or model", () => {
-    const path = "/tmp/hindsight-droid-transcript-hooklines.jsonl";
+    const path = tempFile("transcript-hooklines.jsonl");
     writeFileSync(
       path,
       [
@@ -106,7 +112,7 @@ describe("readDroidTranscript", () => {
   });
 
   it("strips injected memory blocks so recall output never feeds back into the bank", () => {
-    const path = "/tmp/hindsight-droid-transcript-injected.jsonl";
+    const path = tempFile("transcript-injected.jsonl");
     writeFileSync(
       path,
       [
@@ -125,8 +131,8 @@ describe("readDroidTranscript", () => {
   });
 
   it("fails open for a missing or malformed transcript", () => {
-    expect(readDroidTranscript("/tmp/does-not-exist-droid-transcript.jsonl")).toEqual([]);
-    const path = "/tmp/hindsight-droid-transcript-garbage.jsonl";
+    expect(readDroidTranscript(tempFile("does-not-exist.jsonl"))).toEqual([]);
+    const path = tempFile("transcript-garbage.jsonl");
     writeFileSync(path, "{broken\n[1,2]\n");
     expect(readDroidTranscript(path)).toEqual([]);
   });

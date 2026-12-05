@@ -5,6 +5,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { MARKER, runtimeDir } from "../installer";
+import { readEnvConfig } from "./config";
 import { traecodeDotDirName } from "./skill-dirs";
 import { binOnPath, nodeBinary } from "./util";
 
@@ -15,8 +16,9 @@ export interface HostInjectionState {
   label: string;
   detected: boolean;
   installed: boolean;
-  harnessDisabled: boolean;
-  effectiveEnabled: boolean;
+  integrationDisabled: boolean;
+  sessionRetainPaused: boolean;
+  retainSessions: boolean;
 }
 
 interface HostSpec {
@@ -218,7 +220,6 @@ export const VALID_HOST_NAMES = new Set(HOST_SPECS.map((s) => s.name));
 
 export function inspectHosts(
   rawConfig: Record<string, unknown>,
-  globalEnabled: boolean,
   home = homedir()
 ): HostInjectionState[] {
   const harnesses =
@@ -227,17 +228,22 @@ export function inspectHosts(
     !Array.isArray(rawConfig.harnesses)
       ? (rawConfig.harnesses as Record<string, Record<string, unknown> | undefined>)
       : {};
+  const env = readEnvConfig();
+  const integrationDisabled = (rawConfig.disabled ?? env.disabled) === true;
   return HOST_SPECS.map((spec) => {
     const detected = spec.detect(home);
     const installed = spec.isInstalled(home);
-    const harnessDisabled = harnesses[spec.name]?.disabled === true;
+    const harness = harnesses[spec.name];
+    const retainSessions =
+      harness?.retainSessions ?? rawConfig.retainSessions ?? env.retainSessions;
     return {
       name: spec.name,
       label: spec.label,
       detected,
       installed,
-      harnessDisabled,
-      effectiveEnabled: globalEnabled && !harnessDisabled,
+      integrationDisabled: integrationDisabled || harness?.disabled === true,
+      sessionRetainPaused: harness?.sessionRetainPaused === true,
+      retainSessions: retainSessions !== false,
     };
   });
 }
@@ -265,9 +271,11 @@ function readRuntime(root: string) {
 }
 
 function injectionRuntimes(home: string, bundleDir: string) {
+  const parent = join(bundleDir, "..", "..");
   return {
     installed: readRuntime(runtimeDir(home)),
-    target: readRuntime(join(bundleDir, "..", "..")),
+    // Previously released packages kept the Coding Agents files directly in the parent.
+    target: readRuntime(join(parent, "coding-agents")) ?? readRuntime(parent),
   };
 }
 
@@ -335,7 +343,7 @@ export async function runHostInstaller(
 ): Promise<HostInstallResult> {
   if (!VALID_HOST_NAMES.has(host)) throw new Error(`未知宿主: ${host}`);
   const { installed, target } = injectionRuntimes(home, bundleDir);
-  const source = action === "install" ? target : installed ?? target;
+  const source = action === "install" ? target : (installed ?? target);
   if (!source) throw new Error("未找到 Coding Agents 安装包");
   if (action === "install") requireBuildId(source);
   const { stdout } = await executeInstaller(source.installer, [action, host]);

@@ -5,11 +5,16 @@ import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { ListRootsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
+import {
+  ListRootsRequestSchema,
+  RootsListChangedNotificationSchema,
+  ToolListChangedNotificationSchema,
+} from "@modelcontextprotocol/sdk/types.js";
 import {
   buildMcpServer,
   buildWorkspaceMcpServer,
   extractRootPath,
+  isDirectEntry,
   resolveHarness,
   resolveProjectCwd,
   selectTools,
@@ -336,13 +341,93 @@ describe("first search in a workspace", () => {
       expect(scopedSearch).toHaveBeenCalledExactlyOnceWith("topic", { limit: 3 });
       expect(oldSearch).not.toHaveBeenCalled();
       expect(result).toMatchObject({
-        content: [{ text: expect.stringContaining('"page_id": "p1"') }],
+        content: [{ text: expect.stringContaining('"page_id":"p1"') }],
       });
     } finally {
       releaseRoots();
       await client.close();
       await server.close();
     }
+  });
+
+  it("registers tools dynamically when initialCwd has [] and roots/list resolves to an enabled workspace", async () => {
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    const workspace = join(tmpdir(), "enabled-workspace");
+    const homeFallback = join(tmpdir(), "opted-out-home");
+    const scopedSearch = vi
+      .fn()
+      .mockResolvedValue([{ id: "p2", name: "Enabled", snippet: "Evidence" }]);
+    const config = resolveConfig({});
+    const server = buildWorkspaceMcpServer({
+      initialCwd: homeFallback,
+      explicitOverride: false,
+      recordedWorkspace: () => undefined,
+      toolsForWorkspace: (cwd) =>
+        cwd === workspace
+          ? selectTools(
+              config,
+              { searchPages: scopedSearch } as unknown as HindsightClient,
+              "bank"
+            )
+          : [],
+    });
+    const client = new Client(
+      { name: "test", version: "0.1.0" },
+      { capabilities: { roots: { listChanged: true } } }
+    );
+    let currentRoot = homeFallback;
+    client.setRequestHandler(ListRootsRequestSchema, async () => ({
+      roots: [{ uri: pathToFileURL(currentRoot).href }],
+    }));
+
+    const listChangedPromise = new Promise<void>((resolve) => {
+      client.setNotificationHandler(ToolListChangedNotificationSchema, () => {
+        resolve();
+      });
+    });
+
+    await server.connect(serverTransport);
+    await client.connect(clientTransport);
+    try {
+      await expect(client.listTools()).resolves.toEqual({ tools: [] });
+
+      currentRoot = workspace;
+      await client.notification({ method: RootsListChangedNotificationSchema.shape.method.value });
+      await listChangedPromise;
+
+      const listed = await client.listTools();
+      expect(listed.tools).toHaveLength(11);
+      const res = await client.callTool({
+        name: "hindsight_search_pages",
+        arguments: { query: "topic", limit: 3 },
+      });
+      expect(scopedSearch).toHaveBeenCalledExactlyOnceWith("topic", { limit: 3 });
+      expect(res).toMatchObject({
+        content: [{ text: expect.stringContaining('"page_id":"p2"') }],
+      });
+
+      currentRoot = homeFallback;
+      await client.notification({ method: RootsListChangedNotificationSchema.shape.method.value });
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      await expect(client.listTools()).resolves.toEqual({ tools: [] });
+    } finally {
+      await client.close();
+      await server.close();
+    }
+  });
+});
+
+describe("isDirectEntry", () => {
+  it("matches identical and Windows-case/slash-variant entry paths", () => {
+    const selfPath = fileURLToPath(import.meta.url);
+    expect(isDirectEntry(selfPath, import.meta.url)).toBe(true);
+    if (process.platform === "win32") {
+      expect(isDirectEntry(selfPath.toLowerCase().replaceAll("\\", "/"), import.meta.url, "win32")).toBe(
+        true
+      );
+    }
+    expect(isDirectEntry(undefined, import.meta.url)).toBe(false);
+    expect(isDirectEntry(join(tmpdir(), "other.js"), import.meta.url)).toBe(false);
   });
 });
 

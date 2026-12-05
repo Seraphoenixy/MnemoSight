@@ -235,7 +235,7 @@ export async function replayOrphanedSessions(args: {
   const cursors = args.cursors ?? fileCursorStore(harness);
   const readTranscript = args.readTranscript ?? readClaudeTranscript;
   for (const { sessionId, cursor } of orphans) {
-    if (sessionId === args.currentSessionId) continue;
+    if (sessionId === args.currentSessionId || sessionRetainBlocked(harness, sessionId)) continue;
     // Never start one that cannot finish before the host kills this process.
     if (Date.now() + REQUEST_BUDGET_MS > args.deadline) return;
     // A cursor with no file is a persistent-plugin session: only its host can give its turns back.
@@ -244,7 +244,7 @@ export async function replayOrphanedSessions(args: {
     // Resolved from the bank id alone: the ended session's working folder is not known here, so a
     // folder-scoped (`paths`) override does not apply — a `banks.<id>` section does.
     const { cfg, bankId } = applyBankConfig(args.cfg, cursor.bank);
-    if (cfg.disabled || !cfg.retainSessions) continue;
+    if (cfg.disabled || cfg.sessionRetainPaused || !cfg.retainSessions) continue;
     if (transcriptPath && cfg.skipOriginators.length) {
       const originator = args.originator?.(transcriptPath);
       if (originator && cfg.skipOriginators.includes(originator)) continue;
@@ -346,12 +346,16 @@ export async function runRetainHook(
   const resolved = applyBankConfig(cfg, derived, cwd, sessionRoot);
   cfg = resolved.cfg;
   const bankId = resolved.bankId;
-  if (
-    cfg.bankMode === "shared" &&
-    sessionId &&
-    sessionRetainBlocked(spec.harness, sessionId, cfg.disabled || !cfg.retainSessions)
-  )
-    return;
+  const retainBlocked = sessionId
+    ? sessionRetainBlocked(
+        spec.harness,
+        sessionId,
+        cfg.sessionRetainPaused ||
+          (cfg.bankMode === "shared" && (cfg.disabled || !cfg.retainSessions))
+      )
+    : false;
+  if (cfg.bankMode === "shared" && retainBlocked) return;
+  const writeBackEnabled = cfg.retainSessions && !cfg.sessionRetainPaused && !retainBlocked;
   if (cfg.disabled) return; // per-bank opt-out (banks.<id> override)
   if (spec.journal && cfg.bankMode === "shared") {
     if (!cfg.retainSessions) return;
@@ -369,10 +373,8 @@ export async function runRetainHook(
   // reads the transcript, because usage is recorded either way — it is a local file (#5391).
   let client: RetainClient | undefined;
   const originator =
-    cfg.retainSessions && cfg.skipOriginators.length
-      ? spec.originator?.(transcriptPath)
-      : undefined;
-  if (!cfg.retainSessions) {
+    writeBackEnabled && cfg.skipOriginators.length ? spec.originator?.(transcriptPath) : undefined;
+  if (!writeBackEnabled) {
     diag(spec.harness, "retain_disabled", { bank: bankId, session: sessionId });
   } else if (originator && cfg.skipOriginators.includes(originator)) {
     diag(spec.harness, "retain_skipped_originator", {

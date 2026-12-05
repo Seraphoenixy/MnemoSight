@@ -118,4 +118,4 @@ jobs:
           npm ci
           npm run build
           npm test -- src/magpie.test.ts src/core/magpie-process.test.ts src/core/magpie-hosts.test.ts src/installer.test.ts
-          node --check magpie/page/boot.js
+          node --check ../../dist/client/mnemosight-coding-agents-*/magpie/page/boot.js

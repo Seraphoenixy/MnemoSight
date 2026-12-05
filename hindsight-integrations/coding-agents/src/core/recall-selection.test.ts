@@ -2,26 +2,41 @@ import { describe, expect, it } from "vitest";
 import { selectRecallCandidates } from "./recall-selection";
 
 describe("Agent recall selection", () => {
-  it("rejects weak semantic matches and graph-only results without query evidence", () => {
+  it("rejects weak semantic matches, low-BM25 noise, and graph-only results", () => {
     expect(
       selectRecallCandidates([
         { text: "unrelated configuration", scores: { semantic: 0.41 } },
+        { text: "single generic Chinese token match", scores: { semantic: 0.31, keyword: 8 } },
+        { text: "weak lexical only", scores: { keyword: 10 } },
         { text: "graph neighbor", scores: { semantic: null, keyword: null } },
         { text: "legacy result without scores" },
       ])
     ).toEqual([]);
   });
 
-  it("keeps lexical evidence and the similarity boundary, excluding invalidated records", () => {
+  it("keeps strong lexical evidence and the similarity boundary, excluding invalidated records", () => {
     const records = [
-      { text: "keyword match", scores: { keyword: 1 } },
+      { text: "keyword match", scores: { keyword: 25 } },
+      { text: "keyword with weak semantic floor", scores: { keyword: 25, semantic: 0.36 } },
       { text: "semantic match", scores: { semantic: 0.5 } },
       { text: "withdrawn", scores: { semantic: 0.9 }, state: "invalidated" },
       { text: "   ", scores: { semantic: 0.9 } },
     ];
     expect(selectRecallCandidates(records).map((record) => record.text)).toEqual([
       "semantic match",
+      "keyword with weak semantic floor",
       "keyword match",
+    ]);
+  });
+
+  it("preserves server final order when reranker scores are present", () => {
+    const records = [
+      { text: "reranked first", scores: { final: 0.92, reranker: 0.88, semantic: 0.48 } },
+      { text: "high cosine second", scores: { final: 0.71, reranker: 0.65, semantic: 0.81 } },
+    ];
+    expect(selectRecallCandidates(records).map((record) => record.text)).toEqual([
+      "reranked first",
+      "high cosine second",
     ]);
   });
 

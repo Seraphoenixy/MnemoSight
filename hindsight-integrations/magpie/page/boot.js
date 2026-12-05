@@ -5,11 +5,6 @@
   const status = element("status");
   const actions = ["open"];
   const extraButtons = ["saveApiUrl", "agentAuth"];
-  const injectionActions = {
-    injectionEnable: "injection-enable",
-    injectionDisable: "injection-disable",
-    injectionUpdate: "injection-update",
-  };
   let options;
   let port;
   let pending = null;
@@ -66,7 +61,7 @@
       (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]
     );
   const disable = () => {
-    [...actions, ...extraButtons, ...Object.keys(injectionActions)].forEach((action) => {
+    [...actions, ...extraButtons, "injectionUpdate", "retainToggle"].forEach((action) => {
       setDisabled(action, true);
     });
     const hostList = element("hostList");
@@ -91,8 +86,8 @@
         '<p class="note">未检测到本地宿主环境。可勾选“显示未检测到的宿主”查看全部支持列表。</p>';
       return;
     }
-    const globalEnabled = state.injection?.enabled !== false;
     const lockButtons = !fresh || busy;
+    const globallyPaused = state.injection.sessionRetainPaused === true;
     const lockInstall = lockButtons || !state.injection.versions?.targetBuildId;
     container.innerHTML = visible
       .map((host) => {
@@ -103,25 +98,20 @@
           !host.detected && !host.installed
             ? '<span class="badge" data-state="off">未检测到环境</span>'
             : "";
-        let injectBadge = "";
-        if (host.installed) {
-          if (!globalEnabled) {
-            injectBadge = '<span class="badge" data-state="off">总开关已暂停</span>';
-          } else if (host.harnessDisabled) {
-            injectBadge = '<span class="badge" data-state="off">注入已暂停</span>';
-          } else {
-            injectBadge = '<span class="badge" data-state="on">注入已开启</span>';
-          }
-        }
+        const hostPaused = host.sessionRetainPaused === true;
+        const retainEnabled = !globallyPaused && !hostPaused && host.retainSessions === true;
+        const retainBadge = host.installed
+          ? host.integrationDisabled
+            ? '<span class="badge" data-state="off">记忆集成已由配置停用</span>'
+            : `<span class="badge" data-state="${retainEnabled ? "on" : "off"}">${globallyPaused ? "全局回写已暂停" : retainEnabled ? "自动回写已开启" : hostPaused ? "自动回写已暂停" : "自动回写已由配置关闭"}</span>`
+          : "";
         const hostName = escapeHtml(host.name);
         const hostLabel = escapeHtml(host.label || host.name);
+        const retainAction = hostPaused ? "host-retain-enable" : "host-retain-disable";
         const toggleButtons = host.installed
-          ? `<button type="button" data-host-action="host-enable" data-host="${hostName}" ${
-              lockButtons || !host.harnessDisabled ? "disabled" : ""
-            }>开启</button>` +
-            `<button type="button" data-host-action="host-disable" data-host="${hostName}" ${
-              lockButtons || host.harnessDisabled ? "disabled" : ""
-            }>暂停</button>` +
+          ? `<button type="button" data-host-action="${retainAction}" data-host="${hostName}" ${
+              lockButtons || host.integrationDisabled ? "disabled" : ""
+            }>${hostPaused ? "开启回写" : "暂停回写"}</button>` +
             `<button type="button" data-host-action="host-uninstall" data-host="${hostName}" ${
               lockButtons ? "disabled" : ""
             }>卸载</button>`
@@ -134,7 +124,7 @@
               <strong>${hostLabel}</strong>
               <code>${hostName}</code>
             </div>
-            <div class="host-title">${installBadge}${injectBadge}${detectBadge}</div>
+            <div class="host-title">${installBadge}${retainBadge}${detectBadge}</div>
           </div>
           <div class="host-actions">${toggleButtons}</div>
         </div>`;
@@ -147,7 +137,7 @@
     if (!state || state.port !== port || Date.now() - state.checkedAt > 15000) {
       setText("running", "状态未更新");
       setText("daemonStatus", "状态未更新");
-      setText("injectionStatus", "状态未更新");
+      setText("retainStatus", "状态未更新");
       renderVersions(null);
       status.textContent = "等待插件宿主更新状态。可点击“刷新状态”重新读取。";
       renderHosts(state, false, true);
@@ -171,16 +161,9 @@
     setText("daemon", !hasUrl ? "未配置" : state.daemonHealthy ? "正常" : "不可达");
     setText("checked", new Date(state.checkedAt).toLocaleTimeString());
     const injection = state.injection;
-    const injectionEnabled = injection ? injection.enabled !== false : true;
-    const injectionStatusEl = element("injectionStatus");
-    if (injectionStatusEl) {
-      injectionStatusEl.textContent = injection
-        ? injectionEnabled
-          ? "已开启"
-          : "已暂停"
-        : "未上报";
-      if (injection) injectionStatusEl.dataset.enabled = String(injectionEnabled);
-    }
+    const globallyPaused = injection?.sessionRetainPaused === true;
+    setText("retainStatus", injection ? (globallyPaused ? "全局已暂停" : "全局已开启") : "未上报");
+    setText("retainToggle", globallyPaused ? "恢复全局回写" : "暂停全局回写");
     setText("injectionConfigPath", injection?.configPath || "—");
     renderVersions(injection?.versions);
     const operation = state.operation;
@@ -214,8 +197,7 @@
     setDisabled("open", !hasConfiguredUrl);
     setDisabled("saveApiUrl", false);
     setDisabled("agentAuth", !hasConfiguredUrl);
-    setDisabled("injectionEnable", !injection || injectionEnabled);
-    setDisabled("injectionDisable", !injection || !injectionEnabled);
+    setDisabled("retainToggle", !injection);
     setDisabled(
       "injectionUpdate",
       !injection?.versions?.targetBuildId || injection.versions.matches === true
@@ -268,7 +250,10 @@
           await window.magpie.options.set({
             ...options,
             port,
-            processRequest: { id: pending, action },
+            processRequest: {
+              id: pending,
+              action: typeof action === "function" ? action() : action,
+            },
           });
           refresh();
         } catch (error) {
@@ -281,9 +266,12 @@
     for (const action of actions) {
       submitAction(action, action);
     }
-    for (const [buttonId, action] of Object.entries(injectionActions)) {
-      submitAction(buttonId, action);
-    }
+    submitAction("injectionUpdate", "injection-update");
+    submitAction("retainToggle", () =>
+      window.hindsightProcessState?.injection?.sessionRetainPaused
+        ? "retain-enable"
+        : "retain-disable"
+    );
     const showAllHostsEl = element("showAllHosts");
     if (showAllHostsEl) {
       showAllHostsEl.addEventListener("change", render);

@@ -16,7 +16,7 @@
  *   - flush()                       : host is exiting -> wait (bounded) for in-flight write-backs
  * No opencode/claude specifics live here — only the memory logic.
  */
-import { loadConfig, type Config } from "./config";
+import { loadConfig, readSessionRetainPause, type Config } from "./config";
 import { maybeAutoUpdate } from "./auto-update";
 import { DAEMON_WAIT_RETAIN_MS, ensureDaemon, isHookServerReady } from "./daemon";
 import { diag } from "./diag";
@@ -40,6 +40,7 @@ import {
   readSessionCache,
   resetSessionCache,
   sessionCacheFile,
+  sessionRetainBlocked,
   writeSessionCache,
 } from "./session-cache";
 
@@ -140,7 +141,20 @@ export class RuntimeCore {
   }
 
   get writeBackEnabled(): boolean {
-    return this.cfg.retainSessions;
+    return this.cfg.retainSessions && !this.sessionRetainPaused;
+  }
+
+  private get sessionRetainPaused(): boolean {
+    return this.cfg.configPath
+      ? readSessionRetainPause(this.cfg.configPath, this.harness)
+      : this.cfg.sessionRetainPaused;
+  }
+
+  private canRetainSession(sessionId: string): boolean {
+    return (
+      !sessionRetainBlocked(this.harness, sessionId, this.sessionRetainPaused) &&
+      this.cfg.retainSessions
+    );
   }
 
   /**
@@ -208,6 +222,7 @@ export class RuntimeCore {
     const prompt = stripInjectedMemory(rawPrompt).trim();
     // No prompt text means no recall, so no block for this turn either: the previous turn's block
     // must not be handed out again, since every host now persists it into the user message.
+    if (prompt && this.sessionRetainPaused) sessionRetainBlocked(this.harness, sessionId, true);
     if (!prompt || !(await isHookServerReady(this.cfg))) {
       this.injection.delete(sessionId);
       return;
@@ -323,7 +338,7 @@ export class RuntimeCore {
     if (!sessionId || !turns.length) return;
     // Usage is a local file, so it is recorded whether or not write-back is on (#5391).
     this.recordUsage(sessionId, turns, lastTurnComplete);
-    if (!this.writeBackEnabled) return;
+    if (!this.canRetainSession(sessionId)) return;
     const st = this.stateFor(sessionId);
     this.retain(sessionId, turns, st.startTs);
   }
@@ -355,7 +370,7 @@ export class RuntimeCore {
     }
     if (!turns.length) return;
     this.recordUsage(sessionId, turns, true); // idle: the reply is in
-    if (!this.writeBackEnabled) return; // usage above is local and recorded regardless (#5391)
+    if (!this.canRetainSession(sessionId)) return;
     const st = this.stateFor(sessionId);
     // idle can fire more than once for one exchange (and again on a session with no new activity),
     // so skip a transcript identical to the one idle last wrote. Only IDENTICAL: a growth-only count
@@ -432,11 +447,12 @@ export class RuntimeCore {
     // does. Deliberately not gated on the result — retain proceeds either way, so an unreachable
     // daemon produces the same `retain_failed` diagnostic as an unreachable Cloud server.
     const write = ensureDaemon(this.cfg, this.harness, { waitMs: DAEMON_WAIT_RETAIN_MS })
-      .then(() =>
+      .then(async () => {
+        if (!this.canRetainSession(sessionId)) return;
         // Dated by the transcript's first turn when it has one, like the hook path: the date is in
         // the replace's bytes, and a replay from another process (which only has the turns) has to
         // rebuild the same bytes to go out as the same operation (#6559).
-        retainLiveSession(
+        await retainLiveSession(
           this.client,
           sessionId,
           turns,
@@ -451,9 +467,7 @@ export class RuntimeCore {
               sessionId,
             }),
           }
-        )
-      )
-      .then(() => {
+        );
         diag(this.harness, "retain_ok", {
           ms: Date.now() - t0,
           turns: turns.length,

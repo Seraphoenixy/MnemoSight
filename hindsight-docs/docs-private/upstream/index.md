@@ -6,9 +6,9 @@
 | --- | --- |
 | private 初始快照 | `ea5330491a69802747adb503b31e81906f381dd4` |
 | 对应上游基准 | `55dde528`；其完整文件树与初始快照相同 |
-| 最近评估边界 | `a4299d0d7db09393484aa72cdb1bf0b4a8d5daa7` |
+| 最近评估边界 | `368d402da3ce8bea1d0b7219e22f5719b2aac8d5` |
 | 同步方式 | 筛选上游提交，按顺序移植保留目录的补丁 |
-| 最近批次 | [2026-12-02 生成协议收敛](2026-12-02-llm-protocols.md) |
+| 最近批次 | [2026-12-03 观察树、合并与依赖](2026-12-03.md) |
 | 暂缓功能 | 无 |
 
 旧 `private` 从独立快照开始，现有 MnemoSight `main` 延续独立维护。当前分支与上游无共同祖先。文件树一致确认了初始内容来源，但不会让 Git 自动建立祖先关系。上游提交范围以连续两次评估 SHA 为准。
@@ -20,7 +20,7 @@ HTTP MCP 已按用户要求纳入保留范围（默认关闭），不再因独�
 ## 分支与远程约定
 
 - `origin/main` 跟踪 MnemoSight 的独立维护分支。
-- 上游地址为 `https://github.com/vectorize-io/hindsight.git`，显式获取其 `main` 至 `upstream/main`。
+- 上游地址为 `https://github.com/hindsightai/hindsight.git`，显式获取其 `main` 至 `upstream/main`。
 - 远程跟踪引用会移动，完整 SHA 固定不变；每轮记录评估前后的 SHA，不能只记分支名或日期。
 
 ## 依赖版本同步
@@ -48,8 +48,8 @@ HTTP MCP 已按用户要求纳入保留范围（默认关闭），不再因独�
 
 ```bash
 git status --short
-git fetch --no-tags https://github.com/vectorize-io/hindsight.git refs/heads/main:refs/remotes/upstream/main
-git log --reverse --oneline a4299d0d7db09393484aa72cdb1bf0b4a8d5daa7..upstream/main
+git fetch --no-tags https://github.com/hindsightai/hindsight.git refs/heads/main:refs/remotes/upstream/main
+git log --reverse --oneline 368d402da3ce8bea1d0b7219e22f5719b2aac8d5..upstream/main
 git show <待评估提交>
 ```
 

@@ -1,10 +1,14 @@
-import { writeFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { dcodeAssistantText, readDcodeTranscript } from "./transcript-dcode";
 
 describe("readDcodeTranscript", () => {
   it("normalizes Dcode records and compacts tool messages", () => {
-    const path = "/tmp/hindsight-dcode-transcript-test.jsonl";
+    // A literal /tmp is not a writable path on Windows; every sibling transcript test
+    // uses the platform temp directory for the same reason.
+    const path = join(mkdtempSync(join(tmpdir(), "hs-dcode-transcript-")), "transcript.jsonl");
     writeFileSync(
       path,
       [
@@ -49,7 +53,8 @@ describe("readDcodeTranscript", () => {
   });
 
   it("fails open for a missing transcript", () => {
-    expect(readDcodeTranscript("/tmp/does-not-exist-dcode-transcript.jsonl")).toEqual([]);
+    const missing = join(mkdtempSync(join(tmpdir(), "hs-dcode-missing-")), "does-not-exist.jsonl");
+    expect(readDcodeTranscript(missing)).toEqual([]);
   });
 });
 

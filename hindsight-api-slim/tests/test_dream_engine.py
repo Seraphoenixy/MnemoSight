@@ -538,6 +538,31 @@ def test_scanner_decay_candidates_filters_recalled_and_observations():
     assert [c.id for c in candidates] == ["a"]
 
 
+def test_scanner_work_log_candidates_catches_ephemeral_receipts_and_keeps_decisions():
+    scanner = DreamScanner()
+    work_log_cn = _make_unit(
+        "wl1", "今天合并了代码并重启了服务端，测试全部通过", fact_type="experience", age_days=2, recall_count=3, proof_count=1
+    )
+    work_log_en = _make_unit(
+        "wl2", "Deployed build and ran unit tests; tests passed.", fact_type="world", age_days=3, recall_count=1, proof_count=1
+    )
+    decision_with_deploy = _make_unit(
+        "keep1",
+        "更新了服务端超时配置；因为默认 60s 触发重试叠加，约定阈值设为 180s",
+        fact_type="world",
+        age_days=3,
+        recall_count=0,
+        proof_count=1,
+    )
+    too_fresh = _make_unit("fresh", "今天合并了代码", fact_type="experience", age_days=0, recall_count=0, proof_count=1)
+    obs = _make_unit("obs", "今天更新了服务", fact_type="observation", age_days=5, recall_count=0, proof_count=1)
+
+    candidates = scanner.scan_work_log_candidates(
+        [work_log_cn, work_log_en, decision_with_deploy, too_fresh, obs], min_age_days=1
+    )
+    assert {c.id for c in candidates} == {"wl1", "wl2"}
+
+
 def test_scanner_procedural_clusters_matches_existing_and_new_skills():
     scanner = DreamScanner()
     skill = ManagedSkillRecord(

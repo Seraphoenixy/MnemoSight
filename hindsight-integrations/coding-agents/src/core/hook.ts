@@ -93,7 +93,7 @@ export interface HookSpec {
 
 /** Minimal client shape `buildHookOutput` needs — `HindsightClient` satisfies it structurally. */
 interface HookClient {
-  listPages(opts?: { timeoutMs?: number }): Promise<unknown>;
+  listPages(opts?: { timeoutMs?: number; compact?: boolean }): Promise<unknown>;
   searchPages(
     query: string,
     opts?: { limit?: number; timeoutMs?: number }
@@ -251,7 +251,7 @@ export async function buildHookOutput(args: {
   const rosterT0 = Date.now();
   const roster = stale
     ? client
-        .listPages({ timeoutMs: cfg.injectTimeoutMs })
+        .listPages({ timeoutMs: cfg.injectTimeoutMs, compact: true })
         .then((raw) => ({ list: parsePageList(raw), ms: Date.now() - rosterT0 }))
         .catch((e: unknown) => ({ error: e, ms: Date.now() - rosterT0 }))
     : undefined;
@@ -453,13 +453,22 @@ export async function runHook(
   const resolved = applyBankConfig(cfg, derived, cwd, sessionRoot);
   cfg = resolved.cfg;
   const bankId = resolved.bankId;
-  if (cfg.bankMode === "shared" && sessionId && (cfg.disabled || !cfg.retainSessions))
+  if (
+    sessionId &&
+    (cfg.sessionRetainPaused ||
+      (cfg.bankMode === "shared" && (cfg.disabled || !cfg.retainSessions)))
+  )
     sessionRetainBlocked(spec.harness, sessionId, true);
   if (cfg.disabled) {
     log.debug(spec.harness, "hook skipped: bank disabled via banks override", { bank: bankId });
     return;
   }
-  if (spec.journalPrompt && cfg.bankMode === "shared" && cfg.retainSessions) {
+  if (
+    spec.journalPrompt &&
+    cfg.bankMode === "shared" &&
+    cfg.retainSessions &&
+    !cfg.sessionRetainPaused
+  ) {
     appendJournalTurn(journalPath(spec.harness, sessionId), { role: "user", content: prompt });
   }
   if (!(await isHookServerReady(cfg))) return;

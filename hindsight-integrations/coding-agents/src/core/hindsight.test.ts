@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { Agent, getGlobalDispatcher, setGlobalDispatcher } from "undici";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { describeError } from "./log";
+import { buildPageTools } from "./page-tools";
 import {
   DEFAULT_MAX_PARALLEL_RETAINS,
   DEFAULT_OBSERVATION_SCOPES,
@@ -26,6 +27,96 @@ function jsonResponse(status: number, body: unknown, headers?: Record<string, st
     headers: { "Content-Type": "application/json", ...(headers ?? {}) },
   });
 }
+
+it("reports the HTTP deadline in milliseconds when the request signal expires", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(
+      (_url: string, { signal }: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          signal?.addEventListener("abort", () => reject(signal.reason), { once: true });
+        })
+    )
+  );
+  const client = new HindsightClient({ apiUrl: "http://x", bank: "shared" });
+  await expect(client.req("GET", client.bankUrl("/pages/tree"), undefined, [], 5)).rejects.toThrow(
+    "Hindsight HTTP GET timed out after 5 ms."
+  );
+});
+
+describe("MCP memory edit response loss", () => {
+  const id = "2f5632f6-d6a6-4d3f-9de8-329258d6cae6";
+
+  it.each([{ text: "revised" }, { state: "invalidated" }] as const)(
+    "checks a committed %j by ID without replaying the mutation",
+    async (update) => {
+      const original = {
+        id,
+        text: "original",
+        state: "valid",
+        type: "world",
+        tags: ["project:one"],
+      };
+      let stored = { ...original };
+      const patch = vi.fn(() => {
+        stored = { ...stored, ...update };
+        throw new DOMException("The operation was aborted due to timeout", "TimeoutError");
+      });
+      const fetchMock = vi.fn(async (_url: string, init: RequestInit) =>
+        init.method === "PATCH" ? patch() : jsonResponse(200, stored)
+      );
+      vi.stubGlobal("fetch", fetchMock);
+      const client = new HindsightClient({
+        apiUrl: "http://x",
+        bank: "shared",
+        projectScope: { id: "one", name: "one" },
+      });
+      const tools = buildPageTools(client, "shared");
+      const edit = tools.find((tool) => tool.name === "hindsight_edit_memory")!;
+      const recall = tools.find((tool) => tool.name === "hindsight_recall")!;
+      const args = {
+        memory_id: id,
+        expected_text: original.text,
+        expected_state: "valid",
+        ...update,
+      };
+
+      const failed = await edit.handler(args);
+      expect(failed.isError).toBe(true);
+      expect(failed.content[0].text).toContain(`Edit outcome unknown for ${id}`);
+      expect(failed.content[0].text).toContain("Check hindsight_recall with memory_id");
+
+      const checked = await recall.handler({ memory_id: id });
+      expect(checked.isError).toBeFalsy();
+      expect(JSON.parse(checked.content[0].text)).toMatchObject({ records: [stored] });
+      expect(fetchMock).toHaveBeenLastCalledWith(
+        client.bankUrl(`/memories/${id}`),
+        expect.objectContaining({ method: "GET" })
+      );
+
+      const stale = await edit.handler(args);
+      expect(stale.isError).toBe(true);
+      expect(stale.content[0].text).toContain("This call did not write");
+      expect(patch).toHaveBeenCalledTimes(1);
+
+      stored = { ...stored, tags: ["project:other"] };
+      const outOfScope = await recall.handler({ memory_id: id });
+      expect(outOfScope.isError).toBe(true);
+      expect(outOfScope.content[0].text).not.toContain(stored.text);
+    }
+  );
+
+  it("preserves a definite API rejection instead of reporting an unknown outcome", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => jsonResponse(422, { detail: "Invalid edit" }))
+    );
+    const client = new HindsightClient({ apiUrl: "http://x", bank: "shared" });
+    await expect(client.curateEngineeringMemory(id, { text: "revised" })).rejects.toThrow(
+      /422.*Invalid edit/
+    );
+  });
+});
 
 describe("HindsightClient.maxParallelRetains", () => {
   it("defaults to 10 when not provided", () => {
@@ -923,6 +1014,7 @@ describe("HindsightClient.recallObservations", () => {
     expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body))).toMatchObject({
       tags: ["project:proj-a", "scope:shared"],
       tags_match: "any_strict",
+      min_scores: { keyword: 12 },
     });
   });
 

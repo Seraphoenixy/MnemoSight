@@ -34,6 +34,7 @@ import {
   readFileSync,
   readSync,
   realpathSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -429,13 +430,23 @@ function onPath(bin: string): boolean {
   return binOnPath(bin) !== undefined;
 }
 
-function runClinePlugin(args: string[]): boolean {
+function execHostCli(bin: string, args: string[]): boolean {
+  const resolved = binOnPath(bin) ?? bin;
+  const needsShell =
+    process.platform === "win32" && /\.(cmd|bat)$/i.test(resolved);
+  const safeArgs = needsShell
+    ? args.map((a) => (/[\s"&|<>^]/.test(a) ? `"${a.replace(/"/g, '\\"')}"` : a))
+    : args;
   try {
-    execFileSync("cline", args, { stdio: "pipe" });
+    execFileSync(resolved, safeArgs, { stdio: "pipe", shell: needsShell });
     return true;
   } catch {
     return false;
   }
+}
+
+function runClinePlugin(args: string[]): boolean {
+  return execHostCli("cline", args);
 }
 
 /**
@@ -457,12 +468,7 @@ function opencodeConfigPath(c: InstallCtx): string {
 }
 
 function runDcodePlugin(args: string[]): boolean {
-  try {
-    execFileSync("dcode", args, { stdio: "pipe" });
-    return true;
-  } catch {
-    return false;
-  }
+  return execHostCli("dcode", args);
 }
 
 /**
@@ -815,11 +821,14 @@ const claudeCode: HarnessInstaller = {
       ])
     ) {
       c.log?.("claude-code: MCP server registered (claude mcp add, user scope)");
+    } else if (writeClaudeMcpFallback(c, "install")) {
+      c.log?.("claude-code: MCP server registered in user config");
     } else {
       c.log?.(
-        `claude-code: could not run \`claude mcp add\` — register the tools manually:\n` +
+        `claude-code: could not register MCP — register the tools manually:\n` +
           `  claude mcp add --scope user ${mcpName(c)} --env HINDSIGHT_MCP_HARNESS=claude-code -- ${hookNodeShell()} "${join(c.dist, "mcp-server.js")}"`
       );
+      return false;
     }
   },
   uninstall(c) {
@@ -834,19 +843,64 @@ const claudeCode: HarnessInstaller = {
     }
     const mcp = c.claudeMcp ?? defaultClaudeMcp;
     const userMcp = readJson(join(c.home, ".claude.json")).mcpServers;
-    for (const name of ourMcpNames(userMcp)) mcp(["mcp", "remove", "--scope", "user", name]);
+    let needsFallback = false;
+    for (const name of ourMcpNames(userMcp)) {
+      if (!mcp(["mcp", "remove", "--scope", "user", name])) needsFallback = true;
+    }
     uninstallSkill(c, "claude-code");
+    if (needsFallback && !writeClaudeMcpFallback(c, "uninstall")) return false;
     c.log?.("claude-code: hooks + MCP registration + skill removed");
   },
 };
 
-function defaultClaudeMcp(args: string[]): boolean {
+function writeClaudeMcpFallback(c: InstallCtx, action: "install" | "uninstall"): boolean {
+  const configPath = join(c.home, ".claude.json");
+  let tempDir: string | undefined;
   try {
-    execFileSync("claude", args, { stdio: "pipe" });
+    let path = configPath;
+    let text: string | undefined;
+    try {
+      path = realpathSync(configPath);
+      text = readFileSync(path, "utf8");
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    }
+    // Read again after the CLI attempt. Only a missing file can start from an empty config.
+    const config: unknown = text === undefined ? {} : JSON.parse(text);
+    if (!isPlainObject(config) || ("mcpServers" in config && !isPlainObject(config.mcpServers))) {
+      throw new Error("expected a JSON object with an optional mcpServers object");
+    }
+    const servers = config.mcpServers ?? {};
+    if (action === "install") {
+      if (Object.hasOwn(servers, mcpName(c)) && !isOurMcpEntry(servers[mcpName(c)])) {
+        throw new Error(`MCP server name "${mcpName(c)}" is already in use`);
+      }
+      dropOurMcp(servers);
+      config.mcpServers = {
+        ...servers,
+        [mcpName(c)]: { type: "stdio", ...mcpServerEntry(c.dist, "claude-code") },
+      };
+    } else {
+      if (!dropOurMcp(servers)) return true;
+      if (Object.keys(servers).length === 0) delete config.mcpServers;
+    }
+    // Replace the file atomically so a failed write cannot truncate Claude Code's config.
+    tempDir = mkdtempSync(join(dirname(path), ".hindsight-mcp-"));
+    const staged = join(tempDir, "config.json");
+    writeFileSync(staged, JSON.stringify(config, null, 2) + "\n", { mode: 0o600 });
+    backupOnce(path);
+    renameSync(staged, path);
     return true;
-  } catch {
+  } catch (error) {
+    c.log?.(`claude-code: could not update ${configPath}: ${String(error)}`);
     return false;
+  } finally {
+    if (tempDir) rmSync(tempDir, { recursive: true, force: true });
   }
+}
+
+function defaultClaudeMcp(args: string[]): boolean {
+  return execHostCli("claude", args);
 }
 
 /**
@@ -2134,12 +2188,7 @@ const qwen: HarnessInstaller = {
 };
 
 function defaultQwenMcp(args: string[]): boolean {
-  try {
-    execFileSync("qwen", args, { stdio: "pipe" });
-    return true;
-  } catch {
-    return false;
-  }
+  return execHostCli("qwen", args);
 }
 
 /**

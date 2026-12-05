@@ -10,6 +10,8 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from tests.refresh_support import cross_encoder, embeddings  # noqa: F401 -- deterministic module fixtures
+
 
 @pytest.mark.asyncio
 @patch("hindsight_api.engine.memory_engine.create_operation_span")
@@ -33,10 +35,10 @@ async def test_retain_creates_parent_span(mock_create_span, memory, request_cont
         )
 
         # Verify parent span was created
-        mock_create_span.assert_called()
-        call_args = mock_create_span.call_args
-        assert call_args[0][0] == "retain"  # operation name
-        assert call_args[0][1] == bank_id  # bank_id
+        # The retain queues a consolidation, which opens its own span (#7127),
+        # so look for the retain span among every span opened, not the last one.
+        opened = [c.args for c in mock_create_span.call_args_list]
+        assert ("retain", bank_id) in opened
 
         # Verify span was used as context manager
         mock_span.__enter__.assert_called()
@@ -148,11 +150,10 @@ async def test_retain_batch_creates_single_parent_span(mock_create_span, memory,
             request_context=request_context,
         )
 
-        # Verify parent span was created only once for the entire batch
-        assert mock_create_span.call_count == 1
-        call_args = mock_create_span.call_args
-        assert call_args[0][0] == "retain"
-        assert call_args[0][1] == bank_id
+        # Verify parent span was created only once for the entire batch. The
+        # consolidation it queues opens its own span (#7127): leave that out.
+        opened = [c.args for c in mock_create_span.call_args_list if c.args[0] != "consolidation"]
+        assert opened == [("retain", bank_id)]
     finally:
         # Cleanup
         await memory.delete_bank(bank_id, request_context=request_context)

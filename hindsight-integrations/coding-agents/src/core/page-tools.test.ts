@@ -114,13 +114,14 @@ describe("buildPageTools", () => {
     expect(names).not.toContain("agent_knowledge_delete_page");
   });
 
-  it("hindsight_recall returns raw evidence and preserves edit identifiers", async () => {
+  it("hindsight_recall returns compact evidence for query searches and full metadata for memory_id", async () => {
     const record = {
       id: "2f5632f6-d6a6-4d3f-9de8-329258d6cae6",
       text: "Retry operations with their original ID.",
       type: "experience",
       tags: ["project:one"],
       state: "valid",
+      context: "Engineering decisions",
       document_id: "engineering-exchange:abc",
       metadata: { project: "one" },
       mentioned_at: "2026-11-26T08:00:00Z",
@@ -129,18 +130,42 @@ describe("buildPageTools", () => {
     };
     const client = stubClient({
       engineeringRecords: vi.fn(async (_query: string, _limit: number) => [record]),
+      engineeringMemory: vi.fn(async () => record),
     });
-    const result = await findTool(buildPageTools(client, "repo-a"), "hindsight_recall").handler({
+    const recallTool = findTool(buildPageTools(client, "repo-a"), "hindsight_recall");
+    const result = await recallTool.handler({
       query: "retry IDs",
       limit: 5,
     });
 
     expect(result.isError).toBeFalsy();
-    expect(JSON.parse(result.content[0].text)).toMatchObject({
-      records: [record],
+    expect(result.content[0].text).not.toContain("\n  ");
+    const parsed = JSON.parse(result.content[0].text);
+    expect(parsed).toMatchObject({
+      records: [
+        {
+          id: record.id,
+          text: record.text,
+          type: record.type,
+          tags: record.tags,
+          state: record.state,
+          mentioned_at: record.mentioned_at,
+          occurred_start: record.occurred_start,
+          occurred_end: record.occurred_end,
+        },
+      ],
       crediting: expect.stringContaining("From Hindsight memory"),
     });
+    expect(parsed.records[0].metadata).toBeUndefined();
+    expect(parsed.records[0].context).toBeUndefined();
+    expect(parsed.records[0].document_id).toBeUndefined();
     expect(client.engineeringRecords).toHaveBeenCalledWith("retry IDs", 5);
+
+    const byId = await recallTool.handler({ memory_id: record.id });
+    expect(byId.isError).toBeFalsy();
+    expect(JSON.parse(byId.content[0].text)).toMatchObject({
+      records: [record],
+    });
   });
 
   it("hindsight_edit_memory rejects stale text before writing", async () => {
@@ -745,10 +770,12 @@ describe("buildPageTools", () => {
 
     const effective = await reader.handler({});
     expect(effective.isError).toBeFalsy();
-    expect(JSON.parse(effective.content[0].text)).toMatchObject({
+    const effectiveParsed = JSON.parse(effective.content[0].text);
+    expect(effectiveParsed).toMatchObject({
       revision: "rev-1",
       text: "Always keep docs updated.",
     });
+    expect(effectiveParsed.entries).toBeUndefined();
     expect(client.getWorkingRulesProjection).toHaveBeenCalledTimes(1);
 
     const all = await reader.handler({ view: "all", include_archived: true });

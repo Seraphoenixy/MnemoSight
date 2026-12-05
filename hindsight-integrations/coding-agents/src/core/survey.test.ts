@@ -512,6 +512,7 @@ describe("startCodebaseSurvey", () => {
     const hook = `
       import { startCodebaseSurvey } from ${JSON.stringify(pathToFileURL(bundle).href)};
       import { spawn } from 'node:child_process';
+      import { writeFileSync } from 'node:fs';
       const started = await startCodebaseSurvey(${JSON.stringify(lockDir)}, {
         resolveBin: (b) => b,
         mcpServerPath: '/unused-mcp-server.js',
@@ -520,7 +521,10 @@ describe("startCodebaseSurvey", () => {
         // Swap the real agent for the stand-in; the supervisor itself runs for real.
         spawn: (_node, argv, options) => {
           const spec = { ...JSON.parse(options.env.${SURVEY_SPEC_ENV}), bin: process.execPath, args: ['-e', ${JSON.stringify(agent)}] };
-          return spawn(process.execPath, argv, { ...options, env: { ...options.env, ${SURVEY_SPEC_ENV}: JSON.stringify(spec) } });
+          const child = spawn(process.execPath, argv, { ...options, env: { ...options.env, ${SURVEY_SPEC_ENV}: JSON.stringify(spec) } });
+          // Record every supervisor, so cleanup can reach one whose agent has not started yet.
+          writeFileSync(${JSON.stringify(lockDir)} + '/sup-' + child.pid, '');
+          return child;
         },
       });
       console.log(JSON.stringify(started));
@@ -585,15 +589,22 @@ describe("startCodebaseSurvey", () => {
       // so cleanup also kills the last supervisor, whose cwd pins this dir on Windows.
       await vi.waitFor(() => expect(agents()).toHaveLength(3), { timeout: 5000 });
     } finally {
-      for (const { pid, ppid } of agents()) {
-        for (const p of [pid, ppid]) {
-          try {
-            process.kill(p, "SIGKILL");
-          } catch {
-            /* already exited */
-          }
+      const supervisors = readdirSync(lockDir)
+        .filter((name) => name.startsWith("sup-"))
+        .map((name) => Number(name.slice("sup-".length)));
+      // POSIX supervisors lead a detached process group. Windows only accepts individual PIDs.
+      const targets =
+        process.platform === "win32"
+          ? [...new Set([...agents().map(({ pid }) => pid), ...supervisors])]
+          : supervisors.map((pid) => -pid);
+      for (const pid of targets) {
+        try {
+          process.kill(pid, "SIGKILL");
+        } catch {
+          /* already exited */
         }
       }
+      await vi.waitFor(() => expect(targets.filter(alive)).toEqual([]), { timeout: 5_000 });
     }
   }, 30_000);
 });

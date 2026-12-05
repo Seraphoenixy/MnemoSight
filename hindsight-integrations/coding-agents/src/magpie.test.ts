@@ -44,7 +44,7 @@ it("rejects invalid ports before probing or managing processes", async () => {
   await expect(plugin.server({}, { port: 0 })).rejects.toThrow("Invalid");
   expect(publishProcessState).not.toHaveBeenCalled();
 });
-it("renders and toggles host injection on the standalone injection page", async () => {
+it("renders and toggles automatic session write-back per host", async () => {
   const { readFileSync } = await import("node:fs");
   const { runInNewContext } = await import("node:vm");
   type ClickEvent = {
@@ -69,11 +69,10 @@ it("renders and toggles host injection on the standalone injection page", async 
     "status",
     "refresh",
     "checked",
-    "injectionStatus",
     "injectionConfigPath",
-    "injectionEnable",
-    "injectionDisable",
     "hostList",
+    "retainStatus",
+    "retainToggle",
     "injectionInstalledVersion",
     "injectionInstalledBuildId",
     "injectionTargetVersion",
@@ -104,7 +103,7 @@ it("renders and toggles host injection on the standalone injection page", async 
       checkedAt: Date.now(),
       operation: null,
       injection: {
-        enabled: true,
+        sessionRetainPaused: false,
         configPath: "C:\\Users\\test\\.hindsight\\coding-agent.json",
         versions: {
           installed: "0.9.1",
@@ -119,16 +118,18 @@ it("renders and toggles host injection on the standalone injection page", async 
             label: "Antigravity (agy)",
             detected: true,
             installed: true,
-            harnessDisabled: false,
-            effectiveEnabled: true,
+            integrationDisabled: false,
+            sessionRetainPaused: false,
+            retainSessions: true,
           },
           {
             name: "claude-code",
             label: "Claude Code",
             detected: true,
             installed: false,
-            harnessDisabled: false,
-            effectiveEnabled: true,
+            integrationDisabled: false,
+            sessionRetainPaused: false,
+            retainSessions: true,
           },
         ],
       },
@@ -151,13 +152,9 @@ it("renders and toggles host injection on the standalone injection page", async 
       head: { append: (asset: { onload: () => void }) => asset.onload() },
     },
   });
-  expect(elements.get("injectionStatus")?.textContent).toBe("已开启");
-  expect(elements.get("injectionStatus")?.dataset.enabled).toBe("true");
   expect(elements.get("injectionConfigPath")?.textContent).toBe(
     "C:\\Users\\test\\.hindsight\\coding-agent.json"
   );
-  expect(elements.get("injectionEnable")?.disabled).toBe(true);
-  expect(elements.get("injectionDisable")?.disabled).toBe(false);
   expect(elements.get("injectionInstalledVersion")?.textContent).toBe("0.9.1");
   expect(elements.get("injectionInstalledBuildId")?.textContent).toBe("aaaaaaaaaaaa");
   expect(elements.get("injectionTargetVersion")?.textContent).toBe("0.9.1");
@@ -168,6 +165,16 @@ it("renders and toggles host injection on the standalone injection page", async 
   expect(elements.get("hostList")?.innerHTML).toContain('data-host-action="host-uninstall"');
   expect(elements.get("hostList")?.innerHTML).toContain('data-host-action="host-install"');
   expect(elements.get("hostList")?.innerHTML).not.toContain(">更新</button>");
+  expect(elements.get("retainStatus")?.textContent).toBe("全局已开启");
+  expect(elements.get("retainToggle")?.disabled).toBe(false);
+  await handlers.get("retainToggle")!();
+  expect(setOptions).toHaveBeenLastCalledWith({
+    port: 19100,
+    processRequest: {
+      action: "retain-disable",
+      id: expect.stringMatching(/^\d{13}-[a-z0-9]{10}$/),
+    },
+  });
   await handlers.get("injectionUpdate")!();
   expect(setOptions).toHaveBeenCalledWith({
     port: 19100,
@@ -176,26 +183,20 @@ it("renders and toggles host injection on the standalone injection page", async 
       id: expect.stringMatching(/^\d{13}-[a-z0-9]{10}$/),
     },
   });
-  await handlers.get("injectionDisable")!();
-  expect(setOptions).toHaveBeenCalledWith({
-    port: 19100,
-    processRequest: {
-      action: "injection-disable",
-      id: expect.stringMatching(/^\d{13}-[a-z0-9]{10}$/),
-    },
-  });
+  expect(elements.get("hostList")?.innerHTML).toContain("自动回写已开启");
+  expect(elements.get("hostList")?.innerHTML).toContain('data-host-action="host-retain-disable"');
   await handlers.get("hostList")!({
     target: {
       closest: () => ({
         disabled: false,
-        dataset: { hostAction: "host-uninstall", host: "antigravity-cli" },
+        dataset: { hostAction: "host-retain-disable", host: "antigravity-cli" },
       }),
     },
   });
   expect(setOptions).toHaveBeenLastCalledWith({
     port: 19100,
     processRequest: {
-      action: "host-uninstall",
+      action: "host-retain-disable",
       host: "antigravity-cli",
       id: expect.stringMatching(/^\d{13}-[a-z0-9]{10}$/),
     },

@@ -502,7 +502,11 @@ export function SettingsPage() {
                         )}
                       {data.llm_providers.map((p) => (
                         <option key={p} value={p}>
-                          {p === "openai" ? "OpenAI Chat Completions" : p === "openai-responses" ? "OpenAI Responses" : "Anthropic Messages"}
+                          {p === "openai"
+                            ? "OpenAI Chat Completions"
+                            : p === "openai-responses"
+                              ? "OpenAI Responses"
+                              : "Anthropic Messages"}
                         </option>
                       ))}
                     </select>

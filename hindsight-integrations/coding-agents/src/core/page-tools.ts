@@ -106,12 +106,7 @@ const DESTRUCTIVE_WRITE_ANNOTATIONS: ToolSafetyAnnotations = {
  * anything, and silently absorbs the memory instead of crediting it.
  */
 const CREDIT_REMINDER =
-  "Crediting is mandatory, not a judgement call: if anything these results contribute reaches your " +
-  "reply — quoted, paraphrased, or merely confirming what you were going to say — open that part " +
-  'with "> 🧠 **From Hindsight memory (<page>)** — <the specific facts you drew on>". Rewriting a ' +
-  "snippet in your own words does not make it yours. If none of them bear on the turn, ignore them " +
-  "silently — an unhelpful search needs no mention. These are past records: check a claim that " +
-  "something was fixed or works against the code before relying on it.";
+  'Mandatory if used (quoted, paraphrased, or confirming): open with "> 🧠 **From Hindsight memory (<page>)** — <facts>". Check past claims against code; ignore if unused.';
 
 export interface ToolSpec {
   name: string;
@@ -133,7 +128,7 @@ export interface ToolSpec {
 }
 
 function ok(value: unknown): ToolResult {
-  return { content: [{ type: "text", text: JSON.stringify(value, null, 2) }] };
+  return { content: [{ type: "text", text: JSON.stringify(value) }] };
 }
 
 function err(e: unknown): ToolResult {
@@ -152,41 +147,53 @@ function guarded(fn: (args: any) => Promise<unknown>): (args: any) => Promise<To
   };
 }
 
-function shapeEngineeringMemory(record: {
-  id: string;
-  text: string;
-  type?: string;
-  context?: string;
-  date?: string;
-  mentioned_at?: string | null;
-  occurred_start?: string | null;
-  occurred_end?: string | null;
-  tags?: string[];
-  document_id?: string | null;
-  metadata?: Record<string, string>;
-  state?: string;
-  updated_at?: string | null;
-  edited_at?: string | null;
-  invalidated_at?: string | null;
-  invalidation_reason?: string | null;
-}) {
+function shapeEngineeringMemory(
+  record: {
+    id: string;
+    text: string;
+    type?: string;
+    context?: string;
+    date?: string;
+    mentioned_at?: string | null;
+    occurred_start?: string | null;
+    occurred_end?: string | null;
+    tags?: string[];
+    document_id?: string | null;
+    metadata?: Record<string, string>;
+    state?: string;
+    updated_at?: string | null;
+    edited_at?: string | null;
+    invalidated_at?: string | null;
+    invalidation_reason?: string | null;
+  },
+  opts: { detailed?: boolean } = {}
+) {
+  const detailed = opts.detailed ?? false;
   return {
     id: record.id,
     text: record.text,
     ...(record.type ? { type: record.type } : {}),
-    ...(record.context ? { context: record.context } : {}),
     ...(record.date ? { date: record.date } : {}),
     ...(record.mentioned_at ? { mentioned_at: record.mentioned_at } : {}),
-    occurred_start: record.occurred_start ?? null,
-    occurred_end: record.occurred_end ?? null,
-    tags: record.tags ?? [],
-    ...(record.document_id ? { document_id: record.document_id } : {}),
-    ...(record.metadata ? { metadata: record.metadata } : {}),
+    ...(record.occurred_start ? { occurred_start: record.occurred_start } : {}),
+    ...(record.occurred_end ? { occurred_end: record.occurred_end } : {}),
+    ...(record.tags?.length ? { tags: record.tags } : {}),
     state: record.state ?? "valid",
-    ...(record.updated_at ? { updated_at: record.updated_at } : {}),
-    ...(record.edited_at ? { edited_at: record.edited_at } : {}),
-    ...(record.invalidated_at ? { invalidated_at: record.invalidated_at } : {}),
-    ...(record.invalidation_reason ? { invalidation_reason: record.invalidation_reason } : {}),
+    ...(detailed
+      ? {
+          ...(record.context ? { context: record.context } : {}),
+          ...(record.document_id ? { document_id: record.document_id } : {}),
+          ...(record.metadata && Object.keys(record.metadata).length
+            ? { metadata: record.metadata }
+            : {}),
+          ...(record.updated_at ? { updated_at: record.updated_at } : {}),
+          ...(record.edited_at ? { edited_at: record.edited_at } : {}),
+          ...(record.invalidated_at ? { invalidated_at: record.invalidated_at } : {}),
+          ...(record.invalidation_reason
+            ? { invalidation_reason: record.invalidation_reason }
+            : {}),
+        }
+      : {}),
   };
 }
 
@@ -286,9 +293,14 @@ export function buildPageTools(
     {
       name: "hindsight_recall",
       description:
-        "Retrieve raw world and experience memories (including cross-project `scope:shared` lessons) relevant to a query. Returns memory records, IDs, tags, source metadata, and lifecycle state without synthesis. Call only when hitting external tool/library/runtime/OS issues that project pages exclude, when switching to a new sub-task outside the turn-1 injection, when pages lack exact literal evidence, or before editing a memory; skip for routine edits or when `<hindsight_memory>` already covers the task.",
+        "Retrieve raw world and experience memories (including cross-project `scope:shared` lessons). Provide a query for relevance search, or memory_id alone to check a record's current text and lifecycle state, including invalidated records after an edit timeout. Returns memory records, IDs, tags, source metadata, and lifecycle state without synthesis. For query searches, call only when hitting external tool/library/runtime/OS issues that project pages exclude, when switching to a new sub-task outside the turn-1 injection, when pages lack exact literal evidence, or before editing a memory; skip for routine edits or when `<hindsight_memory>` already covers the task.",
       inputSchema: {
-        query: z.string().trim().min(1).max(2000).describe("what memories to retrieve"),
+        query: z.string().trim().min(1).max(2000).optional().describe("What memories to retrieve"),
+        memory_id: z
+          .string()
+          .uuid()
+          .optional()
+          .describe("Read one record by ID instead of searching"),
         limit: z.number().int().min(1).max(20).default(10),
         workspace: WORKSPACE_SCHEMA,
       },
@@ -296,19 +308,34 @@ export function buildPageTools(
       handler: guarded(
         async ({
           query,
+          memory_id,
           limit,
           workspace,
         }: {
-          query: string;
+          query?: string;
+          memory_id?: string;
           limit?: number;
           workspace?: string;
         }) => {
+          if (query !== undefined && memory_id !== undefined) {
+            throw new Error("Provide either query or memory_id, not both.");
+          }
           const targetClient = resolveToolClient(client, workspace);
+          if (memory_id !== undefined) {
+            const record = await targetClient.engineeringMemory(memory_id);
+            if (!record || (record.type !== "world" && record.type !== "experience")) {
+              throw new Error("Memory not found in the current scope.");
+            }
+            return {
+              records: [shapeEngineeringMemory(record, { detailed: true })],
+              crediting: CREDIT_REMINDER,
+            };
+          }
+          if (query === undefined) throw new Error("Provide query or memory_id.");
           const records = await targetClient.engineeringRecords(query, limit ?? 10);
           return {
-            records: records.map(shapeEngineeringMemory),
-            applicability:
-              "Records describe knowledge at their mentioned_at time, not verified current state. Check current code and newer records before applying historical defaults.",
+            records: records.map((record) => shapeEngineeringMemory(record)),
+            applicability: "Historical record at mentioned_at; verify against current code.",
             crediting: CREDIT_REMINDER,
           };
         }
@@ -388,18 +415,25 @@ export function buildPageTools(
           state?: "valid" | "invalidated";
           reason?: string;
         }) => {
-          const current = await client.engineeringMemory(memory_id);
-          if (!current)
-            throw new Error("Memory not found in the current project. Recall it again.");
+          const current = await client.engineeringMemory(memory_id).catch((error: unknown) => {
+            throw new Error("Could not read the memory before editing. This call did not write.", {
+              cause: error,
+            });
+          });
+          if (!current) {
+            throw new Error(
+              "Memory not found in the current scope. This call did not write. A prior edit's outcome is not confirmed."
+            );
+          }
           if (current.type === "observation")
             throw new Error("Observations are synthesized records and cannot be edited directly.");
           if (current.text !== expected_text)
             throw new Error(
-              "Memory changed since recall — recall it again and retry with the fresh text. Nothing was written."
+              "Memory changed since recall. This call did not write. Check its current text with hindsight_recall and memory_id."
             );
           if (expected_state !== undefined && (current.state ?? "valid") !== expected_state)
             throw new Error(
-              "Memory state changed since recall — recall it again and retry with the fresh state. Nothing was written."
+              "Memory state changed since recall. This call did not write. Check its current state with hindsight_recall and memory_id."
             );
           if (
             text === undefined &&
@@ -418,7 +452,8 @@ export function buildPageTools(
                 ...(document_id !== undefined ? { document_id } : {}),
                 ...(state !== undefined ? { state } : {}),
                 ...(reason !== undefined ? { reason } : {}),
-              })
+              }),
+              { detailed: true }
             ),
           };
         }
@@ -778,9 +813,14 @@ export function buildPageTools(
         }
         const projection = await client.getWorkingRulesProjection();
         if (!projection) {
-          return { supported: false, revision: "", text: "", entries: [] };
+          return { supported: false, revision: "", text: "" };
         }
-        return projection;
+        return {
+          revision: projection.revision,
+          text: projection.text,
+          total_active_entries: projection.total_active_entries ?? projection.entries.length,
+          ...(projection.truncated ? { truncated: true } : {}),
+        };
       }),
     },
     {

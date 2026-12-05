@@ -88,16 +88,11 @@
       <section class="card">
         <div class="card-header card-header-wrap">
           <div class="header-left">
-            <h2>宿主注入管理</h2>
-            <strong id="injectionStatus" class="pill">正在读取…</strong>
+            <h2>会话自动回写</h2>
+            <strong id="retainStatus" class="pill">正在读取…</strong>
           </div>
           <div class="header-controls">
-            <button id="injectionEnable" class="btn-primary btn-sm" type="button" disabled>
-              开启总开关
-            </button>
-            <button id="injectionDisable" class="btn-danger btn-sm" type="button" disabled>
-              暂停总开关
-            </button>
+            <button id="retainToggle" class="btn-sm" type="button" disabled>暂停全局回写</button>
             <button id="injectionUpdate" class="btn-sm" type="button" disabled>
               更新共享运行时
             </button>
@@ -115,7 +110,9 @@
           <span>目标校验码：<code id="injectionTargetBuildId">—</code></span>
           <strong id="injectionVersionStatus" class="badge">等待版本状态</strong>
         </div>
-        <p class="note">注入运行时由已接入的宿主共享。已启动的插件进程将在下次加载时使用更新后的版本。</p>
+        <p class="note">
+          全局暂停适用于所有宿主。恢复后沿用各宿主设置，请开启新会话以重新开始回写。
+        </p>
         <div id="hostList" class="host-list">
           <p class="note">正在读取宿主状态…</p>
         </div>

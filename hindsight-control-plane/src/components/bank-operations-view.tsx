@@ -47,7 +47,7 @@ import {
 import { Spinner } from "@/components/ui/spinner";
 import { DocumentChunkModal } from "./document-chunk-modal";
 import { resolveDataplanePath } from "@/lib/dataplane-route";
-import { formatDurationMs, formatWatermark, operationDurationMs } from "@/lib/relative-time";
+import { formatDurationMs, operationDurationMs } from "@/lib/relative-time";
 
 interface OperationRuntimeState {
   stage: string;
@@ -360,17 +360,6 @@ export function BankOperationsView({
     const ms = operationDurationMs(startedAt, endedAt, nowMs);
     return ms === null ? "—" : formatDurationMs(ms);
   };
-
-  // Short label for Started / Ended: the row already carries a full Created date, and three of
-  // them side by side would crowd the table. The full time is on hover.
-  const renderShortTimeCell = (at?: string | null) => (
-    <TableCell
-      className="text-sm text-muted-foreground whitespace-nowrap"
-      title={at ? new Date(at).toLocaleString() : undefined}
-    >
-      {at ? formatWatermark(at) : "—"}
-    </TableCell>
-  );
 
   const renderRuntimeStage = (
     runtime: OperationRuntimeState | null | undefined,
@@ -839,8 +828,6 @@ export function BankOperationsView({
                     <TableHead className="w-[100px]">{t("table.id")}</TableHead>
                     <TableHead>{t("table.type")}</TableHead>
                     <TableHead>{t("table.created")}</TableHead>
-                    <TableHead>{t("field.started")}</TableHead>
-                    <TableHead>{t("field.ended")}</TableHead>
                     <TableHead>{t("field.duration")}</TableHead>
                     <TableHead>{t("field.updated")}</TableHead>
                     {/* Fixed width so the row doesn't reflow when the inline progress
@@ -875,8 +862,6 @@ export function BankOperationsView({
                       <TableCell className="text-sm text-muted-foreground">
                         {new Date(op.created_at).toLocaleString()}
                       </TableCell>
-                      {renderShortTimeCell(op.started_at)}
-                      {renderShortTimeCell(op.completed_at)}
                       <TableCell className="text-sm text-muted-foreground whitespace-nowrap tabular-nums">
                         {formatRunTime(op.started_at, op.completed_at)}
                       </TableCell>

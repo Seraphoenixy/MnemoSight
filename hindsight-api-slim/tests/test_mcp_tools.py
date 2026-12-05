@@ -2890,6 +2890,10 @@ class TestRecallResponseSize:
                 fact_type="world",
                 tags=["project:x", "research"],
                 mentioned_at="2026-09-28T00:00:00+00:00",
+                document_id=f"doc-{i}",
+                chunk_id=f"chunk-{i}",
+                metadata={"session_id": "s-1"},
+                entities=["EntityA"],
             )
             for i in range(3)
         ]
@@ -2899,8 +2903,17 @@ class TestRecallResponseSize:
         mock_memory.recall_async = AsyncMock(return_value=self._result())
         mcp = _make_mcp_server(mock_memory, {"recall"}, include_bank_id=True)
         out = await _tools(mcp)["recall"].fn(query="test")
-        assert json.loads(out) == json.loads(self._result().model_dump_json())
+        parsed = json.loads(out)
         assert "\n" not in out
+        assert "trace" not in parsed
+        assert "entities" not in parsed
+        for item in parsed["results"]:
+            assert "metadata" not in item
+            assert "chunk_id" not in item
+            assert "document_id" not in item
+            assert "scores" not in item
+            assert "entities" not in item
+            assert "occurred_start" not in item
 
     @pytest.mark.parametrize("include_bank_id", [True, False])
     async def test_recall_docs_say_max_tokens_counts_fact_text_only(self, mock_memory, include_bank_id):

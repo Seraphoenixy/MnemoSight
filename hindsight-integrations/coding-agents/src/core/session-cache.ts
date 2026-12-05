@@ -41,7 +41,7 @@ export function sessionCacheFile(harness: string, sessionId: string, projectId?:
   );
 }
 
-/** A transcript touching an unapproved scope must not be uploaded as a whole later. */
+/** A transcript seen while write-back is blocked must not be uploaded as a whole later. */
 export function sessionRetainBlocked(harness: string, sessionId: string, block = false): boolean {
   const path = join(tmpdir(), `hindsight-${harness}`, `${sessionId}.retain-blocked`);
   if (block) {
@@ -53,33 +53,6 @@ export function sessionRetainBlocked(harness: string, sessionId: string, block =
     return true;
   }
   return existsSync(path);
-}
-
-/** Remove `.retain-blocked` markers when injection is explicitly re-enabled. */
-export function clearRetainBlocked(harness?: string, baseTmpDir = tmpdir()): number {
-  let removed = 0;
-  try {
-    const dirs = harness
-      ? [join(baseTmpDir, `hindsight-${harness}`)]
-      : readdirSync(baseTmpDir, { withFileTypes: true })
-          .filter((entry) => entry.isDirectory() && entry.name.startsWith("hindsight-"))
-          .map((entry) => join(baseTmpDir, entry.name));
-    for (const dir of dirs) {
-      if (!existsSync(dir)) continue;
-      for (const name of readdirSync(dir)) {
-        if (!name.endsWith(".retain-blocked")) continue;
-        try {
-          rmSync(join(dir, name), { force: true });
-          removed++;
-        } catch {
-          /* best-effort cleanup */
-        }
-      }
-    }
-  } catch {
-    /* best-effort cleanup */
-  }
-  return removed;
 }
 
 export function readSessionCache(cacheFile: string): SessionCache {

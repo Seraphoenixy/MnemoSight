@@ -3,6 +3,7 @@
 import json
 import logging
 import math
+import re
 from collections import defaultdict
 from datetime import UTC, datetime, timedelta
 from heapq import nlargest
@@ -183,6 +184,40 @@ async def load_managed_skills(conn, bank_id: str) -> list[ManagedSkillRecord]:
     return skills
 
 
+_WORK_LOG_ACTION_RE = re.compile(
+    r"(?:"
+    r"合并了?(?:代码|分支|pr|拉取请求)|"
+    r"提交了?(?:代码|更改|commit)|"
+    r"推送了?(?:代码|分支|到)|"
+    r"(?:更新|重启|部署|构建|发布)了?(?:服务端?|客户端|环境|镜像|容器|包)|"
+    r"(?:运行|跑)了?(?:测试|单测|回归)|"
+    r"(?:测试|单测|构建)(?:全部)?通过|"
+    r"\b(?:merged\s+(?:code|branch|pr|pull\s+request)|"
+    r"committed\s+(?:changes|code)|pushed\s+(?:to|commit)|"
+    r"(?:updated|restarted|deployed|rebuilt)\s+(?:the\s+)?(?:service|server|client|app|build)|"
+    r"(?:ran|executed)\s+(?:unit\s+)?tests|tests?\s+passed|build\s+succeeded)\b"
+    r")",
+    re.IGNORECASE,
+)
+
+_DURABLE_SIGNAL_RE = re.compile(
+    r"(?:"
+    r"原因|根因|因为|由于|约束|规则|约定|规范|策略|阈值|超时|配置|架构|边界|禁用|禁止|必须|不得|不能|回退|绕行|"
+    r"\b(?:because|root\s+cause|constraint|rule|convention|policy|threshold|timeout|config|architecture|"
+    r"must\s+not|never|forbidden|workaround|rationale|decided)\b"
+    r")",
+    re.IGNORECASE,
+)
+
+
+def looks_like_work_log_receipt(text: str) -> bool:
+    """Return True for short routine activity receipts lacking durable rationale/rule signals."""
+    cleaned = text.strip()
+    if not cleaned or len(cleaned) > 400:
+        return False
+    return bool(_WORK_LOG_ACTION_RE.search(cleaned)) and not bool(_DURABLE_SIGNAL_RE.search(cleaned))
+
+
 class DreamScanner:
     """Zero-LLM scanner that groups candidate memory units for Dream adjudication."""
 
@@ -320,6 +355,30 @@ class DreamScanner:
             if created.tzinfo is None:
                 created = created.replace(tzinfo=UTC)
             if created <= cutoff:
+                candidates.append(u)
+        candidates.sort(key=lambda u: u.created_at)
+        return candidates[:max_candidates]
+
+    def scan_work_log_candidates(
+        self,
+        units: list[ScannedUnit],
+        *,
+        min_age_days: int = 1,
+        max_proof_count: int = 1,
+        max_candidates: int = 40,
+    ) -> list[ScannedUnit]:
+        """Find pure work-log / routine activity receipts eligible for early pruning."""
+        cutoff = datetime.now(UTC) - timedelta(days=min_age_days)
+        candidates: list[ScannedUnit] = []
+        for u in units:
+            if u.fact_type == "observation":
+                continue
+            if u.proof_count > max_proof_count:
+                continue
+            created = u.created_at
+            if created.tzinfo is None:
+                created = created.replace(tzinfo=UTC)
+            if created <= cutoff and looks_like_work_log_receipt(u.text):
                 candidates.append(u)
         candidates.sort(key=lambda u: u.created_at)
         return candidates[:max_candidates]
